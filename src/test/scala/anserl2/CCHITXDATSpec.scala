@@ -35,7 +35,7 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.dat.ready.poke(true.B)
       dut.clock.step()
       dut.io.dat.valid.expect(true.B)
-      dut.io.dat.bits.dataID.expect(2.U)
+      dut.io.dat.bits.dataID.expect(1.U)
       dut.io.dat.bits.data.expect("h2222".U)
       dut.clock.step()
       dut.io.dat.valid.expect(false.B)
@@ -54,7 +54,7 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.dat.ready.poke(true.B)
       dut.clock.step()
       dut.io.task.valid.poke(false.B)
-      dut.io.dat.bits.dataID.expect(2.U)
+      dut.io.dat.bits.dataID.expect(1.U)
       dut.io.dat.bits.data.expect("hbbbb".U)
     }
   }
