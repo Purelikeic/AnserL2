@@ -134,7 +134,7 @@ class CCHIRXDAT(c: CompactChiParams) extends Bundle {
   val traceTag = Bool()
 }
 
-class CCHITXRSP(c: CompactChiParams) extends Bundle {
+class CCHITXRSPFlit(c: CompactChiParams) extends Bundle {
   val txnID = UInt(c.dbidBits.W)
   val srcID = UInt(c.downstreamNodeIdBits.W)
   val tgtID = UInt(c.upstreamNodeIdBits.W)
