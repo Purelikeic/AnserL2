@@ -12,6 +12,7 @@ final case class CompactChiParams(
   tagAliasBits: Int = 1,
   dataBits: Int = 256,
   dataIdBits: Int = 2,
+  downReqOpcodeBits: Int = 7,
   reqOpcodeBits: Int = 6,
   evtOpcodeBits: Int = 1,
   snpOpcodeBits: Int = 2,
@@ -143,6 +144,22 @@ class CCHITXRSPFlit(c: CompactChiParams) extends Bundle {
   val respErr = UInt(c.respErrBits.W)
   val resp = UInt(c.respBits.W)
   val cBusy = UInt(c.cBusyBits.W)
+  val traceTag = Bool()
+}
+
+class CHITXREQFlit(c: CompactChiParams) extends Bundle {
+  val txnID = UInt(c.txnIdBits.W)
+  val srcID = UInt(c.upstreamNodeIdBits.W)
+  val tgtID = UInt(c.downstreamNodeIdBits.W)
+  val opcode = UInt(c.downReqOpcodeBits.W)
+  val size = UInt(c.sizeBits.W)
+  val addr = UInt(c.addrBits.W)
+  val ns = Bool()
+  val order = UInt(2.W)
+  val memAttr = UInt(4.W)
+  val expCompAck = Bool()
+  val allowRetry = Bool()
+  val pCrdType = UInt(4.W)
   val traceTag = Bool()
 }
 
