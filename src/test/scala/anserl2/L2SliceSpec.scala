@@ -62,4 +62,75 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       sawDir shouldBe true
     }
   }
+
+  it should "complete a miss through downstream refill and upstream data" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    test(new L2Slice(c, p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downRsp.bits.txnID.poke(0.U)
+      dut.io.downRsp.bits.srcID.poke(0.U)
+      dut.io.downRsp.bits.tgtID.poke(0.U)
+      dut.io.downRsp.bits.opcode.poke(0.U)
+      dut.io.downRsp.bits.dbID.poke(0.U)
+      dut.io.downRsp.bits.respErr.poke(0.U)
+      dut.io.downRsp.bits.resp.poke(0.U)
+      dut.io.downRsp.bits.cBusy.poke(0.U)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downDat.bits.txnID.poke(0.U)
+      dut.io.downDat.bits.srcID.poke(0.U)
+      dut.io.downDat.bits.tgtID.poke(0.U)
+      dut.io.downDat.bits.opcode.poke(0.U)
+      dut.io.downDat.bits.dbID.poke(0.U)
+      dut.io.downDat.bits.respErr.poke(0.U)
+      dut.io.downDat.bits.resp.poke(0.U)
+      dut.io.downDat.bits.dataID.poke(0.U)
+      dut.io.downDat.bits.data.poke(0.U)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      dut.io.req.bits.addr.poke("h1234000".U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(2.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(4.U)
+      dut.io.req.bits.excl.poke(false.B)
+      dut.io.req.bits.wayValid.poke(false.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+
+      var sawDownReq = false
+      for (_ <- 0 until 6) {
+        sawDownReq = sawDownReq || dut.io.downReq.valid.peek().litToBoolean
+        dut.clock.step()
+      }
+      sawDownReq shouldBe true
+
+      dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.txnID.poke(0.U)
+      dut.io.downDat.bits.dataID.poke(0.U)
+      dut.io.downDat.bits.data.poke("h1111".U)
+      dut.clock.step()
+      dut.io.downDat.bits.dataID.poke(2.U)
+      dut.io.downDat.bits.data.poke("h2222".U)
+      dut.clock.step()
+      dut.io.downDat.valid.poke(false.B)
+
+      var sawUpData = false
+      for (_ <- 0 until 10) {
+        sawUpData = sawUpData || dut.io.upDat.valid.peek().litToBoolean
+        dut.clock.step()
+      }
+      sawUpData shouldBe true
+    }
+  }
 }
