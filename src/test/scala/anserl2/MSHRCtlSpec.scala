@@ -1,0 +1,63 @@
+package anserl2
+
+import chisel3._
+import chiseltest._
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  private def init(dut: MSHRCtl, p: CacheParams): Unit = {
+    dut.io.mshrAlloc_s3.valid.poke(false.B)
+    for (i <- 0 until p.mshrCount) {
+      dut.io.free(i).poke(false.B)
+      dut.io.msInfo(i).valid.expect(false.B)
+    }
+  }
+
+  private def driveAlloc(dut: MSHRCtl, set: Int, tag: Int, hit: Boolean): Unit = {
+    dut.io.mshrAlloc_s3.bits.task.set.poke(set.U)
+    dut.io.mshrAlloc_s3.bits.task.tag.poke(tag.U)
+    dut.io.mshrAlloc_s3.bits.task.fromL2pft.poke(false.B)
+    dut.io.mshrAlloc_s3.bits.dirResult.set.poke(set.U)
+    dut.io.mshrAlloc_s3.bits.dirResult.way.poke(1.U)
+    dut.io.mshrAlloc_s3.bits.dirResult.tag.poke(tag.U)
+    dut.io.mshrAlloc_s3.bits.dirResult.hit.poke(hit.B)
+    dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.I)
+  }
+
+  it should "allocate the lowest free MSHR and broadcast its address" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
+    test(new MSHRCtl(p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 2, 0x44, hit = false)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.io.mshrAllocPtr.expect(0.U)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.msInfo(0).bits.set.expect(2.U)
+      dut.io.msInfo(0).bits.tag.expect("h44".U)
+      dut.io.msInfo(0).bits.blockRefill.expect(true.B)
+      dut.io.count.expect(1.U)
+    }
+  }
+
+  it should "reuse an MSHR released in the same cycle" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 1, hit = false)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.free(0).poke(true.B)
+      driveAlloc(dut, 1, 2, hit = true)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.io.mshrAllocPtr.expect(0.U)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.msInfo(0).bits.set.expect(1.U)
+      dut.io.msInfo(0).bits.dirHit.expect(true.B)
+      dut.io.count.expect(1.U)
+    }
+  }
+}
