@@ -9,7 +9,8 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "route an upstream request through buffering, arbitration, and directory" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
-    test(new L2Slice(c, p)) { dut =>
+    val d = ChiParams()
+    test(new L2Slice(c, d, p)) { dut =>
       dut.io.req.valid.poke(false.B)
       dut.io.evt.valid.poke(false.B)
       dut.io.prefetchTask.valid.poke(false.B)
@@ -66,7 +67,8 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "complete a miss through downstream refill and upstream data" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
-    test(new L2Slice(c, p)) { dut =>
+    val d = ChiParams()
+    test(new L2Slice(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.upRsp.ready.poke(true.B)
       dut.io.upDat.ready.poke(true.B)
