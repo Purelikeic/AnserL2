@@ -22,6 +22,9 @@ class MainPipe(p: CacheParams) extends Module {
     val mshrAlloc_s3 = Output(Valid(new MSHRRequest(p)))
     val cchiTXRSPTask = Decoupled(new TaskBundle(p))
     val cchiTXDATTask = Decoupled(new TaskWithData(p))
+    val metaWReq = Output(Valid(new MetaWrite(p)))
+    val tagWReq = Output(Valid(new TagWrite(p)))
+    val mshrDone = Output(Valid(UInt(p.mshrBits.W)))
     val dsReq_s3 = Output(Valid(new DSRequest(p)))
     val dsWdata_s3 = Output(new DSBlock(p))
   })
@@ -75,6 +78,20 @@ class MainPipe(p: CacheParams) extends Module {
   io.cchiTXDATTask.bits.task.corrupt := Mux(replayDataValid, task.corrupt,
     readTask_q.corrupt) || io.dsError_s5
   io.cchiTXDATTask.bits.data := Mux(replayDataValid, io.refillBufResp_s3.bits, io.dsRdata_s5)
+
+  io.metaWReq.valid := replayDataValid
+  io.metaWReq.bits.set := task.set
+  io.metaWReq.bits.way := io.replResp_s3.bits.way
+  io.metaWReq.bits.meta := io.replResp_s3.bits.meta
+  io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadUnique,
+    CacheState.UC, CacheState.SC)
+  io.metaWReq.bits.meta.client := true.B
+  io.tagWReq.valid := replayDataValid
+  io.tagWReq.bits.set := task.set
+  io.tagWReq.bits.way := io.replResp_s3.bits.way
+  io.tagWReq.bits.tag := task.tag
+  io.mshrDone.valid := replayDataValid && io.cchiTXDATTask.ready
+  io.mshrDone.bits := task.mshrId
 
   assert(!(io.replResp_s3.valid && !task.mshrTask),
     "replacement results are only valid for MSHR replay tasks")
