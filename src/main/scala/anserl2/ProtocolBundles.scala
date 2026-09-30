@@ -1,0 +1,144 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+object InternalOpcode {
+  val ReadOnce = 0.U(4.W)
+  val ReadShared = 1.U(4.W)
+  val ReadUnique = 2.U(4.W)
+  val MakeUnique = 3.U(4.W)
+  val CleanShared = 4.U(4.W)
+  val CleanInvalid = 5.U(4.W)
+  val MakeInvalid = 6.U(4.W)
+  val StashShared = 8.U(4.W)
+  val StashUnique = 9.U(4.W)
+  val Evict = 10.U(4.W)
+  val WriteBackFull = 11.U(4.W)
+
+  def isCmo(opcode: UInt): Bool = opcode === CleanShared ||
+    opcode === CleanInvalid || opcode === MakeInvalid
+  def isRead(opcode: UInt): Bool = opcode === ReadOnce ||
+    opcode === ReadShared || opcode === ReadUnique
+  def isStash(opcode: UInt): Bool = opcode === StashShared || opcode === StashUnique
+}
+
+object TaskChannel {
+  val Req = 0.U(2.W)
+  val Evt = 1.U(2.W)
+  val Snp = 2.U(2.W)
+}
+
+object TxTarget {
+  val CchiRsp = 0
+  val CchiDat = 1
+  val CchiSnp = 2
+  val ChiReq = 3
+  val ChiRsp = 4
+  val ChiDat = 5
+  val width = 6
+}
+
+object ProtocolWidths {
+  val nodeId = 7
+  val txnId = 8
+  val size = 3
+  val vaddr = 64
+  val resp = 3
+  val dbId = 8
+}
+
+class TaskBundle(p: CacheParams) extends Bundle {
+  val tag = UInt(p.tagBits.W)
+  val set = UInt(p.setBits.W)
+  val off = UInt(6.W)
+  val channel = UInt(2.W)
+  val opcode = UInt(4.W)
+  val size = UInt(ProtocolWidths.size.W)
+  val srcID = UInt(ProtocolWidths.nodeId.W)
+  val tgtID = UInt(ProtocolWidths.nodeId.W)
+  val txnID = UInt(ProtocolWidths.txnId.W)
+  val dbID = UInt(ProtocolWidths.dbId.W)
+  val expCompData = Bool()
+  val expCompStash = Bool()
+  val alias = Bool()
+  val vaddr = UInt(ProtocolWidths.vaddr.W)
+  val fromL2pft = Bool()
+  val needHint = Bool()
+  val mshrTask = Bool()
+  val mshrId = UInt(p.mshrBits.W)
+  val way = UInt(p.wayBits.W)
+  val wayMask = UInt(p.ways.W)
+  val denied = Bool()
+  val corrupt = Bool()
+  val cmoAll = Bool()
+  val cmoWay = UInt(p.wayBits.W)
+  val refill = Bool()
+  val refillPrefetch = Bool()
+  val drainWriteBack = Bool()
+  val replaceData = Bool()
+  val writeBackId = UInt(p.wbbBits.W)
+  val txTarget = UInt(TxTarget.width.W)
+  val chiOpcode = UInt(8.W)
+  val resp = UInt(ProtocolWidths.resp.W)
+  val pftResp = Bool()
+  val writeBackFull = Bool()
+
+  def isReq: Bool = channel === TaskChannel.Req
+  def isMshr: Bool = mshrTask
+  def hasTarget(bit: Int): Bool = txTarget(bit)
+}
+
+class TaskWithData(p: CacheParams) extends Bundle {
+  val task = new TaskBundle(p)
+  val data = new DSBlock(p)
+}
+
+class PipeEntranceStatus(p: CacheParams) extends Bundle {
+  val valid = Bool()
+  val channel = UInt(2.W)
+  val tag = UInt(p.tagBits.W)
+  val set = UInt(p.setBits.W)
+}
+
+class PipeStatus(p: CacheParams) extends Bundle {
+  val valid = Bool()
+  val channel = UInt(2.W)
+  val mshrTask = Bool()
+  val writeBackFull = Bool()
+  val pftResp = Bool()
+
+}
+
+class PipeStatusWithCCHI(p: CacheParams) extends Bundle {
+  val valid = Bool()
+  val channel = UInt(2.W)
+  val mshrTask = Bool()
+  val txTarget = UInt(TxTarget.width.W)
+  val writeBackFull = Bool()
+  val pftResp = Bool()
+}
+
+class AMergeTask(p: CacheParams) extends Bundle {
+  val id = UInt(p.mshrBits.W)
+  val task = new TaskBundle(p)
+}
+
+class PrefetchReq(p: CacheParams) extends Bundle {
+  val address = UInt(ProtocolWidths.vaddr.W)
+  val unique = Bool()
+  val source = UInt(2.W)
+}
+
+class BlockInfo extends Bundle {
+  val blockREQ = Bool()
+  val blockSNP = Bool()
+  val blockEVT = Bool()
+  val blockMSHR = Bool()
+  val blockCmo = Bool()
+}
+
+class MSHRRequest(p: CacheParams) extends Bundle {
+  val task = new TaskBundle(p)
+  val dirResult = new DirResult(p)
+}
