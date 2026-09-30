@@ -8,18 +8,18 @@ import chisel3.util._
   * buffering, entrance arbitration, directory lookup, and MSHR broadcasts.
   * MainPipe and transaction completion are intentionally separate stages.
   */
-class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
+class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
   val io = IO(new Bundle {
     val req = Flipped(Decoupled(new CCHIREQ(c, p)))
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
-    val l2NodeId = Input(UInt(c.downstreamNodeIdBits.W))
+    val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val upRsp = Decoupled(new CCHITXRSPFlit(c))
     val upDat = Decoupled(new CCHITXDATFlit(c))
-    val downReq = Decoupled(new CHITXREQFlit(c))
-    val downRsp = Flipped(Decoupled(new CHIDownstreamResp(c)))
-    val downDat = Flipped(Decoupled(new CHIDownstreamData(c)))
+    val downReq = Decoupled(new CHITXREQFlit(d))
+    val downRsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
+    val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
     val taskToPipe_s2 = Output(Valid(new TaskBundle(p)))
     val dirResp_s3 = Output(Valid(new DirResult(p)))
     val replResp_s3 = Output(Valid(new ReplacerResult(p)))
@@ -32,14 +32,14 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
   val reqBuffer = Module(new RequestBuffer(p))
   val requestArb = Module(new RequestArb(p))
   val directory = Module(new Directory(p))
-  val mshrCtl = Module(new MSHRCtl(p))
+  val mshrCtl = Module(new MSHRCtl(d, p))
   val mainPipe = Module(new MainPipe(p))
   val dataStorage = Module(new DataStorage(p))
   val txRsp = Module(new CCHITXRSP(c, p))
   val txDat = Module(new CCHITXDAT(c, p))
-  val txReq = Module(new CHITXREQ(c, p))
-  val rxRsp = Module(new CHIRXRSP(c))
-  val rxDat = Module(new CHIRXDAT(c))
+  val txReq = Module(new CHITXREQ(d, p))
+  val rxRsp = Module(new CHIRXRSP(d))
+  val rxDat = Module(new CHIRXDAT(d))
   val refillBuffer = Module(new RefillBuffer(p))
   val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   mshrFree_q := VecInit(Seq.fill(p.mshrCount)(false.B))
