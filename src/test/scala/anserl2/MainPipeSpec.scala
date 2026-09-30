@@ -10,6 +10,10 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.taskFromArb_s2.valid.poke(false.B)
     dut.io.dirResp_s3.valid.poke(false.B)
     dut.io.replResp_s3.valid.poke(false.B)
+    dut.io.refillBufResp_s3.valid.poke(false.B)
+    for (beat <- 0 until p.beatCount) {
+      dut.io.refillBufResp_s3.bits.data(beat).poke(0.U)
+    }
     dut.io.dsError_s5.poke(false.B)
     for (beat <- 0 until p.beatCount) {
       dut.io.dsRdata_s5.data(beat).poke(0.U)
@@ -65,6 +69,29 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.clock.step()
       dut.io.cchiTXDATTask.valid.expect(true.B)
       dut.io.cchiTXDATTask.bits.data.data(0).expect("h1111".U)
+      dut.io.cchiTXDATTask.bits.data.data(1).expect("h2222".U)
+    }
+  }
+
+  it should "install refill data and emit the replayed CompData" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.way.poke(1.U)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.refillBufResp_s3.bits.data(0).poke("h1111".U)
+      dut.io.refillBufResp_s3.bits.data(1).poke("h2222".U)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.dsReq_s3.valid.expect(true.B)
+      dut.io.dsReq_s3.bits.wen.expect(true.B)
+      dut.io.dsWdata_s3.data(0).expect("h1111".U)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
       dut.io.cchiTXDATTask.bits.data.data(1).expect("h2222".U)
     }
   }
