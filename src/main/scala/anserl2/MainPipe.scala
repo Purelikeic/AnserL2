@@ -42,6 +42,7 @@ class MainPipe(p: CacheParams) extends Module {
       task.opcode === InternalOpcode.MakeUnique)
 
   val readTask_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  val dsReq_q = RegInit(0.U.asTypeOf(new DSRequest(p)))
   val readPending1 = RegInit(false.B)
   val readPending2 = RegInit(false.B)
   io.mshrAlloc_s3.valid := needsMshr
@@ -60,9 +61,14 @@ class MainPipe(p: CacheParams) extends Module {
 
   io.dsReq_s3.valid := (active && !needsMshr && InternalOpcode.isRead(task.opcode)) ||
     (isReplay && io.refillBufResp_s3.valid)
-  io.dsReq_s3.bits.set := task.set
-  io.dsReq_s3.bits.way := Mux(isReplay, io.replResp_s3.bits.way, dir.way)
-  io.dsReq_s3.bits.wen := isReplay && io.refillBufResp_s3.valid
+  val dsReqComputed = Wire(new DSRequest(p))
+  dsReqComputed.set := task.set
+  dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way, dir.way)
+  dsReqComputed.wen := isReplay && io.refillBufResp_s3.valid
+  when (io.dsReq_s3.valid) {
+    dsReq_q := dsReqComputed
+  }
+  io.dsReq_s3.bits := Mux(io.dsReq_s3.valid, dsReqComputed, dsReq_q)
   io.dsWdata_s3 := Mux(isReplay, io.refillBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p)))
 
   when (io.dsReq_s3.valid) {
