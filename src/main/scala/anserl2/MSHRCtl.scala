@@ -4,15 +4,15 @@ import chisel3._
 import chisel3.util._
 
 /** MSHR allocation table and the address/way information broadcast to ingress logic. */
-class MSHRCtl(p: CacheParams) extends Module {
+class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
   val io = IO(new Bundle {
     val mshrAlloc_s3 = Flipped(Valid(new MSHRRequest(p)))
     val mshrAllocPtr = Output(UInt(p.mshrBits.W))
     val free = Input(Vec(p.mshrCount, Bool()))
     val msInfo = Output(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
     val chiTXREQTask = Decoupled(new TaskBundle(p))
-    val chiRXRSP = Input(Valid(new CHIDownstreamResp(CompactChiParams())))
-    val chiRXDAT = Input(Valid(new CHIDownstreamData(CompactChiParams())))
+    val chiRXRSP = Input(Valid(new CHIDownstreamResp(d)))
+    val chiRXDAT = Input(Valid(new CHIDownstreamData(d)))
     val mshrTask = Decoupled(new TaskBundle(p))
     val refillWrite = Output(Valid(new MSHRBufWrite(p)))
     val count = Output(UInt(Widths.index(p.mshrCount + 1).W))
