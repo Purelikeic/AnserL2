@@ -1,0 +1,38 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+/** Converts Compact CHI RXEVT messages into internal event tasks. */
+class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
+  require(c.addrBits == p.addrBits)
+
+  val io = IO(new Bundle {
+    val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
+    val task = Decoupled(new TaskBundle(p))
+  })
+
+  val task = Wire(new TaskBundle(p))
+  task := 0.U.asTypeOf(new TaskBundle(p))
+  task.tag := io.evt.bits.addr(c.addrBits - 1, p.lineOffsetBits + p.setBits)
+  task.set := io.evt.bits.addr(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
+  task.off := io.evt.bits.addr(5, 0)
+  task.channel := TaskChannel.Evt
+  task.opcode := Mux(io.evt.bits.opcode === CompactChiOpcode.Evt.WriteBackFull,
+    InternalOpcode.WriteBackFull, InternalOpcode.Evict)
+  task.srcID := io.evt.bits.srcID
+  task.tgtID := io.evt.bits.tgtID
+  task.txnID := io.evt.bits.txnID
+  task.wayMask := Mux(io.evt.bits.wayValid,
+    UIntToOH(io.evt.bits.way, p.ways), Fill(p.ways, 1.U(1.W)))
+  task.txTarget := (1 << TxTarget.CchiRsp).U(TxTarget.width.W)
+  task.writeBackFull := io.evt.bits.opcode === CompactChiOpcode.Evt.WriteBackFull
+
+  val supported = io.evt.bits.opcode === CompactChiOpcode.Evt.Evict ||
+    io.evt.bits.opcode === CompactChiOpcode.Evt.WriteBackFull
+  assert(!io.evt.valid || supported, "unsupported Compact CHI RXEVT opcode")
+
+  io.task.valid := io.evt.valid
+  io.task.bits := task
+  io.evt.ready := io.task.ready
+}
