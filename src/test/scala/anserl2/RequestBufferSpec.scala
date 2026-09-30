@@ -1,0 +1,85 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+import chiseltest._
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  private def init(dut: RequestBuffer, p: CacheParams): Unit = {
+    dut.io.in.valid.poke(false.B)
+    dut.io.out.ready.poke(true.B)
+    dut.io.mainPipeBlock(0).poke(false.B)
+    dut.io.mainPipeBlock(1).poke(false.B)
+    dut.io.taskFromArb_s2.valid.poke(false.B)
+    dut.io.s1Entrance.valid.poke(false.B)
+    for (i <- 0 until p.mshrCount) {
+      dut.io.mshrInfo(i).valid.poke(false.B)
+      dut.io.mshrInfo(i).bits.willFree.poke(false.B)
+      dut.io.mshrInfo(i).bits.isPrefetch.poke(false.B)
+      dut.io.mshrInfo(i).bits.blockRefill.poke(false.B)
+      dut.io.mshrInfo(i).bits.mergeA.poke(false.B)
+      dut.io.mshrInfo(i).bits.set.poke(0.U)
+      dut.io.mshrInfo(i).bits.tag.poke(0.U)
+    }
+  }
+
+  private def driveRead(dut: RequestBuffer, p: CacheParams): Unit = {
+    dut.io.in.bits.opcode.poke(InternalOpcode.ReadShared)
+    dut.io.in.bits.channel.poke(TaskChannel.Req)
+    dut.io.in.bits.set.poke(1.U)
+    dut.io.in.bits.tag.poke("h123".U)
+    dut.io.in.bits.wayMask.poke(((1 << p.ways) - 1).U(p.ways.W))
+  }
+
+  it should "flow a conflict-free request directly when the output is ready" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new RequestBuffer(p)) { dut =>
+      init(dut, p)
+      driveRead(dut, p)
+      dut.io.in.valid.poke(true.B)
+      dut.io.out.valid.expect(true.B)
+      dut.io.in.ready.expect(true.B)
+      dut.io.out.bits.opcode.expect(InternalOpcode.ReadShared)
+      dut.io.out.valid.expect(true.B)
+      dut.io.out.ready.expect(true.B)
+    }
+  }
+
+  it should "buffer a request when the downstream is not ready" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new RequestBuffer(p)) { dut =>
+      init(dut, p)
+      driveRead(dut, p)
+      dut.io.in.valid.poke(true.B)
+      dut.io.out.ready.poke(false.B)
+      dut.io.in.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.in.valid.poke(false.B)
+      dut.io.out.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.out.valid.expect(true.B)
+      dut.io.out.bits.tag.expect("h123".U)
+      dut.clock.step()
+      dut.io.out.valid.expect(false.B)
+    }
+  }
+
+  it should "merge an ordinary read into a matching prefetch MSHR" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new RequestBuffer(p)) { dut =>
+      init(dut, p)
+      dut.io.mshrInfo(0).valid.poke(true.B)
+      dut.io.mshrInfo(0).bits.isPrefetch.poke(true.B)
+      dut.io.mshrInfo(0).bits.set.poke(1.U)
+      dut.io.mshrInfo(0).bits.tag.poke("h123".U)
+      driveRead(dut, p)
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.ready.expect(true.B)
+      dut.io.aMergeTask.valid.expect(true.B)
+      dut.io.aMergeTask.bits.id.expect(0.U)
+      dut.io.hasMergeA.expect(true.B)
+    }
+  }
+}
