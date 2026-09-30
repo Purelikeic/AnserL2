@@ -8,8 +8,8 @@ import org.scalatest.matchers.should.Matchers
 class CHITXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "encode task address and request context" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
-    test(new CHITXREQ(c, p)) { dut =>
+    val d = ChiParams()
+    test(new CHITXREQ(d, p)) { dut =>
       dut.io.l2NodeId.poke(6.U)
       dut.io.task.valid.poke(true.B)
       dut.io.task.bits.tag.poke("h12345".U)
