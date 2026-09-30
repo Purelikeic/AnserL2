@@ -1,0 +1,127 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+object CacheState extends ChiselEnum {
+  val I, SC, UC, UD = Value
+}
+
+class MetaEntry(p: CacheParams) extends Bundle {
+  val state = CacheState()
+  val client = Bool()
+  val alias = Bool()
+  val prefetch = Bool()
+  val prefetchSrc = UInt(2.W)
+  val accessed = Bool()
+  val tagErr = Bool()
+  val dataErr = Bool()
+
+}
+
+class MSHRInfo(p: CacheParams) extends Bundle {
+  val valid = Bool()
+  val set = UInt(p.setBits.W)
+  val way = UInt(p.wayBits.W)
+  val tag = UInt(p.tagBits.W)
+  val meta = new MetaEntry(p)
+  val dirHit = Bool()
+  val blockRefill = Bool()
+  val willFree = Bool()
+  val aliasTask = Bool()
+  val isPrefetch = Bool()
+  val mergeA = Bool()
+  val wGrantFirst = Bool()
+  val wReleaseAck = Bool()
+  val wReplResp = Bool()
+  val wRsnoopAckLast = Bool()
+  val sRelease = Bool()
+  val sCmoResp = Bool()
+  val sCmoMetaW = Bool()
+  val replaceData = Bool()
+  val releaseToClean = Bool()
+}
+
+class DirRead(p: CacheParams) extends Bundle {
+  val tag = UInt(p.tagBits.W)
+  val set = UInt(p.setBits.W)
+  val wayMask = UInt(p.ways.W)
+  val refill = Bool()
+  val mshrId = UInt(p.mshrBits.W)
+  val cmoAll = Bool()
+  val cmoWay = UInt(p.wayBits.W)
+  val refillPrefetch = Bool()
+
+}
+
+class DirResult(p: CacheParams) extends Bundle {
+  val hit = Bool()
+  val way = UInt(p.wayBits.W)
+  val tag = UInt(p.tagBits.W)
+  val set = UInt(p.setBits.W)
+  val meta = new MetaEntry(p)
+  val error = Bool()
+  val refill = Bool()
+
+}
+
+class ReplacerResult(p: CacheParams) extends Bundle {
+  val way = UInt(p.wayBits.W)
+  val tag = UInt(p.tagBits.W)
+  val set = UInt(p.setBits.W)
+  val meta = new MetaEntry(p)
+  val mshrId = UInt(p.mshrBits.W)
+  val retry = Bool()
+  val error = Bool()
+
+}
+
+class MetaWrite(p: CacheParams) extends Bundle {
+  val set = UInt(p.setBits.W)
+  val way = UInt(p.wayBits.W)
+  val meta = new MetaEntry(p)
+
+}
+
+class TagWrite(p: CacheParams) extends Bundle {
+  val set = UInt(p.setBits.W)
+  val way = UInt(p.wayBits.W)
+  val tag = UInt(p.tagBits.W)
+
+}
+
+class DSBlock(p: CacheParams) extends Bundle {
+  val data = Vec(p.beatCount, UInt(p.dataBits.W))
+
+}
+
+class DSRequest(p: CacheParams) extends Bundle {
+  val set = UInt(p.setBits.W)
+  val way = UInt(p.wayBits.W)
+  val wen = Bool()
+
+}
+
+class MSHRBufRead(p: CacheParams) extends Bundle {
+  val id = UInt(p.mshrBits.W)
+
+}
+
+class MSHRBufWrite(p: CacheParams) extends Bundle {
+  val id = UInt(p.mshrBits.W)
+  val data = new DSBlock(p)
+  val beatMask = UInt(p.beatCount.W)
+
+}
+
+class WBBRead(p: CacheParams) extends Bundle {
+  val id = UInt(p.wbbBits.W)
+
+}
+
+class WBBWrite(p: CacheParams) extends Bundle {
+  val id = UInt(p.wbbBits.W)
+  val data = new DSBlock(p)
+  val beatMask = UInt(p.beatCount.W)
+
+}
