@@ -1,0 +1,60 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+/**
+  * Initial MainPipe decision stage.
+  *
+  * This stage owns the s3 decision boundary: it either allocates an MSHR for
+  * a directory miss/maintenance request, starts a DataStorage read for a
+  * local hit, or emits a local no-data completion. Data-bearing completion,
+  * directory writes, and MSHR replay tasks are subsequent stages.
+  */
+class MainPipe(p: CacheParams) extends Module {
+  val io = IO(new Bundle {
+    val taskFromArb_s2 = Input(Valid(new TaskBundle(p)))
+    val dirResp_s3 = Input(Valid(new DirResult(p)))
+    val replResp_s3 = Input(Valid(new ReplacerResult(p)))
+    val mshrAlloc_s3 = Output(Valid(new MSHRRequest(p)))
+    val cchiTXRSPTask = Decoupled(new TaskBundle(p))
+    val cchiTXDATTask = Decoupled(new TaskWithData(p))
+    val dsReq_s3 = Output(Valid(new DSRequest(p)))
+  })
+
+  val task = io.taskFromArb_s2.bits
+  val dir = io.dirResp_s3.bits
+  val active = io.taskFromArb_s2.valid && io.dirResp_s3.valid
+  val isMaintenance = InternalOpcode.isCmo(task.opcode)
+  val isMiss = !dir.hit
+  val isEvent = task.opcode === InternalOpcode.Evict ||
+    task.opcode === InternalOpcode.WriteBackFull
+  val needsMshr = active && !task.mshrTask && !isEvent &&
+    (isMiss || isMaintenance || task.opcode === InternalOpcode.ReadUnique ||
+      task.opcode === InternalOpcode.MakeUnique)
+
+  io.mshrAlloc_s3.valid := needsMshr
+  io.mshrAlloc_s3.bits.task := task
+  io.mshrAlloc_s3.bits.dirResult := dir
+
+  val localNoData = active && !needsMshr &&
+    (task.opcode === InternalOpcode.Evict ||
+      task.opcode === InternalOpcode.WriteBackFull ||
+      task.opcode === InternalOpcode.MakeUnique)
+  io.cchiTXRSPTask.valid := localNoData
+  io.cchiTXRSPTask.bits := task
+  io.cchiTXRSPTask.bits.resp := 0.U
+  io.cchiTXRSPTask.bits.denied := false.B
+  io.cchiTXRSPTask.bits.corrupt := dir.error
+
+  io.dsReq_s3.valid := active && !needsMshr && InternalOpcode.isRead(task.opcode)
+  io.dsReq_s3.bits.set := task.set
+  io.dsReq_s3.bits.way := dir.way
+  io.dsReq_s3.bits.wen := false.B
+
+  io.cchiTXDATTask.valid := false.B
+  io.cchiTXDATTask.bits := 0.U.asTypeOf(new TaskWithData(p))
+
+  assert(!(io.replResp_s3.valid && !task.mshrTask),
+    "replacement results are only valid for MSHR replay tasks")
+}
