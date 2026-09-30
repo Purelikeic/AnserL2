@@ -8,8 +8,8 @@ import org.scalatest.matchers.should.Matchers
 class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "serialize downstream data with stable backpressure behavior" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
-    test(new CHITXDAT(c, p)) { dut =>
+    val d = ChiParams()
+    test(new CHITXDAT(d, p)) { dut =>
       dut.io.l2NodeId.poke(5.U)
       dut.io.task.valid.poke(true.B)
       dut.io.task.bits.task.tgtID.poke(9.U)
