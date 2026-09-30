@@ -15,6 +15,7 @@ object InternalOpcode {
   val StashUnique = 9.U(4.W)
   val Evict = 10.U(4.W)
   val WriteBackFull = 11.U(4.W)
+  val Snoop = 12.U(4.W)
 
   def isCmo(opcode: UInt): Bool = opcode === CleanShared ||
     opcode === CleanInvalid || opcode === MakeInvalid
@@ -80,6 +81,10 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val writeBackId = UInt(p.wbbBits.W)
   val txTarget = UInt(TxTarget.width.W)
   val chiOpcode = UInt(8.W)
+  val fwdNID = UInt(ProtocolWidths.nodeId.W)
+  val fwdTxnID = UInt(ProtocolWidths.txnId.W)
+  val retToSrc = Bool()
+  val fwdState = UInt(ProtocolWidths.resp.W)
   val resp = UInt(ProtocolWidths.resp.W)
   val pftResp = Bool()
   val writeBackFull = Bool()
@@ -136,6 +141,13 @@ class BlockInfo extends Bundle {
   val blockEVT = Bool()
   val blockMSHR = Bool()
   val blockCmo = Bool()
+}
+
+class CCHISnoopTask(c: CompactChiParams) extends Bundle {
+  val address = UInt(c.addrBits.W)
+  val chiOpcode = UInt(c.snpOpcodeBits.W)
+  val targetID = UInt(c.upstreamNodeIdBits.W)
+  val snoopTxnID = UInt(c.dbidBits.W)
 }
 
 class MSHRRequest(p: CacheParams) extends Bundle {
