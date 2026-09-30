@@ -111,7 +111,7 @@ class CCHIEVT(c: CompactChiParams, cache: CacheParams) extends Bundle {
   val traceTag = Bool()
 }
 
-class CCHIRXRSP(c: CompactChiParams) extends Bundle {
+class CCHIRXRSPFlit(c: CompactChiParams) extends Bundle {
   val txnID = UInt(c.dbidBits.W)
   val srcID = UInt(c.upstreamNodeIdBits.W)
   val tgtID = UInt(c.downstreamNodeIdBits.W)
@@ -121,7 +121,7 @@ class CCHIRXRSP(c: CompactChiParams) extends Bundle {
   val traceTag = Bool()
 }
 
-class CCHIRXDAT(c: CompactChiParams) extends Bundle {
+class CCHIRXDATFlit(c: CompactChiParams) extends Bundle {
   val txnID = UInt(c.dbidBits.W)
   val srcID = UInt(c.upstreamNodeIdBits.W)
   val tgtID = UInt(c.downstreamNodeIdBits.W)
