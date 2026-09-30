@@ -33,6 +33,12 @@ final case class CompactChiParams(
   val snoopAddrBits: Int = addrBits - 3
 }
 
+object CompactChiRespErr {
+  val NoError = 0.U(2.W)
+  val NDERR = 1.U(2.W)
+  val DERR = 2.U(2.W)
+}
+
 object CompactChiOpcode {
   object Evt {
     val Evict = 0.U(1.W)
@@ -140,7 +146,7 @@ class CCHITXRSP(c: CompactChiParams) extends Bundle {
   val traceTag = Bool()
 }
 
-class CCHITXDAT(c: CompactChiParams) extends Bundle {
+class CCHITXDATFlit(c: CompactChiParams) extends Bundle {
   val txnID = UInt(c.dbidBits.W)
   val srcID = UInt(c.downstreamNodeIdBits.W)
   val tgtID = UInt(c.upstreamNodeIdBits.W)
