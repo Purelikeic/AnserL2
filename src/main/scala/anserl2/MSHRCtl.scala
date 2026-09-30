@@ -34,25 +34,17 @@ class MSHRCtl(p: CacheParams) extends Module {
   }
 
   for (i <- 0 until p.mshrCount) {
-    io.msInfo(i).valid := validReg(i) ||
-      (io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)
-    io.msInfo(i).bits.valid := io.msInfo(i).valid
-    io.msInfo(i).bits.set := Mux(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U,
-      io.mshrAlloc_s3.bits.task.set, taskReg(i).set)
-    io.msInfo(i).bits.way := Mux(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U,
-      io.mshrAlloc_s3.bits.dirResult.way, dirReg(i).way)
-    io.msInfo(i).bits.tag := Mux(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U,
-      io.mshrAlloc_s3.bits.task.tag, taskReg(i).tag)
-    io.msInfo(i).bits.meta := Mux(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U,
-      io.mshrAlloc_s3.bits.dirResult.meta, dirReg(i).meta)
-    io.msInfo(i).bits.dirHit := Mux(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U,
-      io.mshrAlloc_s3.bits.dirResult.hit, dirReg(i).hit)
-    io.msInfo(i).bits.blockRefill := Mux(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U,
-      !io.mshrAlloc_s3.bits.dirResult.hit, !dirReg(i).hit)
+    io.msInfo(i).valid := validReg(i)
+    io.msInfo(i).bits.valid := validReg(i)
+    io.msInfo(i).bits.set := taskReg(i).set
+    io.msInfo(i).bits.way := dirReg(i).way
+    io.msInfo(i).bits.tag := taskReg(i).tag
+    io.msInfo(i).bits.meta := dirReg(i).meta
+    io.msInfo(i).bits.dirHit := dirReg(i).hit
+    io.msInfo(i).bits.blockRefill := !dirReg(i).hit
     io.msInfo(i).bits.willFree := io.free(i)
     io.msInfo(i).bits.aliasTask := false.B
-    io.msInfo(i).bits.isPrefetch := Mux(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U,
-      io.mshrAlloc_s3.bits.task.fromL2pft, taskReg(i).fromL2pft)
+    io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
     io.msInfo(i).bits.mergeA := false.B
     io.msInfo(i).bits.wGrantFirst := true.B
     io.msInfo(i).bits.wReleaseAck := true.B
