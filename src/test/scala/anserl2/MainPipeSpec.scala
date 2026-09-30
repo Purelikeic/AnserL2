@@ -10,6 +10,10 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.taskFromArb_s2.valid.poke(false.B)
     dut.io.dirResp_s3.valid.poke(false.B)
     dut.io.replResp_s3.valid.poke(false.B)
+    dut.io.dsError_s5.poke(false.B)
+    for (beat <- 0 until p.beatCount) {
+      dut.io.dsRdata_s5.data(beat).poke(0.U)
+    }
     dut.io.cchiTXRSPTask.ready.poke(true.B)
     dut.io.cchiTXDATTask.ready.poke(true.B)
   }
@@ -45,6 +49,23 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.mshrAlloc_s3.valid.expect(false.B)
       dut.io.dsReq_s3.valid.expect(true.B)
       dut.io.dsReq_s3.bits.way.expect(1.U)
+    }
+  }
+
+  it should "return DataStorage data after the s5 delay" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.dsRdata_s5.data(0).poke("h1111".U)
+      dut.io.dsRdata_s5.data(1).poke("h2222".U)
+      drive(dut, InternalOpcode.ReadOnce, hit = true)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.data.data(0).expect("h1111".U)
+      dut.io.cchiTXDATTask.bits.data.data(1).expect("h2222".U)
     }
   }
 
