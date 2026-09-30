@@ -41,12 +41,12 @@ object TxTarget {
 }
 
 object ProtocolWidths {
-  val nodeId = 7
-  val txnId = 8
+  val nodeId = 11
+  val txnId = 12
   val size = 3
   val vaddr = 64
   val resp = 3
-  val dbId = 8
+  val dbId = 12
 }
 
 class TaskBundle(p: CacheParams) extends Bundle {
