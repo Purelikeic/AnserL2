@@ -1,0 +1,40 @@
+package anserl2
+
+import chisel3.util.log2Ceil
+
+final case class CacheParams(
+  sets: Int = 128,
+  ways: Int = 4,
+  lineBytes: Int = 64,
+  beatBytes: Int = 32,
+  mshrCount: Int = 16,
+  wbbReserved: Int = 8,
+  addrBits: Int = 48
+) {
+  require(sets > 0 && (sets & (sets - 1)) == 0, "sets must be a power of two")
+  require(ways > 0 && (ways & (ways - 1)) == 0, "ways must be a power of two")
+  require(lineBytes > 0 && (lineBytes & (lineBytes - 1)) == 0, "lineBytes must be a power of two")
+  require(beatBytes > 0 && lineBytes % beatBytes == 0, "beatBytes must divide lineBytes")
+  require(mshrCount > 0 && wbbReserved >= 0, "buffer sizes must be positive")
+  val setBits: Int = log2Ceil(sets)
+  val wayBits: Int = math.max(1, log2Ceil(ways))
+  val lineOffsetBits: Int = log2Ceil(lineBytes)
+  val beatBits: Int = log2Ceil(beatBytes)
+  val beatCount: Int = lineBytes / beatBytes
+  val tagBits: Int = addrBits - lineOffsetBits - setBits
+  val mshrBits: Int = math.max(1, log2Ceil(mshrCount))
+  val wbbEntries: Int = mshrCount + wbbReserved
+  val wbbBits: Int = math.max(1, log2Ceil(math.max(1, wbbEntries)))
+  val dataBits: Int = beatBytes * 8
+  val lineBits: Int = lineBytes * 8
+  val setMask: BigInt = BigInt(sets - 1)
+
+  require(addrBits > lineOffsetBits + setBits, "address width is too small")
+
+  def setOf(address: BigInt): Int = ((address >> lineOffsetBits) & setMask).toInt
+  def tagOf(address: BigInt): BigInt = address >> (lineOffsetBits + setBits)
+}
+
+object Widths {
+  def index(entries: Int): Int = math.max(1, log2Ceil(math.max(1, entries)))
+}
