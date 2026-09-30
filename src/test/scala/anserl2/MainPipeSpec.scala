@@ -20,6 +20,8 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
     dut.io.cchiTXRSPTask.ready.poke(true.B)
     dut.io.cchiTXDATTask.ready.poke(true.B)
+    dut.io.chiTXRSPTask.ready.poke(true.B)
+    dut.io.chiTXDATTask.ready.poke(true.B)
   }
 
   private def drive(dut: MainPipe, opcode: UInt, hit: Boolean): Unit = {
