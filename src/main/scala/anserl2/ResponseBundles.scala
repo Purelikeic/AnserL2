@@ -24,25 +24,25 @@ class CCHIDataResp(c: CompactChiParams) extends Bundle {
   val resp = UInt(c.respBits.W)
 }
 
-class CHIDownstreamResp(c: CompactChiParams) extends Bundle {
-  val txnID = UInt(c.txnIdBits.W)
-  val srcID = UInt(c.downstreamNodeIdBits.W)
-  val tgtID = UInt(c.upstreamNodeIdBits.W)
-  val opcode = UInt(c.downRspOpcodeBits.W)
-  val dbID = UInt(c.dbidBits.W)
-  val respErr = UInt(c.respErrBits.W)
-  val resp = UInt(c.respBits.W)
-  val cBusy = UInt(c.cBusyBits.W)
+class CHIDownstreamResp(d: ChiParams) extends Bundle {
+  val txnID = UInt(d.txnIdBits.W)
+  val srcID = UInt(d.nodeIdBits.W)
+  val tgtID = UInt(d.nodeIdBits.W)
+  val opcode = UInt(d.rspOpcodeBits.W)
+  val dbID = UInt(d.dbidBits.W)
+  val respErr = UInt(d.respErrBits.W)
+  val resp = UInt(d.respBits.W)
+  val cBusy = UInt(3.W)
 }
 
-class CHIDownstreamData(c: CompactChiParams) extends Bundle {
-  val txnID = UInt(c.txnIdBits.W)
-  val srcID = UInt(c.downstreamNodeIdBits.W)
-  val tgtID = UInt(c.upstreamNodeIdBits.W)
-  val opcode = UInt(c.downDatOpcodeBits.W)
-  val dbID = UInt(c.dbidBits.W)
-  val respErr = UInt(c.respErrBits.W)
-  val resp = UInt(c.respBits.W)
-  val dataID = UInt(c.dataIdBits.W)
-  val data = UInt(c.dataBits.W)
+class CHIDownstreamData(d: ChiParams) extends Bundle {
+  val txnID = UInt(d.txnIdBits.W)
+  val srcID = UInt(d.nodeIdBits.W)
+  val tgtID = UInt(d.nodeIdBits.W)
+  val opcode = UInt(d.datOpcodeBits.W)
+  val dbID = UInt(d.dbidBits.W)
+  val respErr = UInt(d.respErrBits.W)
+  val resp = UInt(d.respBits.W)
+  val dataID = UInt(d.dataIdBits.W)
+  val data = UInt(d.dataBits.W)
 }
