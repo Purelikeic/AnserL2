@@ -1,0 +1,43 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+/** Serializes one no-data completion into a Compact CHI RSP flit. */
+class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
+  val io = IO(new Bundle {
+    val task = Flipped(Decoupled(new TaskBundle(p)))
+    val rsp = Decoupled(new CCHITXRSPFlit(c))
+    val l2NodeId = Input(UInt(c.downstreamNodeIdBits.W))
+  })
+
+  val active = RegInit(false.B)
+  val taskReg = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  io.task.ready := !active
+  when (io.task.fire) {
+    active := true.B
+    taskReg := io.task.bits
+  }
+  when (io.rsp.fire) {
+    active := false.B
+  }
+
+  val rspOpcode = Mux(taskReg.opcode === InternalOpcode.WriteBackFull,
+    CompactChiOpcode.Rsp.CompDBIDResp,
+    Mux(InternalOpcode.isCmo(taskReg.opcode), CompactChiOpcode.Rsp.CompCMO,
+      Mux(InternalOpcode.isStash(taskReg.opcode) && taskReg.expCompStash,
+        CompactChiOpcode.Rsp.CompStash, CompactChiOpcode.Rsp.Comp)))
+  val rspErr = Mux(taskReg.denied, CompactChiRespErr.NDERR,
+    Mux(taskReg.corrupt, CompactChiRespErr.DERR, CompactChiRespErr.NoError))
+
+  io.rsp.valid := active
+  io.rsp.bits.txnID := taskReg.txnID
+  io.rsp.bits.srcID := io.l2NodeId
+  io.rsp.bits.tgtID := taskReg.srcID
+  io.rsp.bits.opcode := rspOpcode
+  io.rsp.bits.dbID := taskReg.dbID
+  io.rsp.bits.respErr := rspErr
+  io.rsp.bits.resp := taskReg.resp
+  io.rsp.bits.cBusy := 0.U
+  io.rsp.bits.traceTag := false.B
+}
