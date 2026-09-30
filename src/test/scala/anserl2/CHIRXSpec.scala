@@ -1,0 +1,32 @@
+package anserl2
+
+import chisel3._
+import chiseltest._
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class CHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  it should "forward downstream response and data notifications" in {
+    val c = CompactChiParams()
+    test(new CHIRXRSP(c)) { dut =>
+      dut.io.rsp.valid.poke(true.B)
+      dut.io.rsp.bits.txnID.poke(3.U)
+      dut.io.rsp.bits.srcID.poke(4.U)
+      dut.io.rsp.bits.opcode.poke(1.U)
+      dut.io.resp.valid.expect(true.B)
+      dut.io.resp.bits.txnID.expect(3.U)
+      dut.io.resp.bits.srcID.expect(4.U)
+    }
+
+    test(new CHIRXDAT(c)) { dut =>
+      dut.io.dat.valid.poke(true.B)
+      dut.io.dat.bits.txnID.poke(5.U)
+      dut.io.dat.bits.dataID.poke(2.U)
+      dut.io.dat.bits.data.poke("habc".U)
+      dut.io.data.valid.expect(true.B)
+      dut.io.data.bits.txnID.expect(5.U)
+      dut.io.data.bits.dataID.expect(2.U)
+      dut.io.data.bits.data.expect("habc".U)
+    }
+  }
+}
