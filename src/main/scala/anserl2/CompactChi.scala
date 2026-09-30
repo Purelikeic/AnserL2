@@ -34,6 +34,24 @@ final case class CompactChiParams(
   val snoopAddrBits: Int = addrBits - 3
 }
 
+final case class ChiParams(
+  addrBits: Int = 48,
+  nodeIdBits: Int = 11,
+  txnIdBits: Int = 12,
+  dbidBits: Int = 12,
+  dataBits: Int = 256,
+  dataIdBits: Int = 2,
+  reqOpcodeBits: Int = 7,
+  rspOpcodeBits: Int = 5,
+  datOpcodeBits: Int = 4,
+  snpOpcodeBits: Int = 5,
+  respErrBits: Int = 2,
+  respBits: Int = 3
+) {
+  require(dataBits == 64 || dataBits == 128 || dataBits == 256 || dataBits == 512)
+  val snoopAddrBits: Int = addrBits - 3
+}
+
 object CompactChiRespErr {
   val NoError = 0.U(2.W)
   val NDERR = 1.U(2.W)
@@ -47,6 +65,29 @@ object DownstreamOpcode {
   val MakeInvalid = 0x0f.U(7.W)
   val CleanShared = 0x10.U(7.W)
   val CleanInvalid = 0x11.U(7.W)
+}
+
+object DownstreamSnoopOpcode {
+  val SnpShared = 0x01.U(5.W)
+  val SnpClean = 0x02.U(5.W)
+  val SnpOnce = 0x03.U(5.W)
+  val SnpNotSharedDirty = 0x04.U(5.W)
+  val SnpUniqueStash = 0x05.U(5.W)
+  val SnpMakeInvalidStash = 0x06.U(5.W)
+  val SnpUnique = 0x07.U(5.W)
+  val SnpCleanShared = 0x08.U(5.W)
+  val SnpCleanInvalid = 0x09.U(5.W)
+  val SnpMakeInvalid = 0x0a.U(5.W)
+  val SnpStashUnique = 0x0b.U(5.W)
+  val SnpStashShared = 0x0c.U(5.W)
+  val SnpQuery = 0x10.U(5.W)
+  val SnpSharedFwd = 0x11.U(5.W)
+  val SnpCleanFwd = 0x12.U(5.W)
+  val SnpOnceFwd = 0x13.U(5.W)
+  val SnpNotSharedDirtyFwd = 0x14.U(5.W)
+  val SnpPreferUnique = 0x15.U(5.W)
+  val SnpPreferUniqueFwd = 0x16.U(5.W)
+  val SnpUniqueFwd = 0x17.U(5.W)
 }
 
 object CompactChiOpcode {
@@ -156,13 +197,48 @@ class CCHITXRSPFlit(c: CompactChiParams) extends Bundle {
   val traceTag = Bool()
 }
 
-class CHITXREQFlit(c: CompactChiParams) extends Bundle {
-  val txnID = UInt(c.txnIdBits.W)
-  val srcID = UInt(c.upstreamNodeIdBits.W)
-  val tgtID = UInt(c.downstreamNodeIdBits.W)
-  val opcode = UInt(c.downReqOpcodeBits.W)
-  val size = UInt(c.sizeBits.W)
-  val addr = UInt(c.addrBits.W)
+class CCHISNPFlit(c: CompactChiParams) extends Bundle {
+  val txnID = UInt(c.dbidBits.W)
+  val srcID = UInt(c.downstreamNodeIdBits.W)
+  val tgtID = UInt(c.upstreamNodeIdBits.W)
+  val opcode = UInt(c.snpOpcodeBits.W)
+  val addr = UInt(c.snoopAddrBits.W)
+  val ns = Bool()
+  val traceTag = Bool()
+}
+
+class CHISNPFlit(d: ChiParams) extends Bundle {
+  val txnID = UInt(d.txnIdBits.W)
+  val srcID = UInt(d.nodeIdBits.W)
+  val opcode = UInt(d.snpOpcodeBits.W)
+  val addr = UInt(d.snoopAddrBits.W)
+  val fwdNID = UInt(d.nodeIdBits.W)
+  val fwdTxnID = UInt(d.txnIdBits.W)
+  val retToSrc = Bool()
+  val ns = Bool()
+  val traceTag = Bool()
+}
+
+class CHIRSPFlit(d: ChiParams) extends Bundle {
+  val txnID = UInt(d.txnIdBits.W)
+  val srcID = UInt(d.nodeIdBits.W)
+  val tgtID = UInt(d.nodeIdBits.W)
+  val opcode = UInt(d.rspOpcodeBits.W)
+  val dbID = UInt(d.dbidBits.W)
+  val respErr = UInt(d.respErrBits.W)
+  val resp = UInt(d.respBits.W)
+  val fwdState = UInt(d.respBits.W)
+  val pCrdType = UInt(4.W)
+  val traceTag = Bool()
+}
+
+class CHITXREQFlit(d: ChiParams) extends Bundle {
+  val txnID = UInt(d.txnIdBits.W)
+  val srcID = UInt(d.nodeIdBits.W)
+  val tgtID = UInt(d.nodeIdBits.W)
+  val opcode = UInt(d.reqOpcodeBits.W)
+  val size = UInt(3.W)
+  val addr = UInt(d.addrBits.W)
   val ns = Bool()
   val order = UInt(2.W)
   val memAttr = UInt(4.W)
