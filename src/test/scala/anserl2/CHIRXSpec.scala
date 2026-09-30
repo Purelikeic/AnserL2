@@ -7,8 +7,8 @@ import org.scalatest.matchers.should.Matchers
 
 class CHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "forward downstream response and data notifications" in {
-    val c = CompactChiParams()
-    test(new CHIRXRSP(c)) { dut =>
+    val d = ChiParams()
+    test(new CHIRXRSP(d)) { dut =>
       dut.io.rsp.valid.poke(true.B)
       dut.io.rsp.bits.txnID.poke(3.U)
       dut.io.rsp.bits.srcID.poke(4.U)
@@ -18,7 +18,7 @@ class CHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.resp.bits.srcID.expect(4.U)
     }
 
-    test(new CHIRXDAT(c)) { dut =>
+    test(new CHIRXDAT(d)) { dut =>
       dut.io.dat.valid.poke(true.B)
       dut.io.dat.bits.txnID.poke(5.U)
       dut.io.dat.bits.dataID.poke(2.U)
