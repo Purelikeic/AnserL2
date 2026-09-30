@@ -1,0 +1,75 @@
+package anserl2
+
+import chisel3._
+import chiseltest._
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  private def clear(dut: CCHIRXREQ): Unit = {
+    dut.io.req.valid.poke(false.B)
+    dut.io.prefetchTask.valid.poke(false.B)
+    dut.io.task.ready.poke(true.B)
+    dut.io.vaddr.poke("h55aa".U)
+    dut.io.req.bits.excl.poke(false.B)
+  }
+
+  it should "map a supported request and preserve its transaction context" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val c = CompactChiParams()
+    test(new CCHIRXREQ(c, p)) { dut =>
+      clear(dut)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadUnique)
+      dut.io.req.bits.addr.poke("h123456789abc".U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke("h12".U)
+      dut.io.req.bits.tgtID.poke("h34".U)
+      dut.io.req.bits.txnID.poke("h56".U)
+      dut.io.req.bits.expCompData.poke(true.B)
+      dut.io.req.bits.tagAlias.poke(1.U)
+      dut.io.task.valid.expect(true.B)
+      dut.io.req.ready.expect(true.B)
+      dut.io.task.bits.opcode.expect(InternalOpcode.ReadUnique)
+      dut.io.task.bits.srcID.expect("h12".U)
+      dut.io.task.bits.tgtID.expect("h34".U)
+      dut.io.task.bits.txnID.expect("h56".U)
+      dut.io.task.bits.expCompData.expect(true.B)
+      dut.io.task.bits.alias.expect(true.B)
+      dut.io.task.bits.txTarget.expect(3.U)
+    }
+  }
+
+  it should "give an upstream request priority over a local prefetch" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val c = CompactChiParams()
+    test(new CCHIRXREQ(c, p)) { dut =>
+      clear(dut)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      dut.io.req.bits.addr.poke("h4000".U)
+      dut.io.prefetchTask.valid.poke(true.B)
+      dut.io.prefetchTask.bits.address.poke("h8000".U)
+      dut.io.prefetchTask.bits.unique.poke(true.B)
+      dut.io.req.ready.expect(true.B)
+      dut.io.prefetchTask.ready.expect(false.B)
+      dut.io.task.bits.opcode.expect(InternalOpcode.ReadShared)
+    }
+  }
+
+  it should "turn a prefetch into a local Stash request when the request port is idle" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val c = CompactChiParams()
+    test(new CCHIRXREQ(c, p)) { dut =>
+      clear(dut)
+      dut.io.prefetchTask.valid.poke(true.B)
+      dut.io.prefetchTask.bits.address.poke("h1234000".U)
+      dut.io.prefetchTask.bits.unique.poke(true.B)
+      dut.io.prefetchTask.bits.source.poke(2.U)
+      dut.io.task.bits.opcode.expect(InternalOpcode.StashUnique)
+      dut.io.task.bits.fromL2pft.expect(true.B)
+      dut.io.task.bits.txTarget.expect(0.U)
+      dut.io.prefetchTask.ready.expect(true.B)
+    }
+  }
+}
