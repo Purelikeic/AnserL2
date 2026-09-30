@@ -32,8 +32,8 @@ class CCHITXDAT(c: CompactChiParams, p: CacheParams) extends Module {
     }
   }
 
-  val firstDataId = Mux(taskReg.task.off(5), 2.U, 0.U)
-  val secondDataId = Mux(taskReg.task.off(5), 0.U, 2.U)
+  val firstDataId = Mux(taskReg.task.off(5), 1.U, 0.U)
+  val secondDataId = Mux(taskReg.task.off(5), 0.U, 1.U)
   val firstLane = Mux(taskReg.task.off(5), 1.U, 0.U)
   val secondLane = Mux(taskReg.task.off(5), 0.U, 1.U)
   val currentDataId = Mux(beat, secondDataId, firstDataId)
