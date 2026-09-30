@@ -1,0 +1,27 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+class CCHIRXRSP(c: CompactChiParams) extends Module {
+  val io = IO(new Bundle {
+    val rsp = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
+    val compAck = Output(Valid(new CCHICompAck(c)))
+    val snpResp = Output(Valid(new CCHISnoopResp(c)))
+  })
+
+  io.rsp.ready := true.B
+  val fire = io.rsp.valid && io.rsp.ready
+  val isCompAck = io.rsp.bits.opcode === CompactChiOpcode.Rsp.CompAck
+  val isSnpResp = io.rsp.bits.opcode === CompactChiOpcode.Rsp.SnpResp
+  assert(!io.rsp.valid || isCompAck || isSnpResp, "unsupported upstream RSP opcode")
+
+  io.compAck.valid := fire && isCompAck
+  io.compAck.bits.srcID := io.rsp.bits.srcID
+  io.compAck.bits.txnID := io.rsp.bits.txnID
+  io.snpResp.valid := fire && isSnpResp
+  io.snpResp.bits.srcID := io.rsp.bits.srcID
+  io.snpResp.bits.txnID := io.rsp.bits.txnID
+  io.snpResp.bits.respErr := io.rsp.bits.respErr
+  io.snpResp.bits.resp := io.rsp.bits.resp
+}
