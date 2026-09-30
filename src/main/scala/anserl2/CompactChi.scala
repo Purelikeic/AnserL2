@@ -67,6 +67,18 @@ object DownstreamOpcode {
   val CleanInvalid = 0x11.U(7.W)
 }
 
+object DownstreamResponseOpcode {
+  val SnpResp = 0x01.U(5.W)
+  val CompAck = 0x02.U(5.W)
+  val SnpRespFwded = 0x09.U(5.W)
+}
+
+object DownstreamDataOpcode {
+  val SnpRespData = 0x01.U(4.W)
+  val SnpRespDataFwded = 0x06.U(4.W)
+  val CompData = 0x04.U(4.W)
+}
+
 object DownstreamSnoopOpcode {
   val SnpShared = 0x01.U(5.W)
   val SnpClean = 0x02.U(5.W)
