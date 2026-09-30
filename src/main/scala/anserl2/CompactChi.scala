@@ -40,6 +40,15 @@ object CompactChiRespErr {
   val DERR = 2.U(2.W)
 }
 
+object DownstreamOpcode {
+  val ReadUnique = 0x07.U(7.W)
+  val MakeUnique = 0x0c.U(7.W)
+  val ReadNotSharedDirty = 0x26.U(7.W)
+  val MakeInvalid = 0x0f.U(7.W)
+  val CleanShared = 0x10.U(7.W)
+  val CleanInvalid = 0x11.U(7.W)
+}
+
 object CompactChiOpcode {
   object Evt {
     val Evict = 0.U(1.W)
