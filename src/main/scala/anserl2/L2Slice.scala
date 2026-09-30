@@ -80,12 +80,13 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
   mainPipe.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
   mainPipe.io.dirResp_s3 := directory.io.resp
   mainPipe.io.replResp_s3 := directory.io.replResp
+  mainPipe.io.refillBufResp_s3 := refillBuffer.io.resp
   mshrCtl.io.mshrAlloc_s3 <> mainPipe.io.mshrAlloc_s3
   mainPipe.io.dsRdata_s5 := dataStorage.io.rdata
   mainPipe.io.dsError_s5 := dataStorage.io.error
   dataStorage.io.en := mainPipe.io.dsReq_s3.valid
   dataStorage.io.req := mainPipe.io.dsReq_s3
-  dataStorage.io.wdata := 0.U.asTypeOf(new DSBlock(p))
+  dataStorage.io.wdata := mainPipe.io.dsWdata_s3
 
   txRsp.io.task <> mainPipe.io.cchiTXRSPTask
   txRsp.io.l2NodeId := io.l2NodeId
