@@ -16,19 +16,22 @@ class MainPipe(p: CacheParams) extends Module {
     val taskFromArb_s2 = Input(Valid(new TaskBundle(p)))
     val dirResp_s3 = Input(Valid(new DirResult(p)))
     val replResp_s3 = Input(Valid(new ReplacerResult(p)))
+    val refillBufResp_s3 = Input(Valid(new DSBlock(p)))
     val dsRdata_s5 = Input(new DSBlock(p))
     val dsError_s5 = Input(Bool())
     val mshrAlloc_s3 = Output(Valid(new MSHRRequest(p)))
     val cchiTXRSPTask = Decoupled(new TaskBundle(p))
     val cchiTXDATTask = Decoupled(new TaskWithData(p))
     val dsReq_s3 = Output(Valid(new DSRequest(p)))
+    val dsWdata_s3 = Output(new DSBlock(p))
   })
 
   val task = io.taskFromArb_s2.bits
   val dir = io.dirResp_s3.bits
-  val active = io.taskFromArb_s2.valid && io.dirResp_s3.valid
+  val isReplay = task.mshrTask && task.refill && io.replResp_s3.valid
+  val active = io.taskFromArb_s2.valid && (io.dirResp_s3.valid || isReplay)
   val isMaintenance = InternalOpcode.isCmo(task.opcode)
-  val isMiss = !dir.hit
+  val isMiss = !Mux(isReplay, true.B, dir.hit)
   val isEvent = task.opcode === InternalOpcode.Evict ||
     task.opcode === InternalOpcode.WriteBackFull
   val needsMshr = active && !task.mshrTask && !isEvent &&
@@ -52,10 +55,12 @@ class MainPipe(p: CacheParams) extends Module {
   io.cchiTXRSPTask.bits.denied := false.B
   io.cchiTXRSPTask.bits.corrupt := dir.error
 
-  io.dsReq_s3.valid := active && !needsMshr && InternalOpcode.isRead(task.opcode)
+  io.dsReq_s3.valid := (active && !needsMshr && InternalOpcode.isRead(task.opcode)) ||
+    (isReplay && io.refillBufResp_s3.valid)
   io.dsReq_s3.bits.set := task.set
-  io.dsReq_s3.bits.way := dir.way
-  io.dsReq_s3.bits.wen := false.B
+  io.dsReq_s3.bits.way := Mux(isReplay, io.replResp_s3.bits.way, dir.way)
+  io.dsReq_s3.bits.wen := isReplay && io.refillBufResp_s3.valid
+  io.dsWdata_s3 := Mux(isReplay, io.refillBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p)))
 
   when (io.dsReq_s3.valid) {
     readTask_q := task
@@ -63,10 +68,13 @@ class MainPipe(p: CacheParams) extends Module {
   readPending1 := io.dsReq_s3.valid
   readPending2 := readPending1
 
-  io.cchiTXDATTask.valid := readPending2
-  io.cchiTXDATTask.bits.task := readTask_q
-  io.cchiTXDATTask.bits.task.corrupt := readTask_q.corrupt || io.dsError_s5
-  io.cchiTXDATTask.bits.data := io.dsRdata_s5
+  val localDataValid = readPending2
+  val replayDataValid = isReplay && io.refillBufResp_s3.valid
+  io.cchiTXDATTask.valid := localDataValid || replayDataValid
+  io.cchiTXDATTask.bits.task := Mux(replayDataValid, task, readTask_q)
+  io.cchiTXDATTask.bits.task.corrupt := Mux(replayDataValid, task.corrupt,
+    readTask_q.corrupt) || io.dsError_s5
+  io.cchiTXDATTask.bits.data := Mux(replayDataValid, io.refillBufResp_s3.bits, io.dsRdata_s5)
 
   assert(!(io.replResp_s3.valid && !task.mshrTask),
     "replacement results are only valid for MSHR replay tasks")
