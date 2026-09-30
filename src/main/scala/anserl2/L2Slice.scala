@@ -17,9 +17,15 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val upRsp = Decoupled(new CCHITXRSPFlit(c))
     val upDat = Decoupled(new CCHITXDATFlit(c))
+    val upSnp = Decoupled(new CCHISNPFlit(c))
+    val upRspIn = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
+    val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
     val downReq = Decoupled(new CHITXREQFlit(d))
     val downRsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
     val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
+    val downSnp = Flipped(Decoupled(new CHISNPFlit(d)))
+    val downTxRsp = Decoupled(new CHIRSPFlit(d))
+    val downTxDat = Decoupled(new CHITXDATFlit(d))
     val taskToPipe_s2 = Output(Valid(new TaskBundle(p)))
     val dirResp_s3 = Output(Valid(new DirResult(p)))
     val replResp_s3 = Output(Valid(new ReplacerResult(p)))
@@ -32,7 +38,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val reqBuffer = Module(new RequestBuffer(p))
   val requestArb = Module(new RequestArb(p))
   val directory = Module(new Directory(p))
-  val mshrCtl = Module(new MSHRCtl(d, p))
+  val mshrCtl = Module(new MSHRCtl(c, d, p))
   val mainPipe = Module(new MainPipe(p))
   val dataStorage = Module(new DataStorage(p))
   val txRsp = Module(new CCHITXRSP(c, p))
@@ -41,6 +47,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val rxRsp = Module(new CHIRXRSP(d))
   val rxDat = Module(new CHIRXDAT(d))
   val refillBuffer = Module(new RefillBuffer(p))
+  val rxSnp = Module(new CHIRXSNP(d, p))
+  val txSnp = Module(new CCHITXSNP(c))
+  val upRxRsp = Module(new CCHIRXRSP(c))
+  val upRxDat = Module(new CCHIRXDAT(c))
+  val downTxRsp = Module(new CHITXRSP(d, p))
+  val downTxDat = Module(new CHITXDAT(d, p))
   val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   mshrFree_q := VecInit(Seq.fill(p.mshrCount)(false.B))
   when (mainPipe.io.mshrDone.valid) {
@@ -56,8 +68,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   requestArb.io.evtTask <> rxevt.io.task
   requestArb.io.reqTask <> reqBuffer.io.out
 
-  requestArb.io.snpTask.valid := false.B
-  requestArb.io.snpTask.bits := 0.U.asTypeOf(new TaskBundle(p))
+  requestArb.io.snpTask <> rxSnp.io.task
+  rxSnp.io.snp <> io.downSnp
+  rxSnp.io.msInfo := mshrCtl.io.msInfo
   requestArb.io.mshrTask <> mshrCtl.io.mshrTask
   requestArb.io.fromMSHRCtl := 0.U.asTypeOf(new BlockInfo)
   requestArb.io.fromMainPipe := 0.U.asTypeOf(new BlockInfo)
@@ -107,6 +120,21 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.downReq <> txReq.io.req
   refillBuffer.io.w := mshrCtl.io.refillWrite
   refillBuffer.io.read := requestArb.io.refillBufRead_s2
+
+  txSnp.io.task <> mshrCtl.io.cchiSnoopTask
+  txSnp.io.l2NodeId := io.l2NodeId(c.downstreamNodeIdBits - 1, 0)
+  io.upSnp <> txSnp.io.snp
+  upRxRsp.io.rsp <> io.upRspIn
+  upRxDat.io.dat <> io.upDatIn
+  mshrCtl.io.snpResp := upRxRsp.io.snpResp
+  mshrCtl.io.snpDataResp := upRxDat.io.dataResp
+
+  downTxRsp.io.task <> mainPipe.io.chiTXRSPTask
+  downTxRsp.io.l2NodeId := io.l2NodeId
+  io.downTxRsp <> downTxRsp.io.rsp
+  downTxDat.io.task <> mainPipe.io.chiTXDATTask
+  downTxDat.io.l2NodeId := io.l2NodeId
+  io.downTxDat <> downTxDat.io.dat
 
   io.taskToPipe_s2 := requestArb.io.taskToPipe_s2
   io.dirResp_s3 := directory.io.resp
