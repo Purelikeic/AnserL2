@@ -41,6 +41,11 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
   val rxRsp = Module(new CHIRXRSP(c))
   val rxDat = Module(new CHIRXDAT(c))
   val refillBuffer = Module(new RefillBuffer(p))
+  val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  mshrFree_q := VecInit(Seq.fill(p.mshrCount)(false.B))
+  when (mainPipe.io.mshrDone.valid) {
+    mshrFree_q(mainPipe.io.mshrDone.bits) := true.B
+  }
 
   rxreq.io.req <> io.req
   rxreq.io.vaddr := io.vaddr
@@ -69,13 +74,11 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
   reqBuffer.io.s1Entrance := requestArb.io.s1Entrance
 
   directory.io.read <> requestArb.io.dirRead_s1
-  directory.io.metaWReq.valid := false.B
-  directory.io.metaWReq.bits := 0.U.asTypeOf(new MetaWrite(p))
-  directory.io.tagWReq.valid := false.B
-  directory.io.tagWReq.bits := 0.U.asTypeOf(new TagWrite(p))
+  directory.io.metaWReq <> mainPipe.io.metaWReq
+  directory.io.tagWReq <> mainPipe.io.tagWReq
   directory.io.msInfo := mshrCtl.io.msInfo
 
-  mshrCtl.io.free := VecInit(Seq.fill(p.mshrCount)(false.B))
+  mshrCtl.io.free := mshrFree_q
 
   mainPipe.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
   mainPipe.io.dirResp_s3 := directory.io.resp
