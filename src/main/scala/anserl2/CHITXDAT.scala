@@ -4,14 +4,14 @@ import chisel3._
 import chisel3.util._
 
 /** Serializes a task with data onto the downstream CHI DAT channel. */
-class CHITXDAT(c: CompactChiParams, p: CacheParams) extends Module {
-  require(c.dataBits == p.dataBits)
+class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
+  require(d.dataBits == p.dataBits)
   require(p.beatCount == 2)
 
   val io = IO(new Bundle {
     val task = Flipped(Decoupled(new TaskWithData(p)))
-    val dat = Decoupled(new CHITXDATFlit(c))
-    val l2NodeId = Input(UInt(c.upstreamNodeIdBits.W))
+    val dat = Decoupled(new CHITXDATFlit(d))
+    val l2NodeId = Input(UInt(d.nodeIdBits.W))
   })
 
   val active = RegInit(false.B)
