@@ -70,6 +70,12 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
   directory.io.msInfo := mshrCtl.io.msInfo
 
   mshrCtl.io.free := VecInit(Seq.fill(p.mshrCount)(false.B))
+  mshrCtl.io.chiRXRSP.valid := false.B
+  mshrCtl.io.chiRXRSP.bits := 0.U.asTypeOf(new CHIDownstreamResp(CompactChiParams()))
+  mshrCtl.io.chiRXDAT.valid := false.B
+  mshrCtl.io.chiRXDAT.bits := 0.U.asTypeOf(new CHIDownstreamData(CompactChiParams()))
+  mshrCtl.io.chiTXREQTask.ready := true.B
+  mshrCtl.io.mshrTask.ready := true.B
 
   mainPipe.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
   mainPipe.io.dirResp_s3 := directory.io.resp
