@@ -10,12 +10,21 @@ class MSHRCtl(p: CacheParams) extends Module {
     val mshrAllocPtr = Output(UInt(p.mshrBits.W))
     val free = Input(Vec(p.mshrCount, Bool()))
     val msInfo = Output(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
+    val chiTXREQTask = Decoupled(new TaskBundle(p))
+    val chiRXRSP = Input(Valid(new CHIDownstreamResp(CompactChiParams())))
+    val chiRXDAT = Input(Valid(new CHIDownstreamData(CompactChiParams())))
+    val mshrTask = Decoupled(new TaskBundle(p))
+    val refillWrite = Output(Valid(new MSHRBufWrite(p)))
     val count = Output(UInt(Widths.index(p.mshrCount + 1).W))
   })
 
   val validReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val taskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U.asTypeOf(new TaskBundle(p)))))
   val dirReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U.asTypeOf(new DirResult(p)))))
+  val reqSentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val replaySentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val dataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
+  val dataReadyReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
 
   val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || io.free(i)))
   val hasAvailable = available.asUInt.orR
@@ -26,11 +35,73 @@ class MSHRCtl(p: CacheParams) extends Module {
     validReg(allocPtr) := true.B
     taskReg(allocPtr) := io.mshrAlloc_s3.bits.task
     dirReg(allocPtr) := io.mshrAlloc_s3.bits.dirResult
+    reqSentReg(allocPtr) := false.B
+    replaySentReg(allocPtr) := false.B
+    dataMaskReg(allocPtr) := 0.U
+    dataReadyReg(allocPtr) := false.B
   }
   for (i <- 0 until p.mshrCount) {
     when (io.free(i) && !(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)) {
       validReg(i) := false.B
+      reqSentReg(i) := false.B
+      replaySentReg(i) := false.B
+      dataMaskReg(i) := 0.U
+      dataReadyReg(i) := false.B
     }
+  }
+
+  val rxDataInRange = io.chiRXDAT.bits.txnID < p.mshrCount.U
+  val rxId = io.chiRXDAT.bits.txnID(p.mshrBits - 1, 0)
+  val rxDataMatch = io.chiRXDAT.valid && rxDataInRange && validReg(rxId)
+  val rxDataBeatValid = io.chiRXDAT.bits.dataID === 0.U || io.chiRXDAT.bits.dataID === 2.U
+  val rxDataBeatMask = Mux(io.chiRXDAT.bits.dataID === 2.U, 2.U, 1.U)
+
+  io.refillWrite.valid := rxDataMatch && rxDataBeatValid
+  io.refillWrite.bits.id := rxId
+  io.refillWrite.bits.beatMask := rxDataBeatMask
+  for (beat <- 0 until p.beatCount) {
+    io.refillWrite.bits.data.data(beat) := io.chiRXDAT.bits.data
+  }
+
+  when (rxDataMatch && rxDataBeatValid) {
+    val nextMask = dataMaskReg(rxId) | rxDataBeatMask
+    dataMaskReg(rxId) := nextMask
+    when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
+      dataReadyReg(rxId) := true.B
+    }
+  }
+
+  val txReqCandidates = VecInit((0 until p.mshrCount).map(i =>
+    validReg(i) && !reqSentReg(i) && !dirReg(i).hit))
+  val txReqValid = txReqCandidates.asUInt.orR
+  val txReqId = PriorityEncoder(txReqCandidates)
+  val txReqTask = Wire(new TaskBundle(p))
+  txReqTask := taskReg(txReqId)
+  txReqTask.mshrTask := true.B
+  txReqTask.mshrId := txReqId
+  txReqTask.chiOpcode := Mux(taskReg(txReqId).opcode === InternalOpcode.ReadUnique,
+    DownstreamOpcode.ReadUnique, DownstreamOpcode.ReadNotSharedDirty)
+  io.chiTXREQTask.valid := txReqValid
+  io.chiTXREQTask.bits := txReqTask
+  when (io.chiTXREQTask.fire) {
+    reqSentReg(txReqId) := true.B
+  }
+
+  val replayCandidates = VecInit((0 until p.mshrCount).map(i =>
+    validReg(i) && dataReadyReg(i) && !replaySentReg(i)))
+  val replayValid = replayCandidates.asUInt.orR
+  val replayId = PriorityEncoder(replayCandidates)
+  val replayTask = Wire(new TaskBundle(p))
+  replayTask := taskReg(replayId)
+  replayTask.mshrTask := true.B
+  replayTask.mshrId := replayId
+  replayTask.refill := true.B
+  replayTask.wayMask := Fill(p.ways, 1.U(1.W))
+  io.mshrTask.valid := replayValid
+  io.mshrTask.bits := replayTask
+  when (io.mshrTask.fire) {
+    replaySentReg(replayId) := true.B
+    dataReadyReg(replayId) := false.B
   }
 
   for (i <- 0 until p.mshrCount) {
