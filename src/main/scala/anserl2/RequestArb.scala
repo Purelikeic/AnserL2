@@ -93,15 +93,21 @@ class RequestArb(p: CacheParams) extends Module {
 
   val task_s2 = RegInit(0.U.asTypeOf(new TaskBundle(p)))
   val task_s2_valid = RegInit(false.B)
+  val taskPipe_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  val taskPipe_valid = RegInit(false.B)
   task_s2_valid := selectedFire
+  taskPipe_valid := task_s2_valid
+  when (task_s2_valid) {
+    taskPipe_q := task_s2
+  }
   when (selectedFire) {
     task_s2 := selectedTask
   }
 
   io.taskInfo_s1.valid := selectedFire
   io.taskInfo_s1.bits := selectedTask
-  io.taskToPipe_s2.valid := task_s2_valid
-  io.taskToPipe_s2.bits := task_s2
+  io.taskToPipe_s2.valid := taskPipe_valid
+  io.taskToPipe_s2.bits := taskPipe_q
 
   io.refillBufRead_s2.valid := task_s2_valid && task_s2.mshrTask && task_s2.refill &&
     !task_s2.drainWriteBack
