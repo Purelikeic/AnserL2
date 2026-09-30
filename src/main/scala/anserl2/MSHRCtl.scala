@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util._
 
 /** MSHR allocation table and the address/way information broadcast to ingress logic. */
-class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
+class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
   val io = IO(new Bundle {
     val mshrAlloc_s3 = Flipped(Valid(new MSHRRequest(p)))
     val mshrAllocPtr = Output(UInt(p.mshrBits.W))
@@ -15,6 +15,9 @@ class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
     val chiRXDAT = Input(Valid(new CHIDownstreamData(d)))
     val mshrTask = Decoupled(new TaskBundle(p))
     val refillWrite = Output(Valid(new MSHRBufWrite(p)))
+    val cchiSnoopTask = Decoupled(new CCHISnoopTask(c))
+    val snpResp = Input(Valid(new CCHISnoopResp(c)))
+    val snpDataResp = Input(Valid(new CCHIDataResp(c)))
     val count = Output(UInt(Widths.index(p.mshrCount + 1).W))
   })
 
@@ -25,6 +28,8 @@ class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
   val replaySentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val dataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
   val dataReadyReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val snoopSentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val snoopDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
 
   val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || io.free(i)))
   val hasAvailable = available.asUInt.orR
@@ -39,6 +44,8 @@ class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
     replaySentReg(allocPtr) := false.B
     dataMaskReg(allocPtr) := 0.U
     dataReadyReg(allocPtr) := false.B
+    snoopSentReg(allocPtr) := false.B
+    snoopDoneReg(allocPtr) := false.B
   }
   for (i <- 0 until p.mshrCount) {
     when (io.free(i) && !(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)) {
@@ -47,6 +54,8 @@ class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
       replaySentReg(i) := false.B
       dataMaskReg(i) := 0.U
       dataReadyReg(i) := false.B
+      snoopSentReg(i) := false.B
+      snoopDoneReg(i) := false.B
     }
   }
 
@@ -71,8 +80,41 @@ class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
     }
   }
 
+  val snoopCandidates = VecInit((0 until p.mshrCount).map(i =>
+    validReg(i) && taskReg(i).channel === TaskChannel.Snp &&
+      dirReg(i).meta.client && !snoopSentReg(i)))
+  val snoopValid = snoopCandidates.asUInt.orR
+  val snoopId = PriorityEncoder(snoopCandidates)
+  val invalidatingSnoop = taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
+    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
+    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
+    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
+    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
+  io.cchiSnoopTask.valid := snoopValid
+  io.cchiSnoopTask.bits.address := Cat(taskReg(snoopId).tag, taskReg(snoopId).set,
+    0.U(p.lineOffsetBits.W))
+  io.cchiSnoopTask.bits.chiOpcode := Mux(invalidatingSnoop,
+    CompactChiOpcode.Snp.SnpToInvalid, CompactChiOpcode.Snp.SnpToShared)
+  io.cchiSnoopTask.bits.targetID := 0.U
+  io.cchiSnoopTask.bits.snoopTxnID := snoopId
+  when (io.cchiSnoopTask.fire) {
+    snoopSentReg(snoopId) := true.B
+  }
+
+  val snpRespInRange = io.snpResp.bits.txnID < p.mshrCount.U
+  val snpRespId = io.snpResp.bits.txnID(p.mshrBits - 1, 0)
+  when (io.snpResp.valid && snpRespInRange && validReg(snpRespId)) {
+    snoopDoneReg(snpRespId) := true.B
+  }
+  val snpDataInRange = io.snpDataResp.bits.txnID < p.mshrCount.U
+  val snpDataId = io.snpDataResp.bits.txnID(p.mshrBits - 1, 0)
+  when (io.snpDataResp.valid && snpDataInRange && validReg(snpDataId)) {
+    snoopDoneReg(snpDataId) := true.B
+  }
+
   val txReqCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && !reqSentReg(i) && !dirReg(i).hit))
+    validReg(i) && taskReg(i).channel =/= TaskChannel.Snp &&
+      !reqSentReg(i) && !dirReg(i).hit))
   val txReqValid = txReqCandidates.asUInt.orR
   val txReqId = PriorityEncoder(txReqCandidates)
   val txReqTask = Wire(new TaskBundle(p))
@@ -88,14 +130,15 @@ class MSHRCtl(d: ChiParams, p: CacheParams) extends Module {
   }
 
   val replayCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && dataReadyReg(i) && !replaySentReg(i)))
+    validReg(i) && !replaySentReg(i) &&
+      (dataReadyReg(i) || taskReg(i).channel === TaskChannel.Snp && snoopDoneReg(i))))
   val replayValid = replayCandidates.asUInt.orR
   val replayId = PriorityEncoder(replayCandidates)
   val replayTask = Wire(new TaskBundle(p))
   replayTask := taskReg(replayId)
   replayTask.mshrTask := true.B
   replayTask.mshrId := replayId
-  replayTask.refill := true.B
+  replayTask.refill := taskReg(replayId).channel =/= TaskChannel.Snp
   replayTask.wayMask := Fill(p.ways, 1.U(1.W))
   io.mshrTask.valid := replayValid
   io.mshrTask.bits := replayTask
