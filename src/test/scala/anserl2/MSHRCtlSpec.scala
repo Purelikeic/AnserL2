@@ -8,6 +8,10 @@ import org.scalatest.matchers.should.Matchers
 class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def init(dut: MSHRCtl, p: CacheParams): Unit = {
     dut.io.mshrAlloc_s3.valid.poke(false.B)
+    dut.io.chiRXRSP.valid.poke(false.B)
+    dut.io.chiRXDAT.valid.poke(false.B)
+    dut.io.chiTXREQTask.ready.poke(true.B)
+    dut.io.mshrTask.ready.poke(true.B)
     for (i <- 0 until p.mshrCount) {
       dut.io.free(i).poke(false.B)
       dut.io.msInfo(i).valid.expect(false.B)
