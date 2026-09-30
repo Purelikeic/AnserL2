@@ -14,6 +14,9 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
+    val l2NodeId = Input(UInt(c.downstreamNodeIdBits.W))
+    val upRsp = Decoupled(new CCHITXRSPFlit(c))
+    val upDat = Decoupled(new CCHITXDATFlit(c))
     val taskToPipe_s2 = Output(Valid(new TaskBundle(p)))
     val dirResp_s3 = Output(Valid(new DirResult(p)))
     val replResp_s3 = Output(Valid(new ReplacerResult(p)))
@@ -27,6 +30,10 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
   val requestArb = Module(new RequestArb(p))
   val directory = Module(new Directory(p))
   val mshrCtl = Module(new MSHRCtl(p))
+  val mainPipe = Module(new MainPipe(p))
+  val dataStorage = Module(new DataStorage(p))
+  val txRsp = Module(new CCHITXRSP(c, p))
+  val txDat = Module(new CCHITXDAT(c, p))
 
   rxreq.io.req <> io.req
   rxreq.io.vaddr := io.vaddr
@@ -62,9 +69,24 @@ class L2Slice(c: CompactChiParams, p: CacheParams) extends Module {
   directory.io.tagWReq.bits := 0.U.asTypeOf(new TagWrite(p))
   directory.io.msInfo := mshrCtl.io.msInfo
 
-  mshrCtl.io.mshrAlloc_s3.valid := false.B
-  mshrCtl.io.mshrAlloc_s3.bits := 0.U.asTypeOf(new MSHRRequest(p))
   mshrCtl.io.free := VecInit(Seq.fill(p.mshrCount)(false.B))
+
+  mainPipe.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
+  mainPipe.io.dirResp_s3 := directory.io.resp
+  mainPipe.io.replResp_s3 := directory.io.replResp
+  mshrCtl.io.mshrAlloc_s3 <> mainPipe.io.mshrAlloc_s3
+  mainPipe.io.dsRdata_s5 := dataStorage.io.rdata
+  mainPipe.io.dsError_s5 := dataStorage.io.error
+  dataStorage.io.en := mainPipe.io.dsReq_s3.valid
+  dataStorage.io.req := mainPipe.io.dsReq_s3
+  dataStorage.io.wdata := 0.U.asTypeOf(new DSBlock(p))
+
+  txRsp.io.task <> mainPipe.io.cchiTXRSPTask
+  txRsp.io.l2NodeId := io.l2NodeId
+  io.upRsp <> txRsp.io.rsp
+  txDat.io.task <> mainPipe.io.cchiTXDATTask
+  txDat.io.l2NodeId := io.l2NodeId
+  io.upDat <> txDat.io.dat
 
   io.taskToPipe_s2 := requestArb.io.taskToPipe_s2
   io.dirResp_s3 := directory.io.resp
