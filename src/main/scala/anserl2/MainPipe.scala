@@ -16,6 +16,8 @@ class MainPipe(p: CacheParams) extends Module {
     val taskFromArb_s2 = Input(Valid(new TaskBundle(p)))
     val dirResp_s3 = Input(Valid(new DirResult(p)))
     val replResp_s3 = Input(Valid(new ReplacerResult(p)))
+    val dsRdata_s5 = Input(new DSBlock(p))
+    val dsError_s5 = Input(Bool())
     val mshrAlloc_s3 = Output(Valid(new MSHRRequest(p)))
     val cchiTXRSPTask = Decoupled(new TaskBundle(p))
     val cchiTXDATTask = Decoupled(new TaskWithData(p))
@@ -33,6 +35,9 @@ class MainPipe(p: CacheParams) extends Module {
     (isMiss || isMaintenance || task.opcode === InternalOpcode.ReadUnique ||
       task.opcode === InternalOpcode.MakeUnique)
 
+  val readTask_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  val readPending1 = RegInit(false.B)
+  val readPending2 = RegInit(false.B)
   io.mshrAlloc_s3.valid := needsMshr
   io.mshrAlloc_s3.bits.task := task
   io.mshrAlloc_s3.bits.dirResult := dir
@@ -52,8 +57,16 @@ class MainPipe(p: CacheParams) extends Module {
   io.dsReq_s3.bits.way := dir.way
   io.dsReq_s3.bits.wen := false.B
 
-  io.cchiTXDATTask.valid := false.B
-  io.cchiTXDATTask.bits := 0.U.asTypeOf(new TaskWithData(p))
+  when (io.dsReq_s3.valid) {
+    readTask_q := task
+  }
+  readPending1 := io.dsReq_s3.valid
+  readPending2 := readPending1
+
+  io.cchiTXDATTask.valid := readPending2
+  io.cchiTXDATTask.bits.task := readTask_q
+  io.cchiTXDATTask.bits.task.corrupt := readTask_q.corrupt || io.dsError_s5
+  io.cchiTXDATTask.bits.data := io.dsRdata_s5
 
   assert(!(io.replResp_s3.valid && !task.mshrTask),
     "replacement results are only valid for MSHR replay tasks")
