@@ -62,9 +62,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     info.valid && !info.bits.willFree && info.bits.set === io.in.bits.set))
   val inS2SameSet = io.taskFromArb_s2.valid &&
     io.taskFromArb_s2.bits.set === io.in.bits.set
-  val inS1SameSet = io.s1Entrance.valid &&
-    io.s1Entrance.bits.set === io.in.bits.set
-  val noFreeWay = setOccupants + inS2SameSet.asUInt + inS1SameSet.asUInt >= p.ways.U
+  val noFreeWay = setOccupants + inS2SameSet.asUInt >= p.ways.U
   val blockedByPipe = io.mainPipeBlock.asUInt.orR
 
   val full = entriesReg.map(_.valid).reduce(_ && _)
@@ -88,7 +86,6 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
       info.valid && !info.bits.willFree && info.bits.set === entry.task.set &&
         info.bits.tag === entry.task.tag).reduce(_ || _)
     val entrySetBlocked = io.mainPipeBlock.asUInt.orR ||
-      (io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set) ||
       (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set)
     selectedEntryValid(i) := entry.valid && entry.waitMP === 0.U &&
       entry.waitMS === 0.U && !entryMshrConflict && !entrySetBlocked
