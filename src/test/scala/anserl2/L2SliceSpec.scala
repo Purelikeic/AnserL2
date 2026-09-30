@@ -1,0 +1,42 @@
+package anserl2
+
+import chisel3._
+import chiseltest._
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  it should "route an upstream request through buffering, arbitration, and directory" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    test(new L2Slice(c, p)) { dut =>
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      dut.io.req.bits.addr.poke("h1234000".U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(2.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(4.U)
+      dut.io.req.bits.excl.poke(false.B)
+      dut.io.req.bits.wayValid.poke(false.B)
+      dut.io.req.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+      var sawTask = false
+      var sawDir = false
+      for (_ <- 0 until 6) {
+        sawTask = sawTask || dut.io.taskToPipe_s2.valid.peek().litToBoolean
+        sawDir = sawDir || dut.io.dirResp_s3.valid.peek().litToBoolean
+        dut.clock.step()
+      }
+      sawTask shouldBe true
+      sawDir shouldBe true
+    }
+  }
+}
