@@ -13,6 +13,9 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.req.valid.poke(false.B)
       dut.io.evt.valid.poke(false.B)
       dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
       dut.io.vaddr.poke(0.U)
       dut.clock.step(3)
 
