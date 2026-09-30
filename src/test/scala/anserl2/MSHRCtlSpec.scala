@@ -45,6 +45,32 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "write refill beats and schedule a replay after both beats arrive" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.io.chiRXDAT.bits.data.poke("h1111".U)
+      dut.io.refillWrite.valid.expect(true.B)
+      dut.io.mshrTask.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.io.chiRXDAT.bits.data.poke("h2222".U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.mshrTask.expect(true.B)
+      dut.io.mshrTask.bits.refill.expect(true.B)
+      dut.io.mshrTask.bits.mshrId.expect(0.U)
+    }
+  }
+
   it should "reuse an MSHR released in the same cycle" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(p)) { dut =>
