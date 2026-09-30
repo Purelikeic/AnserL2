@@ -31,7 +31,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "allocate the lowest free MSHR and broadcast its address" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
-    test(new MSHRCtl(p)) { dut =>
+    test(new MSHRCtl(ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 2, 0x44, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -47,7 +47,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "write refill beats and schedule a replay after both beats arrive" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(p)) { dut =>
+    test(new MSHRCtl(ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -73,7 +73,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "reuse an MSHR released in the same cycle" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(p)) { dut =>
+    test(new MSHRCtl(ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 1, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
