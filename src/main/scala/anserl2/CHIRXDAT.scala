@@ -3,10 +3,10 @@ package anserl2
 import chisel3._
 import chisel3.util._
 
-class CHIRXDAT(c: CompactChiParams) extends Module {
+class CHIRXDAT(d: ChiParams) extends Module {
   val io = IO(new Bundle {
-    val dat = Flipped(Decoupled(new CHIDownstreamData(c)))
-    val data = Output(Valid(new CHIDownstreamData(c)))
+    val dat = Flipped(Decoupled(new CHIDownstreamData(d)))
+    val data = Output(Valid(new CHIDownstreamData(d)))
   })
 
   io.dat.ready := true.B
