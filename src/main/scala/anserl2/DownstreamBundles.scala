@@ -2,14 +2,14 @@ package anserl2
 
 import chisel3._
 
-class CHITXDATFlit(c: CompactChiParams) extends Bundle {
-  val txnID = UInt(c.txnIdBits.W)
-  val srcID = UInt(c.upstreamNodeIdBits.W)
-  val tgtID = UInt(c.downstreamNodeIdBits.W)
-  val opcode = UInt(c.downDatOpcodeBits.W)
-  val dbID = UInt(c.dbidBits.W)
-  val respErr = UInt(c.respErrBits.W)
-  val resp = UInt(c.respBits.W)
-  val dataID = UInt(c.dataIdBits.W)
-  val data = UInt(c.dataBits.W)
+class CHITXDATFlit(d: ChiParams) extends Bundle {
+  val txnID = UInt(d.txnIdBits.W)
+  val srcID = UInt(d.nodeIdBits.W)
+  val tgtID = UInt(d.nodeIdBits.W)
+  val opcode = UInt(d.datOpcodeBits.W)
+  val dbID = UInt(d.dbidBits.W)
+  val respErr = UInt(d.respErrBits.W)
+  val resp = UInt(d.respBits.W)
+  val dataID = UInt(d.dataIdBits.W)
+  val data = UInt(d.dataBits.W)
 }
