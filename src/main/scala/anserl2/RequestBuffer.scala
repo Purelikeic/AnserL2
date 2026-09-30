@@ -1,0 +1,128 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+class ReqEntry(p: CacheParams) extends Bundle {
+  val valid = Bool()
+  val task = new TaskBundle(p)
+  val waitMP = UInt(4.W)
+  val waitMS = UInt(p.mshrCount.W)
+}
+
+/** Four-entry request buffer with a one-entry arbitration holding register. */
+class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
+  require(entries > 0)
+
+  val io = IO(new Bundle {
+    val in = Flipped(Decoupled(new TaskBundle(p)))
+    val out = Decoupled(new TaskBundle(p))
+    val mshrInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
+    val mainPipeBlock = Input(Vec(2, Bool()))
+    val taskFromArb_s2 = Input(Valid(new TaskBundle(p)))
+    val s1Entrance = Input(Valid(new PipeEntranceStatus(p)))
+    val aMergeTask = Output(Valid(new AMergeTask(p)))
+    val ATag = Output(UInt(p.tagBits.W))
+    val ASet = Output(UInt(p.setBits.W))
+    val hasHitPfInMSHR = Output(Valid(UInt(2.W)))
+    val hasPfLateInMSHR = Output(Valid(UInt(2.W)))
+    val hasMergeA = Output(Bool())
+  })
+
+  val entriesReg = RegInit(VecInit(Seq.fill(entries)(0.U.asTypeOf(new ReqEntry(p)))))
+  val chosenValid = RegInit(false.B)
+  val chosenId = RegInit(0.U(Widths.index(entries).W))
+  val chosenTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+
+  io.ATag := io.in.bits.tag
+  io.ASet := io.in.bits.set
+
+  val sameAddress = Wire(Vec(p.mshrCount, Bool()))
+  val mergeCandidates = Wire(Vec(p.mshrCount, Bool()))
+  val duplicateCandidates = Wire(Vec(p.mshrCount, Bool()))
+  for (i <- 0 until p.mshrCount) {
+    val info = io.mshrInfo(i)
+    sameAddress(i) := info.valid && !info.bits.willFree &&
+      info.bits.set === io.in.bits.set && info.bits.tag === io.in.bits.tag
+    mergeCandidates(i) := sameAddress(i) && info.bits.isPrefetch &&
+      !info.bits.blockRefill && !info.bits.mergeA &&
+      (io.in.bits.opcode === InternalOpcode.ReadShared ||
+        io.in.bits.opcode === InternalOpcode.ReadUnique ||
+        io.in.bits.opcode === InternalOpcode.MakeUnique)
+    duplicateCandidates(i) := sameAddress(i) && info.bits.isPrefetch && io.in.bits.fromL2pft
+  }
+
+  val mergeHit = mergeCandidates.asUInt.orR
+  val duplicateHit = duplicateCandidates.asUInt.orR
+  val mergeId = PriorityEncoder(mergeCandidates)
+  val duplicateId = PriorityEncoder(duplicateCandidates)
+  val addressConflict = sameAddress.asUInt.orR && !mergeHit && !duplicateHit
+
+  val setOccupants = PopCount(io.mshrInfo.map(info =>
+    info.valid && !info.bits.willFree && info.bits.set === io.in.bits.set))
+  val inS2SameSet = io.taskFromArb_s2.valid &&
+    io.taskFromArb_s2.bits.set === io.in.bits.set
+  val inS1SameSet = io.s1Entrance.valid &&
+    io.s1Entrance.bits.set === io.in.bits.set
+  val noFreeWay = setOccupants + inS2SameSet.asUInt + inS1SameSet.asUInt >= p.ways.U
+  val blockedByPipe = io.mainPipeBlock.asUInt.orR
+
+  val full = entriesReg.map(_.valid).reduce(_ && _)
+  val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
+  val hasFreeEntry = freeMask.orR
+  val canFlow = io.in.valid && !chosenValid && !full && !addressConflict &&
+    !blockedByPipe && !noFreeWay
+  val doFlow = canFlow && io.out.ready
+
+  io.out.valid := chosenValid || canFlow
+  io.out.bits := Mux(chosenValid, chosenTask, io.in.bits)
+  io.in.ready := mergeHit || duplicateHit ||
+    (!chosenValid && !full)
+
+  val inFire = io.in.valid && io.in.ready
+  val enqueue = inFire && !doFlow && !mergeHit && !duplicateHit
+  val selectedEntryValid = Wire(Vec(entries, Bool()))
+  for (i <- 0 until entries) {
+    val entry = entriesReg(i)
+    val entryMshrConflict = io.mshrInfo.map(info =>
+      info.valid && !info.bits.willFree && info.bits.set === entry.task.set &&
+        info.bits.tag === entry.task.tag).reduce(_ || _)
+    val entrySetBlocked = io.mainPipeBlock.asUInt.orR ||
+      (io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set) ||
+      (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set)
+    selectedEntryValid(i) := entry.valid && entry.waitMP === 0.U &&
+      entry.waitMS === 0.U && !entryMshrConflict && !entrySetBlocked
+  }
+  val selectedEntry = PriorityEncoder(selectedEntryValid)
+  val selectedEntryFire = !chosenValid && selectedEntryValid.asUInt.orR
+
+  when (enqueue) {
+    val newEntry = Wire(new ReqEntry(p))
+    newEntry := 0.U.asTypeOf(new ReqEntry(p))
+    newEntry.valid := true.B
+    newEntry.task := io.in.bits
+    entriesReg(PriorityEncoder(freeMask)) := newEntry
+  }
+
+  when (selectedEntryFire) {
+    chosenValid := true.B
+    chosenId := selectedEntry
+    chosenTask := entriesReg(selectedEntry).task
+  }
+
+  when (chosenValid && io.out.fire) {
+    chosenValid := false.B
+    entriesReg(chosenId).valid := false.B
+  }
+
+  io.aMergeTask.valid := io.in.valid && mergeHit
+  io.aMergeTask.bits.id := mergeId
+  io.aMergeTask.bits.task := io.in.bits
+  io.hasMergeA := io.in.valid && mergeHit
+  io.hasHitPfInMSHR.valid := io.in.valid && mergeHit
+  io.hasHitPfInMSHR.bits := mergeId
+  io.hasPfLateInMSHR.valid := io.in.valid && duplicateHit
+  io.hasPfLateInMSHR.bits := duplicateId
+
+  assert(!(io.aMergeTask.valid && !io.in.ready), "merge must not be backpressured")
+}
