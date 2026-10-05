@@ -366,7 +366,7 @@ class MainPipe(p: CacheParams) extends Module {
     s4.datFwd := (snoopWbbData || s3DeferDownDat) && fwdSnoopOpcode
     s4.datFromDS := s3DeferUpDat || s3DeferDownDat
     s4.victimCapture := s3VictimCapture
-    s4.doneEn := s3DoneEn
+    s4.doneEn := s3DoneEn && !s3Pulse
   }
   s5_valid := s4_valid
   when (s4_valid) {
@@ -379,7 +379,7 @@ class MainPipe(p: CacheParams) extends Module {
     s5.datFwd := s4.datFwd
     s5.datFromDS := s4.datFromDS
     s5.victimCapture := s4.victimCapture
-    s5.doneEn := s4.doneEn
+    s5.doneEn := s4.doneEn && !s4DoneClaim
   }
 
   io.victimWrite.valid := s5_valid && s5.victimCapture
