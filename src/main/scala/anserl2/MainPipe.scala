@@ -3,13 +3,30 @@ package anserl2
 import chisel3._
 import chisel3.util._
 
+/** Transmit context carried across s4/s5 while outputs wait for acceptance. */
+class MainPipeStage(p: CacheParams) extends Bundle {
+  val task = new TaskBundle(p)
+  val data = new DSBlock(p)
+  val pendUpRsp = Bool()
+  val pendUpDat = Bool()
+  val pendDownRsp = Bool()
+  val pendDownDat = Bool()
+  val datFwd = Bool()
+  val datFromDS = Bool()
+  val victimCapture = Bool()
+  val doneEn = Bool()
+}
+
 /**
-  * Initial MainPipe decision stage.
-  *
-  * This stage owns the s3 decision boundary: it either allocates an MSHR for
-  * a directory miss/maintenance request, starts a DataStorage read for a
-  * local hit, or emits a local no-data completion. Data-bearing completion,
-  * directory writes, and MSHR replay tasks are subsequent stages.
+  * MainPipe s3-s5. s3 owns the decision boundary: MSHR allocation, directory
+  * writes, DataStorage access, and transmit task generation. Every transmit
+  * output retries from stage registers at s4 and s5 (priority s5 > s4 > s3)
+  * until its queue accepts it, so a task never disappears under consumer
+  * backpressure. A forwarded Snoop holds its Home data task and DCT task
+  * together until both queues can accept them. mshrDone is emitted once per
+  * MSHR task when all of its outputs have been accepted; a completion that
+  * loses the single mshrDone port advances as an empty shell and pulses at
+  * the next stage (s5 always wins the port, so pulses never drop).
   */
 class MainPipe(p: CacheParams) extends Module {
   val io = IO(new Bundle {
@@ -37,8 +54,10 @@ class MainPipe(p: CacheParams) extends Module {
     val cmoLineDone = Output(Bool())
     val dsReq_s3 = Output(Valid(new DSRequest(p)))
     val dsWdata_s3 = Output(new DSBlock(p))
+    val statusVecToTX = Output(Vec(3, Valid(new PipeStatusWithCCHI(p))))
   })
 
+  // ---------------- s3 decision ----------------
   val task = io.taskFromArb_s2.bits
   val dir = io.dirResp_s3.bits
   val isSnoop = task.channel === TaskChannel.Snp
@@ -67,14 +86,6 @@ class MainPipe(p: CacheParams) extends Module {
     (snoopNeedsUpstream || reqNeedsUpstream || reqNeedsPermission || !isSnoop &&
       (isMiss || isMaintenance))
 
-  val readTask_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
-  val dsReq_q = RegInit(0.U.asTypeOf(new DSRequest(p)))
-  val dsWdata_q = RegInit(0.U.asTypeOf(new DSBlock(p)))
-  val readPending1 = RegInit(false.B)
-  val readPending2 = RegInit(false.B)
-  val victimPending1 = RegInit(false.B)
-  val victimPending2 = RegInit(false.B)
-  val victimId_q = RegInit(0.U(p.mshrBits.W))
   io.mshrAlloc_s3.valid := needsMshr
   io.mshrAlloc_s3.bits.task := task
   io.mshrAlloc_s3.bits.dirResult := dir
@@ -89,30 +100,13 @@ class MainPipe(p: CacheParams) extends Module {
     (task.opcode === InternalOpcode.Evict ||
       task.opcode === InternalOpcode.WriteBackFull ||
       task.opcode === InternalOpcode.MakeUnique)
-  io.cchiTXRSPTask.valid := localNoData || (cmoComplete && !task.cmoAll) ||
-    ((localStashComplete || stashRefillReady) && task.expCompStash) || permissionComplete
-  io.cchiTXRSPTask.bits := task
-  when (task.opcode === InternalOpcode.WriteBackFull) {
-    io.cchiTXRSPTask.bits.way := dir.way
-  }
-  io.cchiTXRSPTask.bits.resp := 0.U
-  io.cchiTXRSPTask.bits.denied := false.B
-  io.cchiTXRSPTask.bits.corrupt := dir.error
 
   val snoopResp = Mux(!dir.hit, 0.U,
     Mux(dir.meta.state === CacheState.SC, 1.U,
       Mux(dir.meta.state === CacheState.UC, 2.U, 6.U)))
   val snoopNeedsData = isSnoop && dir.hit &&
     (dir.meta.state === CacheState.UD || task.retToSrc)
-  val localSnoopRsp = active && isSnoop && !needsMshr && !snoopNeedsData
-  io.chiTXRSPTask.valid := localSnoopRsp
-  io.chiTXRSPTask.bits := task
-  io.chiTXRSPTask.bits.chiOpcode := DownstreamResponseOpcode.SnpResp
-  io.chiTXRSPTask.bits.resp := snoopResp
-  io.chiTXRSPTask.bits.tgtID := task.srcID
 
-  val localRead = active && !needsMshr && !task.mshrTask &&
-    (InternalOpcode.isRead(task.opcode) || snoopNeedsData)
   val refillDataAvailable = isReplay && io.refillBufResp_s3.valid
   val victimBlocksRefill = refillDataAvailable && !task.denied &&
     io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimReleased
@@ -130,6 +124,140 @@ class MainPipe(p: CacheParams) extends Module {
   val dirtyCmoCapture = active && !task.mshrTask && needsMshr &&
     (task.opcode === InternalOpcode.CleanShared || task.opcode === InternalOpcode.CleanInvalid) &&
     dir.hit && dir.meta.state === CacheState.UD
+
+  // ---------------- s3 transmit wants ----------------
+  val fwdSnoopOpcode = task.chiOpcode === DownstreamSnoopOpcode.SnpSharedFwd ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpCleanFwd ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpOnceFwd ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpNotSharedDirtyFwd ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpPreferUniqueFwd ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd
+
+  val s3UpRspWant = localNoData || (cmoComplete && !task.cmoAll) ||
+    ((localStashComplete || stashRefillReady) && task.expCompStash) || permissionComplete
+  val s3UpDatWant = (replayDataValid && !isStash) ||
+    (reqWbbData && task.opcode =/= InternalOpcode.MakeUnique)
+  val s3DeferUpDat = (active && !needsMshr && !task.mshrTask &&
+    InternalOpcode.isRead(task.opcode)) || probeStorageRead
+  val s3DeferDownDat = active && !needsMshr && !task.mshrTask && isSnoop && snoopNeedsData
+  val s3DownRspWant = active && isSnoop && !needsMshr && !snoopNeedsData
+  val s3DownDatWant = snoopWbbData || victimReleaseData
+
+  // s3 copy of the task with every transmit field resolved.
+  val s3TxTask = Wire(new TaskBundle(p))
+  s3TxTask := task
+  when (s3UpRspWant) {
+    when (task.opcode === InternalOpcode.WriteBackFull) {
+      s3TxTask.way := dir.way
+    }
+    s3TxTask.resp := 0.U
+    s3TxTask.denied := false.B
+    s3TxTask.corrupt := dir.error
+  }
+  when (s3DownRspWant) {
+    s3TxTask.chiOpcode := DownstreamResponseOpcode.SnpResp
+    s3TxTask.resp := snoopResp
+    s3TxTask.tgtID := task.srcID
+  }
+  when (!victimReleaseData && (snoopWbbData || s3DeferDownDat)) {
+    s3TxTask.chiOpcode := Mux(fwdSnoopOpcode,
+      DownstreamDataOpcode.SnpRespDataFwded, DownstreamDataOpcode.SnpRespData)
+    s3TxTask.resp := Mux(snoopWbbData, task.resp, snoopResp)
+    s3TxTask.tgtID := task.srcID
+    s3TxTask.dbID := task.txnID
+  }
+  when (dirtyCmoCapture) {
+    s3TxTask.mshrId := io.mshrAllocPtr
+  }
+
+  val s3CapData = Mux(s3UpDatWant,
+    Mux(reqWbbData, io.writeBackBufResp_s3.bits, io.refillBufResp_s3.bits),
+    Mux(s3DownDatWant, io.writeBackBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p))))
+  val s3DoneEn = task.mshrTask && !task.drainWriteBack && !task.releaseVictim &&
+    !victimBlocksRefill
+
+  // ---------------- stage registers ----------------
+  val s4 = RegInit(0.U.asTypeOf(new MainPipeStage(p)))
+  val s4_valid = RegInit(false.B)
+  val s5 = RegInit(0.U.asTypeOf(new MainPipeStage(p)))
+  val s5_valid = RegInit(false.B)
+
+  // ---------------- per-target outputs, priority s5 > s4 > s3 ----------------
+  val upRspFrom5 = s5_valid && s5.pendUpRsp
+  val upRspFrom4 = s4_valid && s4.pendUpRsp && !upRspFrom5
+  val upRspFrom3 = active && s3UpRspWant && !upRspFrom5 && !upRspFrom4
+  io.cchiTXRSPTask.valid := upRspFrom5 || upRspFrom4 || upRspFrom3
+  io.cchiTXRSPTask.bits := Mux(upRspFrom5, s5.task, Mux(upRspFrom4, s4.task, s3TxTask))
+  val upRspFire3 = upRspFrom3 && io.cchiTXRSPTask.ready
+  val upRspFire4 = upRspFrom4 && io.cchiTXRSPTask.ready
+  val upRspFire5 = upRspFrom5 && io.cchiTXRSPTask.ready
+
+  val upDatFrom5 = s5_valid && s5.pendUpDat
+  val upDatFrom4 = s4_valid && s4.pendUpDat && !upDatFrom5 && !s4.datFromDS
+  val upDatFrom3 = active && s3UpDatWant && !upDatFrom5 && !upDatFrom4
+  io.cchiTXDATTask.valid := upDatFrom5 || upDatFrom4 || upDatFrom3
+  val upDatSel = Mux(upDatFrom5, s5.task, Mux(upDatFrom4, s4.task, s3TxTask))
+  io.cchiTXDATTask.bits.task := upDatSel
+  io.cchiTXDATTask.bits.task.corrupt := upDatSel.corrupt || io.dsError_s5
+  io.cchiTXDATTask.bits.data := Mux(upDatFrom5, Mux(s5.datFromDS, io.dsRdata_s5, s5.data),
+    Mux(upDatFrom4, s4.data, s3CapData))
+  val upDatFire3 = upDatFrom3 && io.cchiTXDATTask.ready
+  val upDatFire4 = upDatFrom4 && io.cchiTXDATTask.ready
+  val upDatFire5 = upDatFrom5 && io.cchiTXDATTask.ready
+
+  val downRspFrom5 = s5_valid && s5.pendDownRsp
+  val downRspFrom4 = s4_valid && s4.pendDownRsp && !downRspFrom5
+  val downRspFrom3 = active && s3DownRspWant && !downRspFrom5 && !downRspFrom4
+  io.chiTXRSPTask.valid := downRspFrom5 || downRspFrom4 || downRspFrom3
+  io.chiTXRSPTask.bits := Mux(downRspFrom5, s5.task, Mux(downRspFrom4, s4.task, s3TxTask))
+  val downRspFire3 = downRspFrom3 && io.chiTXRSPTask.ready
+  val downRspFire4 = downRspFrom4 && io.chiTXRSPTask.ready
+  val downRspFire5 = downRspFrom5 && io.chiTXRSPTask.ready
+
+  // The forwarded-Snoop Home task and DCT task are one unit: both fire in the
+  // same cycle or neither does.
+  val downDatFrom5 = s5_valid && s5.pendDownDat
+  val downDatFrom4 = s4_valid && s4.pendDownDat && !downDatFrom5 && !s4.datFromDS
+  val downDatFrom3 = active && s3DownDatWant && !downDatFrom5 && !downDatFrom4
+  val pairOk3 = io.chiTXDATTask.ready && (!fwdSnoopOpcode || io.chiDCTTask.ready)
+  val pairOk4 = io.chiTXDATTask.ready && (!s4.datFwd || io.chiDCTTask.ready)
+  val pairOk5 = io.chiTXDATTask.ready && (!s5.datFwd || io.chiDCTTask.ready)
+  io.chiTXDATTask.valid := (downDatFrom5 && pairOk5) || (downDatFrom4 && pairOk4) ||
+    (downDatFrom3 && pairOk3)
+  io.chiDCTTask.valid := (downDatFrom5 && s5.datFwd && pairOk5) ||
+    (downDatFrom4 && s4.datFwd && pairOk4) || (downDatFrom3 && fwdSnoopOpcode && pairOk3)
+  val downDatSel = Mux(downDatFrom5, s5.task, Mux(downDatFrom4, s4.task, s3TxTask))
+  io.chiTXDATTask.bits.task := downDatSel
+  io.chiTXDATTask.bits.task.corrupt := downDatSel.corrupt || io.dsError_s5
+  val downDatData = Mux(downDatFrom5, Mux(s5.datFromDS, io.dsRdata_s5, s5.data),
+    Mux(downDatFrom4, s4.data, s3CapData))
+  io.chiTXDATTask.bits.data := downDatData
+  io.chiDCTTask.bits.task := downDatSel
+  io.chiDCTTask.bits.task.chiOpcode := DownstreamDataOpcode.CompData
+  io.chiDCTTask.bits.task.tgtID := downDatSel.fwdNID
+  io.chiDCTTask.bits.task.txnID := downDatSel.fwdTxnID
+  io.chiDCTTask.bits.task.homeNID := downDatSel.srcID
+  io.chiDCTTask.bits.task.dbID := downDatSel.txnID
+  io.chiDCTTask.bits.task.corrupt := downDatSel.corrupt || io.dsError_s5
+  io.chiDCTTask.bits.data := downDatData
+  val downDatFire3 = downDatFrom3 && pairOk3
+  val downDatFire4 = downDatFrom4 && pairOk4
+  val downDatFire5 = downDatFrom5 && pairOk5
+
+  val downDatFire = downDatFire3 || downDatFire4 || downDatFire5
+  io.victimReleaseDone.valid := downDatFire && downDatSel.releaseVictim
+  io.victimReleaseDone.bits := downDatSel.mshrId
+
+  // ---------------- s3 side effects ----------------
+  val snoopInvalidates = task.chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
+    task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
+  val dsReq_q = RegInit(0.U.asTypeOf(new DSRequest(p)))
+  val dsWdata_q = RegInit(0.U.asTypeOf(new DSBlock(p)))
+  val localRead = active && !needsMshr && !task.mshrTask &&
+    (InternalOpcode.isRead(task.opcode) || snoopNeedsData)
   io.dsReq_s3.valid := localRead || snoopWbbData || reqWbbData || probeStorageRead ||
     dirtyVictimCapture || dirtyCmoCapture || isDrain || installRefill
   val dsReqComputed = Wire(new DSRequest(p))
@@ -146,74 +274,6 @@ class MainPipe(p: CacheParams) extends Module {
   io.dsReq_s3.bits := Mux(io.dsReq_s3.valid, dsReqComputed, dsReq_q)
   io.dsWdata_s3 := Mux(io.dsReq_s3.valid, dsWdataComputed, dsWdata_q)
 
-  when (localRead || probeStorageRead) {
-    readTask_q := task
-    when (isSnoop) {
-      readTask_q.resp := snoopResp
-      readTask_q.tgtID := task.srcID
-      readTask_q.dbID := task.txnID
-    }
-  }
-  readPending1 := localRead || probeStorageRead
-  readPending2 := readPending1
-  victimPending1 := dirtyVictimCapture || dirtyCmoCapture
-  victimPending2 := victimPending1
-  when (dirtyVictimCapture) {
-    victimId_q := task.mshrId
-  }.elsewhen (dirtyCmoCapture) {
-    victimId_q := io.mshrAllocPtr
-  }
-
-  val localDataValid = readPending2
-  val localReqData = localDataValid && readTask_q.channel === TaskChannel.Req
-  val reqWbbDataValid = reqWbbData
-  val replayReturnsData = replayDataValid && !InternalOpcode.isStash(task.opcode)
-  val localSnoopData = localDataValid && readTask_q.channel === TaskChannel.Snp
-  val snoopWbbDataValid = snoopWbbData
-  val snoopResponseTask = Mux(snoopWbbDataValid, task, readTask_q)
-  val forwardedSnoop = snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpSharedFwd ||
-    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpCleanFwd ||
-    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpOnceFwd ||
-    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpNotSharedDirtyFwd ||
-    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpPreferUniqueFwd ||
-    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd
-  val forwardedData = (localSnoopData || snoopWbbDataValid) && forwardedSnoop
-  io.cchiTXDATTask.valid := localReqData || replayReturnsData ||
-    (reqWbbDataValid && task.opcode =/= InternalOpcode.MakeUnique)
-  io.cchiTXDATTask.bits.task := Mux(replayReturnsData || reqWbbDataValid, task, readTask_q)
-  io.cchiTXDATTask.bits.task.corrupt := Mux(replayReturnsData || reqWbbDataValid,
-    task.corrupt, readTask_q.corrupt) || io.dsError_s5
-  io.cchiTXDATTask.bits.data := Mux(reqWbbDataValid, io.writeBackBufResp_s3.bits,
-    Mux(replayDataValid, io.refillBufResp_s3.bits, io.dsRdata_s5))
-
-  io.chiTXDATTask.valid := localSnoopData || snoopWbbDataValid || victimReleaseData
-  io.chiTXDATTask.bits.task := Mux(victimReleaseData, task,
-    Mux(snoopWbbDataValid, task, readTask_q))
-  when (!victimReleaseData) {
-    io.chiTXDATTask.bits.task.chiOpcode := Mux(forwardedData,
-      DownstreamDataOpcode.SnpRespDataFwded, DownstreamDataOpcode.SnpRespData)
-    io.chiTXDATTask.bits.task.resp := snoopResponseTask.resp
-    io.chiTXDATTask.bits.task.tgtID := snoopResponseTask.srcID
-    io.chiTXDATTask.bits.task.dbID := snoopResponseTask.txnID
-  }
-  io.chiTXDATTask.bits.task.corrupt := Mux(victimReleaseData || snoopWbbDataValid,
-    task.corrupt, readTask_q.corrupt) || io.dsError_s5
-  io.chiTXDATTask.bits.data := Mux(victimReleaseData || snoopWbbDataValid,
-    io.writeBackBufResp_s3.bits, io.dsRdata_s5)
-
-  io.chiDCTTask.valid := forwardedData
-  io.chiDCTTask.bits := io.chiTXDATTask.bits
-  io.chiDCTTask.bits.task.chiOpcode := DownstreamDataOpcode.CompData
-  io.chiDCTTask.bits.task.tgtID := snoopResponseTask.fwdNID
-  io.chiDCTTask.bits.task.txnID := snoopResponseTask.fwdTxnID
-  io.chiDCTTask.bits.task.homeNID := snoopResponseTask.srcID
-  io.chiDCTTask.bits.task.dbID := snoopResponseTask.txnID
-
-  val snoopInvalidates = task.chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
   val localReqMetaWrite = active && !needsMshr && !task.mshrTask && dir.hit &&
     (task.opcode === InternalOpcode.ReadShared ||
       task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique)
@@ -263,31 +323,110 @@ class MainPipe(p: CacheParams) extends Module {
   io.tagWReq.bits.set := task.set
   io.tagWReq.bits.way := io.replResp_s3.bits.way
   io.tagWReq.bits.tag := task.tag
-  val refillDone = replayReturnsData && io.cchiTXDATTask.ready
-  val snoopDataAccepted = io.chiTXDATTask.valid && io.chiTXDATTask.ready &&
-    (!forwardedData || io.chiDCTTask.ready)
-  val snoopDone = task.mshrTask && isSnoop &&
-    ((io.chiTXRSPTask.valid && io.chiTXRSPTask.ready) || snoopDataAccepted)
-  val cmoDone = cmoComplete && (task.cmoAll || io.cchiTXRSPTask.ready)
-  val stashDone = stashRefillReady && (!task.expCompStash || io.cchiTXRSPTask.ready)
-  val permissionDone = permissionComplete && io.cchiTXRSPTask.ready
-  io.cmoLineDone := flushInvalid || cmoDone
-  val reqProbeDone = (reqWbbDataValid && io.cchiTXDATTask.ready) ||
-    (localReqData && readTask_q.mshrTask && io.cchiTXDATTask.ready)
-  io.mshrDone.valid := refillDone || snoopDone || cmoDone || reqProbeDone ||
-    stashDone || permissionDone
-  io.mshrDone.bits := task.mshrId
+
   io.writeBackDrainDone.valid := isDrain
   io.writeBackDrainDone.bits := task.writeBackId
-  io.victimWrite.valid := victimPending2
-  io.victimWrite.bits.id := victimId_q
+  io.cmoLineDone := flushInvalid || (cmoComplete &&
+    (task.cmoAll || upRspFire3 || upRspFire4 || upRspFire5))
+
+  // ---------------- stage advance ----------------
+  val s3PendUpRsp = active && s3UpRspWant && !upRspFire3
+  val s3PendUpDat = (active && s3UpDatWant && !upDatFire3) || s3DeferUpDat
+  val s3PendDownRsp = active && s3DownRspWant && !downRspFire3
+  val s3PendDownDat = (active && s3DownDatWant && !downDatFire3) || s3DeferDownDat
+  val s3PendAny = s3PendUpRsp || s3PendUpDat || s3PendDownRsp || s3PendDownDat
+  val s3VictimCapture = dirtyVictimCapture || dirtyCmoCapture
+
+  // A completed MSHR task that loses the mshrDone port advances as an empty
+  // shell and pulses one stage later.
+  val s4AllFired = (!s4.pendUpRsp || upRspFire4) && (!s4.pendUpDat || upDatFire4) &&
+    (!s4.pendDownRsp || downRspFire4) && (!s4.pendDownDat || downDatFire4) &&
+    !s4.victimCapture
+  val s5AllFired = (!s5.pendUpRsp || upRspFire5) && (!s5.pendUpDat || upDatFire5) &&
+    (!s5.pendDownRsp || downRspFire5) && (!s5.pendDownDat || downDatFire5) &&
+    !s5.victimCapture
+  val s4DoneClaim = s4_valid && s4.doneEn && s4AllFired
+  val s5DoneClaim = s5_valid && s5.doneEn && s5AllFired
+  val s3DoneClaim = active && s3DoneEn && !s3PendAny && !s3VictimCapture && !flushInvalid
+  val s3Pulse = s3DoneClaim && !s4DoneClaim && !s5DoneClaim
+  io.mshrDone.valid := s3Pulse || s4DoneClaim || s5DoneClaim
+  io.mshrDone.bits := Mux(s5DoneClaim, s5.task.mshrId,
+    Mux(s4DoneClaim, s4.task.mshrId, task.mshrId))
+
+  val s3Advance = active && (s3PendAny || s3VictimCapture ||
+    (s3DoneClaim && !(s4DoneClaim || s5DoneClaim)))
+  s4_valid := s3Advance
+  when (s3Advance) {
+    s4.task := s3TxTask
+    s4.data := s3CapData
+    s4.pendUpRsp := s3PendUpRsp
+    s4.pendUpDat := s3PendUpDat
+    s4.pendDownRsp := s3PendDownRsp
+    s4.pendDownDat := s3PendDownDat
+    s4.datFwd := (snoopWbbData || s3DeferDownDat) && fwdSnoopOpcode
+    s4.datFromDS := s3DeferUpDat || s3DeferDownDat
+    s4.victimCapture := s3VictimCapture
+    s4.doneEn := s3DoneEn
+  }
+  s5_valid := s4_valid
+  when (s4_valid) {
+    s5.task := s4.task
+    s5.data := s4.data
+    s5.pendUpRsp := s4.pendUpRsp && !upRspFire4
+    s5.pendUpDat := s4.pendUpDat && !upDatFire4
+    s5.pendDownRsp := s4.pendDownRsp && !downRspFire4
+    s5.pendDownDat := s4.pendDownDat && !downDatFire4
+    s5.datFwd := s4.datFwd
+    s5.datFromDS := s4.datFromDS
+    s5.victimCapture := s4.victimCapture
+    s5.doneEn := s4.doneEn
+  }
+
+  io.victimWrite.valid := s5_valid && s5.victimCapture
+  io.victimWrite.bits.id := s5.task.mshrId
   io.victimWrite.bits.beatMask := Fill(p.beatCount, 1.U(1.W))
   io.victimWrite.bits.data := io.dsRdata_s5
-  io.victimDataReady.valid := victimPending2
-  io.victimDataReady.bits := victimId_q
-  io.victimReleaseDone.valid := victimReleaseData && io.chiTXDATTask.ready
-  io.victimReleaseDone.bits := task.mshrId
+  io.victimDataReady.valid := s5_valid && s5.victimCapture
+  io.victimDataReady.bits := s5.task.mshrId
 
+  // ---------------- in-flight status for admission accounting ----------------
+  io.statusVecToTX(0).valid := active
+  io.statusVecToTX(0).bits.valid := active
+  io.statusVecToTX(0).bits.channel := task.channel
+  io.statusVecToTX(0).bits.mshrTask := task.mshrTask
+  io.statusVecToTX(0).bits.txTarget := task.txTarget
+  io.statusVecToTX(0).bits.writeBackFull := task.writeBackFull
+  io.statusVecToTX(0).bits.pftResp := task.pftResp
+  io.statusVecToTX(1).valid := s4_valid
+  io.statusVecToTX(1).bits.valid := s4_valid
+  io.statusVecToTX(1).bits.channel := s4.task.channel
+  io.statusVecToTX(1).bits.mshrTask := s4.task.mshrTask
+  io.statusVecToTX(1).bits.txTarget := pendingTarget(s4)
+  io.statusVecToTX(1).bits.writeBackFull := s4.task.writeBackFull
+  io.statusVecToTX(1).bits.pftResp := s4.task.pftResp
+  io.statusVecToTX(2).valid := s5_valid
+  io.statusVecToTX(2).bits.valid := s5_valid
+  io.statusVecToTX(2).bits.channel := s5.task.channel
+  io.statusVecToTX(2).bits.mshrTask := s5.task.mshrTask
+  io.statusVecToTX(2).bits.txTarget := pendingTarget(s5)
+  io.statusVecToTX(2).bits.writeBackFull := s5.task.writeBackFull
+  io.statusVecToTX(2).bits.pftResp := s5.task.pftResp
+
+  assert(!(s3UpRspWant && (s3UpDatWant || s3DownDatWant || s3DownRspWant ||
+    s3DeferUpDat || s3DeferDownDat)), "s3 task claims more than one transmit class")
+  assert(!(s3DownRspWant && (s3DownDatWant || s3DeferDownDat)),
+    "s3 Snoop claims both a response and a data task")
   assert(!(io.replResp_s3.valid && !task.mshrTask),
     "replacement results are only valid for MSHR replay tasks")
+
+  private def pendingTarget(s: MainPipeStage): UInt = {
+    val t = Wire(Vec(TxTarget.width, Bool()))
+    t.foreach(_ := false.B)
+    t(TxTarget.CchiRsp) := s.pendUpRsp
+    t(TxTarget.CchiDat) := s.pendUpDat
+    t(TxTarget.ChiRsp) := s.pendDownRsp
+    t(TxTarget.ChiDat) := s.pendDownDat
+    t(TxTarget.Dct) := s.pendDownDat && s.datFwd
+    t.asUInt
+  }
 }
