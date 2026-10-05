@@ -52,15 +52,15 @@ class RequestArb(p: CacheParams) extends Module {
   val replayValid = RegInit(false.B)
   val replayTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
 
-  val baseReady = resetFinish && !io.fromMainPipe.blockREQ &&
-    !io.fromMSHRCtl.blockREQ && io.dirRead_s1.ready
+  val baseReady = resetFinish && io.dirRead_s1.ready
   val mshrFire = io.mshrTask.valid && io.mshrTask.ready
   val replaySelected = replayValid
-  val evtSelected = !replaySelected && io.evtTask.valid && !io.fromMSHRCtl.blockEVT
+  val evtSelected = !replaySelected && io.evtTask.valid &&
+    !io.fromMSHRCtl.blockEVT && !io.fromMainPipe.blockEVT
   val snpSelected = !replaySelected && !evtSelected && io.snpTask.valid &&
-    !io.fromMSHRCtl.blockSNP
+    !io.fromMSHRCtl.blockSNP && !io.fromMainPipe.blockSNP
   val reqSelected = !replaySelected && !evtSelected && !snpSelected &&
-    io.reqTask.valid && !io.fromMSHRCtl.blockREQ
+    io.reqTask.valid && !io.fromMSHRCtl.blockREQ && !io.fromMainPipe.blockREQ
   val selectedValid = replaySelected || evtSelected || snpSelected || reqSelected
   val selectedTask = Wire(new TaskBundle(p))
   selectedTask := Mux(replaySelected, replayTask,
@@ -68,7 +68,8 @@ class RequestArb(p: CacheParams) extends Module {
       Mux(snpSelected, io.snpTask.bits, io.reqTask.bits)))
   val selectedFire = baseReady && selectedValid && !mshrFire
 
-  io.mshrTask.ready := resetFinish && !replayValid && !io.fromMSHRCtl.blockMSHR
+  io.mshrTask.ready := resetFinish && !replayValid &&
+    !io.fromMSHRCtl.blockMSHR && !io.fromMainPipe.blockMSHR
   io.evtTask.ready := selectedFire && !mshrFire && evtSelected
   io.snpTask.ready := selectedFire && !mshrFire && snpSelected
   io.reqTask.ready := selectedFire && !mshrFire && reqSelected
