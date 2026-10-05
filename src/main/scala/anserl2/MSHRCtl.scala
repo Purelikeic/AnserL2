@@ -30,6 +30,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val dataReadyReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val snoopSentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val snoopDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val snoopDataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
 
   val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || io.free(i)))
   val hasAvailable = available.asUInt.orR
@@ -46,6 +47,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     dataReadyReg(allocPtr) := false.B
     snoopSentReg(allocPtr) := false.B
     snoopDoneReg(allocPtr) := false.B
+    snoopDataMaskReg(allocPtr) := 0.U
   }
   for (i <- 0 until p.mshrCount) {
     when (io.free(i) && !(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)) {
@@ -56,6 +58,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       dataReadyReg(i) := false.B
       snoopSentReg(i) := false.B
       snoopDoneReg(i) := false.B
+      snoopDataMaskReg(i) := 0.U
     }
   }
 
@@ -108,8 +111,14 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   }
   val snpDataInRange = io.snpDataResp.bits.txnID < p.mshrCount.U
   val snpDataId = io.snpDataResp.bits.txnID(p.mshrBits - 1, 0)
-  when (io.snpDataResp.valid && snpDataInRange && validReg(snpDataId)) {
-    snoopDoneReg(snpDataId) := true.B
+  val snpDataBeatValid = io.snpDataResp.bits.dataID < p.beatCount.U
+  val snpDataBeatMask = UIntToOH(io.snpDataResp.bits.dataID, p.beatCount)
+  when (io.snpDataResp.valid && snpDataInRange && snpDataBeatValid && validReg(snpDataId)) {
+    val nextMask = snoopDataMaskReg(snpDataId) | snpDataBeatMask
+    snoopDataMaskReg(snpDataId) := nextMask
+    when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
+      snoopDoneReg(snpDataId) := true.B
+    }
   }
 
   val txReqCandidates = VecInit((0 until p.mshrCount).map(i =>
@@ -138,7 +147,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask := taskReg(replayId)
   replayTask.mshrTask := true.B
   replayTask.mshrId := replayId
+  replayTask.way := dirReg(replayId).way
   replayTask.refill := taskReg(replayId).channel =/= TaskChannel.Snp
+  replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W))
   replayTask.wayMask := Fill(p.ways, 1.U(1.W))
   io.mshrTask.valid := replayValid
   io.mshrTask.bits := replayTask
