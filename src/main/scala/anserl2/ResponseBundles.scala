@@ -32,6 +32,7 @@ class CHIDownstreamResp(d: ChiParams) extends Bundle {
   val dbID = UInt(d.dbidBits.W)
   val respErr = UInt(d.respErrBits.W)
   val resp = UInt(d.respBits.W)
+  val pCrdType = UInt(4.W)
   val cBusy = UInt(3.W)
 }
 
