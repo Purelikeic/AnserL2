@@ -147,4 +147,44 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       sawUpData shouldBe true
     }
   }
+
+  it should "return a downstream Snoop response for an invalid directory line" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    val d = ChiParams()
+    test(new L2Slice(c, d, p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      dut.io.downSnp.valid.poke(true.B)
+      dut.io.downSnp.bits.addr.poke((BigInt("12345000", 16) >> 3).U)
+      dut.io.downSnp.bits.srcID.poke(4.U)
+      dut.io.downSnp.bits.txnID.poke(6.U)
+      dut.io.downSnp.bits.opcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.downSnp.bits.fwdNID.poke(0.U)
+      dut.io.downSnp.bits.fwdTxnID.poke(0.U)
+      dut.io.downSnp.bits.retToSrc.poke(false.B)
+      var sawRsp = false
+      for (_ <- 0 until 10) {
+        sawRsp = sawRsp || dut.io.downTxRsp.valid.peek().litToBoolean
+        dut.clock.step()
+      }
+      sawRsp shouldBe true
+    }
+  }
 }
