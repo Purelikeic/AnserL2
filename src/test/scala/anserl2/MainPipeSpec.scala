@@ -23,6 +23,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.cchiTXDATTask.ready.poke(true.B)
     dut.io.chiTXRSPTask.ready.poke(true.B)
     dut.io.chiTXDATTask.ready.poke(true.B)
+    dut.io.chiDCTTask.ready.poke(true.B)
   }
 
   private def drive(dut: MainPipe, opcode: UInt, hit: Boolean): Unit = {
@@ -175,6 +176,40 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.dirResp_s3.bits.meta.client.poke(true.B)
       dut.io.mshrAlloc_s3.valid.expect(true.B)
       dut.io.chiTXRSPTask.valid.expect(false.B)
+    }
+  }
+
+  it should "emit Home and DCT data for a forwarded Snoop" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Snp)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.Snoop)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamSnoopOpcode.SnpSharedFwd)
+      dut.io.taskFromArb_s2.bits.srcID.poke(4.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(6.U)
+      dut.io.taskFromArb_s2.bits.fwdNID.poke(9.U)
+      dut.io.taskFromArb_s2.bits.fwdTxnID.poke(10.U)
+      dut.io.dirResp_s3.valid.poke(true.B)
+      dut.io.dirResp_s3.bits.hit.poke(true.B)
+      dut.io.dirResp_s3.bits.way.poke(1.U)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.dirResp_s3.bits.meta.client.poke(false.B)
+      dut.io.dsRdata_s5.data(0).poke("h1111".U)
+      dut.io.dsRdata_s5.data(1).poke("h2222".U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.chiTXDATTask.valid.expect(true.B)
+      dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.SnpRespDataFwded)
+      dut.io.chiDCTTask.valid.expect(true.B)
+      dut.io.chiDCTTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.CompData)
+      dut.io.chiDCTTask.bits.task.tgtID.expect(9.U)
+      dut.io.chiDCTTask.bits.task.txnID.expect(10.U)
+      dut.io.chiDCTTask.bits.task.homeNID.expect(4.U)
+      dut.io.chiDCTTask.bits.task.dbID.expect(6.U)
     }
   }
 
