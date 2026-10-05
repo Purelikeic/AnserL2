@@ -87,6 +87,7 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val pCrdType = UInt(4.W)
   val fwdNID = UInt(ProtocolWidths.nodeId.W)
   val fwdTxnID = UInt(ProtocolWidths.txnId.W)
+  val homeNID = UInt(ProtocolWidths.nodeId.W)
   val retToSrc = Bool()
   val fwdState = UInt(ProtocolWidths.resp.W)
   val resp = UInt(ProtocolWidths.resp.W)
