@@ -111,6 +111,46 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "complete Stash refill without returning CompData" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.expCompStash.poke(true.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.I)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.io.cchiTXRSPTask.bits.opcode.expect(InternalOpcode.StashShared)
+      dut.io.dsReq_s3.valid.expect(true.B)
+      dut.io.mshrDone.valid.expect(true.B)
+    }
+  }
+
+  it should "complete MakeUnique replay with Comp and no data" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.MakeUnique)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(false.B)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.way.poke(1.U)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(true.B)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.UC)
+      dut.io.mshrDone.valid.expect(true.B)
+    }
+  }
+
   it should "block refill installation while a clean victim is unreleased" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
