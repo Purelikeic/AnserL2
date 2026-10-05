@@ -36,7 +36,7 @@ class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   io.req.bits.order := 0.U
   io.req.bits.memAttr := 0.U
   io.req.bits.expCompAck := taskReg.expCompData
-  io.req.bits.allowRetry := true.B
-  io.req.bits.pCrdType := 0.U
+  io.req.bits.allowRetry := taskReg.allowRetry
+  io.req.bits.pCrdType := taskReg.pCrdType
   io.req.bits.traceTag := false.B
 }
