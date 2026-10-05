@@ -16,6 +16,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val chiRXDAT = Input(Valid(new CHIDownstreamData(d)))
     val replResp = Input(Valid(new ReplacerResult(p)))
     val mshrTask = Decoupled(new TaskBundle(p))
+    val aMergeTask = Input(Valid(new AMergeTask(p)))
     val refillWrite = Output(Valid(new MSHRBufWrite(p)))
     val cchiSnoopTask = Decoupled(new CCHISnoopTask(c))
     val snpResp = Input(Valid(new CCHISnoopResp(c)))
@@ -54,6 +55,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val victimTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
   val cmoRespDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val replDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val mergeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
 
   val releaseNow = Wire(Vec(p.mshrCount, Bool()))
   for (i <- 0 until p.mshrCount) {
@@ -89,6 +91,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     victimDataSentReg(allocPtr) := false.B
     cmoRespDoneReg(allocPtr) := false.B
     replDoneReg(allocPtr) := false.B
+    mergeReg(allocPtr) := false.B
     when (InternalOpcode.isCmo(io.mshrAlloc_s3.bits.task.opcode) &&
       io.mshrAlloc_s3.bits.task.opcode =/= InternalOpcode.MakeInvalid &&
       io.mshrAlloc_s3.bits.dirResult.meta.state === CacheState.UD) {
@@ -121,7 +124,14 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       victimDataSentReg(i) := false.B
       cmoRespDoneReg(i) := false.B
       replDoneReg(i) := false.B
+      mergeReg(i) := false.B
     }
+  }
+
+  when (io.aMergeTask.valid) {
+    assert(validReg(io.aMergeTask.bits.id), "prefetch merge targets an invalid MSHR")
+    taskReg(io.aMergeTask.bits.id) := io.aMergeTask.bits.task
+    mergeReg(io.aMergeTask.bits.id) := true.B
   }
 
   val rxDataInRange = io.chiRXDAT.bits.txnID < p.mshrCount.U
@@ -386,7 +396,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.willFree := io.free(i)
     io.msInfo(i).bits.aliasTask := false.B
     io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
-    io.msInfo(i).bits.mergeA := false.B
+    io.msInfo(i).bits.mergeA := mergeReg(i)
     io.msInfo(i).bits.wGrantFirst := true.B
     io.msInfo(i).bits.wReleaseAck := true.B
     io.msInfo(i).bits.wReplResp := true.B
