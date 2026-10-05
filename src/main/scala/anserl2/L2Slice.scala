@@ -123,6 +123,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   directory.io.msInfo := mshrCtl.io.msInfo
 
   mshrCtl.io.free := mshrFree_q
+  mshrCtl.io.upRespInfo := upstreamRespCtl.io.info
   mshrCtl.io.replResp := directory.io.replResp
   mshrCtl.io.victimDataReady := mainPipe.io.victimDataReady
   mshrCtl.io.victimReleaseDone := mainPipe.io.victimReleaseDone
