@@ -24,6 +24,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val victimDataReady = Input(Valid(UInt(p.mshrBits.W)))
     val victimReleaseDone = Input(Valid(UInt(p.mshrBits.W)))
     val count = Output(UInt(Widths.index(p.mshrCount + 1).W))
+    val block = Output(new BlockInfo)
   })
 
   val validReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -410,5 +411,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   val validCount = PopCount(validReg)
   io.count := validCount
+  io.block := 0.U.asTypeOf(new BlockInfo)
+  io.block.blockREQ := validCount >= (p.mshrCount - 1).U
+  io.block.blockSNP := validCount >= p.mshrCount.U
+  io.block.blockMSHR := false.B
   assert(!(io.mshrAlloc_s3.valid && !hasAvailable), "MSHR allocation without capacity")
 }
