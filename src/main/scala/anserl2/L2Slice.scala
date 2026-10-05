@@ -56,6 +56,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val writeBackCtl = Module(new WriteBackCtl(c, p))
   val downTxRsp = Module(new CHITXRSP(d, p))
   val downTxDat = Module(new CHITXDAT(d, p))
+  val dctTxDat = Module(new CHITXDAT(d, p))
+  val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), 2))
   val mshrTaskArb = Module(new Arbiter(new TaskBundle(p), 2))
   val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   mshrFree_q := VecInit(Seq.fill(p.mshrCount)(false.B))
@@ -162,7 +164,11 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.downTxRsp <> downTxRsp.io.rsp
   downTxDat.io.task <> mainPipe.io.chiTXDATTask
   downTxDat.io.l2NodeId := io.l2NodeId
-  io.downTxDat <> downTxDat.io.dat
+  dctTxDat.io.task <> mainPipe.io.chiDCTTask
+  dctTxDat.io.l2NodeId := io.l2NodeId
+  downDatArb.io.in(0) <> downTxDat.io.dat
+  downDatArb.io.in(1) <> dctTxDat.io.dat
+  io.downTxDat <> downDatArb.io.out
 
   io.taskToPipe_s2 := requestArb.io.taskToPipe_s2
   io.dirResp_s3 := directory.io.resp
