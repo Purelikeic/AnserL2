@@ -138,6 +138,32 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "drain WriteBackFull data into DataStorage" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.WriteBackFull)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.drainWriteBack.poke(true.B)
+      dut.io.taskFromArb_s2.bits.writeBackId.poke(3.U)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.way.poke(1.U)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.writeBackBufResp_s3.bits.data(0).poke("h1111".U)
+      dut.io.writeBackBufResp_s3.bits.data(1).poke("h2222".U)
+      dut.io.dsReq_s3.valid.expect(true.B)
+      dut.io.dsReq_s3.bits.wen.expect(true.B)
+      dut.io.dsReq_s3.bits.way.expect(1.U)
+      dut.io.dsWdata_s3.data(1).expect("h2222".U)
+      dut.io.metaWReq.valid.expect(true.B)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.UD)
+      dut.io.writeBackDrainDone.valid.expect(true.B)
+      dut.io.writeBackDrainDone.bits.expect(3.U)
+    }
+  }
+
   it should "emit a local completion for Evict" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
