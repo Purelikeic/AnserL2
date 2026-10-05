@@ -70,8 +70,10 @@ object DownstreamOpcode {
 object DownstreamResponseOpcode {
   val SnpResp = 0x01.U(5.W)
   val CompAck = 0x02.U(5.W)
+  val RetryAck = 0x03.U(5.W)
   val Comp = 0x04.U(5.W)
   val CompDBIDResp = 0x05.U(5.W)
+  val PCrdGrant = 0x07.U(5.W)
   val SnpRespFwded = 0x09.U(5.W)
 }
 
