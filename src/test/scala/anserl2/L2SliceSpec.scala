@@ -192,4 +192,95 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       sawRsp shouldBe true
     }
   }
+
+  it should "hold upstream data under a stalled sink and drain it exactly once" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    val d = ChiParams()
+    test(new L2Slice(c, d, p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.flush.poke(false.B)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(false.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      dut.io.req.bits.addr.poke("h1234000".U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(2.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(4.U)
+      dut.io.req.bits.excl.poke(false.B)
+      dut.io.req.bits.wayValid.poke(false.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+
+      var sawDownReq = false
+      for (_ <- 0 until 10 if !sawDownReq) {
+        sawDownReq = dut.io.downReq.valid.peek().litToBoolean
+        dut.clock.step()
+      }
+      sawDownReq shouldBe true
+
+      dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.txnID.poke(0.U)
+      dut.io.downDat.bits.dataID.poke(0.U)
+      dut.io.downDat.bits.data.poke("h1111".U)
+      dut.clock.step()
+      dut.io.downDat.bits.dataID.poke(2.U)
+      dut.io.downDat.bits.data.poke("h2222".U)
+      dut.clock.step()
+      dut.io.downDat.valid.poke(false.B)
+
+      // The sink stays stalled: the first CompData beat must appear and be
+      // held stable for many cycles without being dropped or altered. The
+      // downstream CompAck is independent of the upstream forwarding and
+      // may retire while the sink is stalled.
+      var heldCycles = 0
+      var sawAck = false
+      for (_ <- 0 until 30) {
+        if (dut.io.upDat.valid.peek().litToBoolean) {
+          dut.io.upDat.bits.txnID.expect(4.U)
+          dut.io.upDat.bits.dataID.expect(0.U)
+          dut.io.upDat.bits.data.expect("h1111".U)
+          heldCycles += 1
+        }
+        sawAck = sawAck || dut.io.downTxRsp.valid.peek().litToBoolean
+        dut.clock.step()
+      }
+      heldCycles should be > 10
+      sawAck shouldBe true
+
+      // Release the sink: both beats are delivered exactly once.
+      dut.io.upDat.ready.poke(true.B)
+      var beat0 = 0
+      var beat1 = 0
+      for (_ <- 0 until 12) {
+        if (dut.io.upDat.valid.peek().litToBoolean &&
+            dut.io.upDat.ready.peek().litToBoolean) {
+          val id = dut.io.upDat.bits.dataID.peek().litValue.toInt
+          if (id == 0) beat0 += 1
+          if (id == 1) beat1 += 1
+        }
+        dut.clock.step()
+      }
+      beat0 shouldBe 1
+      beat1 shouldBe 1
+
+    }
+  }
 }
