@@ -40,7 +40,7 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
   io.dat.bits.tgtID := taskReg.task.tgtID
   io.dat.bits.opcode := taskReg.task.chiOpcode(0)
   io.dat.bits.dbID := taskReg.task.dbID
-  io.dat.bits.homeNID := 0.U
+  io.dat.bits.homeNID := taskReg.task.homeNID
   io.dat.bits.respErr := Mux(taskReg.task.denied, CompactChiRespErr.NDERR,
     Mux(taskReg.task.corrupt, CompactChiRespErr.DERR, CompactChiRespErr.NoError))
   io.dat.bits.resp := taskReg.task.resp
