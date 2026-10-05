@@ -59,10 +59,13 @@ object CompactChiRespErr {
 }
 
 object DownstreamOpcode {
+  val ReadNoSnp = 0x04.U(7.W)
   val ReadUnique = 0x07.U(7.W)
   val MakeUnique = 0x0c.U(7.W)
   val Evict = 0x0d.U(7.W)
   val WriteBackFull = 0x1b.U(7.W)
+  val WriteNoSnpPtl = 0x1c.U(7.W)
+  val WriteNoSnpFull = 0x1d.U(7.W)
   val ReadNotSharedDirty = 0x26.U(7.W)
   val MakeInvalid = 0x0f.U(7.W)
   val CleanShared = 0x10.U(7.W)
