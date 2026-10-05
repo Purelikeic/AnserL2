@@ -44,7 +44,9 @@ class CCHITXDAT(c: CompactChiParams, p: CacheParams) extends Module {
   io.dat.bits.srcID := io.l2NodeId
   io.dat.bits.tgtID := taskReg.task.srcID
   io.dat.bits.opcode := CompactChiOpcode.Dat.CompData
-  io.dat.bits.dbID := Mux(taskReg.task.expCompData, taskReg.task.dbID, 0.U)
+  val needsCompAck = taskReg.task.opcode === InternalOpcode.ReadShared ||
+    taskReg.task.opcode === InternalOpcode.ReadUnique
+  io.dat.bits.dbID := Mux(needsCompAck, taskReg.task.dbID, 0.U)
   io.dat.bits.respErr := Mux(taskReg.task.denied, CompactChiRespErr.NDERR,
     Mux(taskReg.task.corrupt, CompactChiRespErr.DERR, CompactChiRespErr.NoError))
   io.dat.bits.resp := taskReg.task.resp
