@@ -37,7 +37,8 @@ object TxTarget {
   val ChiReq = 3
   val ChiRsp = 4
   val ChiDat = 5
-  val width = 6
+  val Dct = 6
+  val width = 7
 }
 
 object ProtocolWidths {

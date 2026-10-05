@@ -37,7 +37,15 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
   task.fwdTxnID := queue.io.deq.bits.fwdTxnID
   task.retToSrc := queue.io.deq.bits.retToSrc
   task.wayMask := Fill(p.ways, 1.U(1.W))
-  task.txTarget := ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat)).U
+  val fwdSnoop = queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpSharedFwd ||
+    queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpCleanFwd ||
+    queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpOnceFwd ||
+    queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpNotSharedDirtyFwd ||
+    queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpPreferUniqueFwd ||
+    queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpUniqueFwd
+  task.txTarget := Mux(fwdSnoop,
+    ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat) | (1 << TxTarget.Dct)).U,
+    ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat)).U)
 
   io.task.valid := queue.io.deq.valid && !conflict
   io.task.bits := task
