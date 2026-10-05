@@ -93,19 +93,23 @@ class MainPipe(p: CacheParams) extends Module {
   io.chiTXRSPTask.bits.resp := snoopResp
   io.chiTXRSPTask.bits.tgtID := task.srcID
 
-  val localRead = active && !needsMshr &&
+  val localRead = active && !needsMshr && !task.mshrTask &&
     (InternalOpcode.isRead(task.opcode) || snoopNeedsData)
+  val refillDataAvailable = isReplay && io.refillBufResp_s3.valid
+  val victimBlocksRefill = refillDataAvailable &&
+    io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimReleased
+  val replayDataValid = refillDataAvailable && !victimBlocksRefill
   val snoopWbbData = isSnoop && task.mshrTask && task.replaceData &&
     io.writeBackBufResp_s3.valid
   val reqWbbData = isReqProbeReplay && task.replaceData && io.writeBackBufResp_s3.valid
   val probeStorageRead = isReqProbeReplay && !task.replaceData
   io.dsReq_s3.valid := localRead || snoopWbbData || reqWbbData || probeStorageRead || isDrain ||
-    (isReplay && io.refillBufResp_s3.valid)
+    replayDataValid
   val dsReqComputed = Wire(new DSRequest(p))
   dsReqComputed.set := task.set
   dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way,
     Mux(task.mshrTask, task.way, dir.way))
-  dsReqComputed.wen := (isReplay && io.refillBufResp_s3.valid) || isDrain || reqWbbData
+  dsReqComputed.wen := replayDataValid || isDrain || reqWbbData
   when (io.dsReq_s3.valid) {
     dsReq_q := dsReqComputed
   }
@@ -126,7 +130,6 @@ class MainPipe(p: CacheParams) extends Module {
   readPending2 := readPending1
 
   val localDataValid = readPending2
-  val replayDataValid = isReplay && io.refillBufResp_s3.valid
   val localReqData = localDataValid && readTask_q.channel === TaskChannel.Req
   val reqWbbDataValid = reqWbbData
   val localSnoopData = localDataValid && readTask_q.channel === TaskChannel.Snp
