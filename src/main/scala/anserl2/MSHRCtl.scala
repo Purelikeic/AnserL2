@@ -53,6 +53,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val victimTgtReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val victimTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
   val cmoRespDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val replDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
 
   val releaseNow = Wire(Vec(p.mshrCount, Bool()))
   for (i <- 0 until p.mshrCount) {
@@ -87,6 +88,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     victimDBIDReadyReg(allocPtr) := false.B
     victimDataSentReg(allocPtr) := false.B
     cmoRespDoneReg(allocPtr) := false.B
+    replDoneReg(allocPtr) := false.B
     when (InternalOpcode.isCmo(io.mshrAlloc_s3.bits.task.opcode) &&
       io.mshrAlloc_s3.bits.task.opcode =/= InternalOpcode.MakeInvalid &&
       io.mshrAlloc_s3.bits.dirResult.meta.state === CacheState.UD) {
@@ -118,6 +120,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       victimDBIDReadyReg(i) := false.B
       victimDataSentReg(i) := false.B
       cmoRespDoneReg(i) := false.B
+      replDoneReg(i) := false.B
     }
   }
 
@@ -252,6 +255,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     dirReg(replId).way := io.replResp.bits.way
     dirReg(replId).tag := io.replResp.bits.tag
     dirReg(replId).meta := io.replResp.bits.meta
+    replDoneReg(replId) := true.B
     when (io.replResp.bits.meta.state =/= CacheState.I && !victimReleasedReg(replId)) {
       victimPendingReg(replId) := true.B
     }
@@ -378,7 +382,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.tag := taskReg(i).tag
     io.msInfo(i).bits.meta := dirReg(i).meta
     io.msInfo(i).bits.dirHit := dirReg(i).hit
-    io.msInfo(i).bits.blockRefill := !dirReg(i).hit
+    io.msInfo(i).bits.blockRefill := !dirReg(i).hit && replDoneReg(i)
     io.msInfo(i).bits.willFree := io.free(i)
     io.msInfo(i).bits.aliasTask := false.B
     io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
