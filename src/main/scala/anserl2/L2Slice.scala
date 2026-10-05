@@ -96,14 +96,52 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mshrTaskArb.io.in(1) <> writeBackCtl.io.drainTask
   requestArb.io.mshrTask <> mshrTaskArb.io.out
   requestArb.io.fromMSHRCtl := mshrCtl.io.block
-  val txQueuesNearFull = Seq(cchiRspQueue.io.count, cchiDatQueue.io.count,
-    chiRspQueue.io.count, chiDatQueue.io.count, dctQueue.io.count)
-    .map(_ >= (taskQueueDepth - 2).U).reduce(_ || _)
+  // Transmit task admission accounting: every task already in the pipe
+  // (s2/s3 by declared target, s4/s5 by pending target) plus the tasks
+  // already queued reserve a slot in their target queue, so an in-flight
+  // task can never reach a full queue. MSHR replays are admitted with two
+  // slots of headroom (CoupledL2's blockMSHRReqEntrance rule).
+  def txQueueCount(target: Int): UInt = target match {
+    case TxTarget.CchiRsp => cchiRspQueue.io.count
+    case TxTarget.CchiDat => cchiDatQueue.io.count
+    case TxTarget.ChiRsp  => chiRspQueue.io.count
+    case TxTarget.ChiDat  => chiDatQueue.io.count
+    case TxTarget.Dct     => dctQueue.io.count
+  }
+  def txInflight(target: Int): UInt = {
+    val s2Status = requestArb.io.statusVecToTX(1)
+    val s3Task = requestArb.io.taskToPipe_s2
+    val s4Status = mainPipe.io.statusVecToTX(1)
+    val s5Status = mainPipe.io.statusVecToTX(2)
+    val pipeTasks = Seq(s2Status.valid && s2Status.bits.txTarget(target),
+      s3Task.valid && s3Task.bits.txTarget(target),
+      s4Status.valid && s4Status.bits.txTarget(target),
+      s5Status.valid && s5Status.bits.txTarget(target))
+    txQueueCount(target) +& PopCount(pipeTasks)
+  }
+  def txNearFull(target: Int): Bool = txInflight(target) >= taskQueueDepth.U
+  def txNearFullMshr(target: Int): Bool = txInflight(target) >= (taskQueueDepth - 2).U
   requestArb.io.fromMainPipe := 0.U.asTypeOf(new BlockInfo)
-  requestArb.io.fromMainPipe.blockREQ := txQueuesNearFull
-  requestArb.io.fromMainPipe.blockSNP := txQueuesNearFull
-  requestArb.io.fromMainPipe.blockEVT := txQueuesNearFull
-  requestArb.io.fromMainPipe.blockMSHR := txQueuesNearFull
+  requestArb.io.fromMainPipe.blockREQ := txNearFull(TxTarget.CchiRsp) ||
+    txNearFull(TxTarget.CchiDat)
+  requestArb.io.fromMainPipe.blockSNP := txNearFull(TxTarget.ChiRsp) ||
+    txNearFull(TxTarget.ChiDat) || txNearFull(TxTarget.Dct)
+  requestArb.io.fromMainPipe.blockEVT := txNearFull(TxTarget.CchiRsp)
+  requestArb.io.fromMainPipe.blockMSHR := txNearFullMshr(TxTarget.CchiRsp) ||
+    txNearFullMshr(TxTarget.CchiDat) || txNearFullMshr(TxTarget.ChiRsp) ||
+    txNearFullMshr(TxTarget.ChiDat) || txNearFullMshr(TxTarget.Dct)
+  when (mainPipe.io.statusVecToTX(2).valid) {
+    val s5Target = mainPipe.io.statusVecToTX(2).bits.txTarget
+    assert(!s5Target(TxTarget.CchiRsp) || cchiRspQueue.io.enq.ready,
+      "s5 task lost its upstream response queue slot")
+    assert(!s5Target(TxTarget.CchiDat) || cchiDatQueue.io.enq.ready,
+      "s5 task lost its upstream data queue slot")
+    assert(!s5Target(TxTarget.ChiRsp) || chiRspQueue.io.enq.ready,
+      "s5 task lost its downstream response queue slot")
+    assert(!(s5Target(TxTarget.ChiDat) && !(chiDatQueue.io.enq.ready &&
+      (!s5Target(TxTarget.Dct) || dctQueue.io.enq.ready))),
+      "s5 task lost its downstream data/DCT queue slot")
+  }
   requestArb.io.fromUpTXRSP := false.B
   requestArb.io.fromUpTXDAT := false.B
   requestArb.io.fromDownTXREQ := false.B
