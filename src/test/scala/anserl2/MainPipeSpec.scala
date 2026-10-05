@@ -98,6 +98,27 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "complete a replayed CMO and invalidate its directory entry" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.CleanInvalid)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.dirResp_s3.valid.poke(true.B)
+      dut.io.dirResp_s3.bits.hit.poke(true.B)
+      dut.io.dirResp_s3.bits.way.poke(1.U)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.io.cchiTXRSPTask.bits.opcode.expect(InternalOpcode.CleanInvalid)
+      dut.io.metaWReq.valid.expect(true.B)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.I)
+      dut.io.mshrDone.valid.expect(true.B)
+    }
+  }
+
   it should "emit a local completion for Evict" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
