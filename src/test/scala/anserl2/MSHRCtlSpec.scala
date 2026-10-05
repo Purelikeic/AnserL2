@@ -21,6 +21,9 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.snpResp.valid.poke(false.B)
     dut.io.snpDataResp.valid.poke(false.B)
     for (i <- 0 until p.mshrCount) {
+      dut.io.upRespInfo(i).valid.poke(false.B)
+    }
+    for (i <- 0 until p.mshrCount) {
       dut.io.free(i).poke(false.B)
       dut.io.msInfo(i).valid.expect(false.B)
     }
@@ -353,6 +356,11 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.cchiSnoopTask.ready.poke(true.B)
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.upRespInfo(0).valid.poke(true.B)
+      dut.io.upRespInfo(0).bits.set.poke(1.U)
+      dut.io.upRespInfo(0).bits.tag.poke("h22".U)
+      dut.io.cchiSnoopTask.valid.expect(false.B)
+      dut.io.upRespInfo(0).valid.poke(false.B)
       dut.io.cchiSnoopTask.valid.expect(true.B)
       dut.io.cchiSnoopTask.bits.targetID.expect(0.U)
       dut.io.cchiSnoopTask.bits.snoopTxnID.expect(0.U)
