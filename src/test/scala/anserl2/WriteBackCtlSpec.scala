@@ -15,6 +15,8 @@ class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.taskIn.bits.srcID.poke(3.U)
       dut.io.taskIn.bits.txnID.poke(7.U)
       dut.io.taskOut.ready.poke(true.B)
+      dut.io.drainTask.ready.poke(true.B)
+      dut.io.drainDone.valid.poke(false.B)
       dut.io.dataResp.valid.poke(false.B)
       dut.io.taskOut.valid.expect(true.B)
       dut.io.taskOut.bits.dbID.expect(2.U)
@@ -34,6 +36,11 @@ class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.dataResp.bits.data.poke("h2222".U)
       dut.io.writeBack.valid.expect(true.B)
       dut.io.writeBack.bits.beatMask.expect(2.U)
+      dut.clock.step()
+      dut.io.dataResp.valid.poke(false.B)
+      dut.io.drainTask.valid.expect(true.B)
+      dut.io.drainTask.bits.drainWriteBack.expect(true.B)
+      dut.io.drainTask.bits.writeBackId.expect(2.U)
     }
   }
 }
