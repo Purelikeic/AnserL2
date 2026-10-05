@@ -11,12 +11,15 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     val datIn = Flipped(Decoupled(new TaskWithData(p)))
     val datOut = Decoupled(new TaskWithData(p))
     val compAck = Input(Valid(new CCHICompAck(c)))
+    val info = Output(Vec(p.mshrCount, Valid(new UpstreamRespInfo(p))))
     val block = Output(Bool())
   })
 
   val validReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val srcReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(c.upstreamNodeIdBits.W))))
   val txnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(c.txnIdBits.W))))
+  val setReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.setBits.W))))
+  val tagReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.tagBits.W))))
 
   val releaseValid = io.compAck.valid && io.compAck.bits.txnID < p.mshrCount.U
   val releaseId = io.compAck.bits.txnID(p.mshrBits - 1, 0)
@@ -62,6 +65,14 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     validReg(allocId) := true.B
     srcReg(allocId) := allocSrc
     txnReg(allocId) := allocTxn
+    setReg(allocId) := Mux(chooseRsp, io.rspIn.bits.set, io.datIn.bits.task.set)
+    tagReg(allocId) := Mux(chooseRsp, io.rspIn.bits.tag, io.datIn.bits.task.tag)
+  }
+
+  for (i <- 0 until p.mshrCount) {
+    io.info(i).valid := validReg(i)
+    io.info(i).bits.set := setReg(i)
+    io.info(i).bits.tag := tagReg(i)
   }
 
   when (io.compAck.valid) {
