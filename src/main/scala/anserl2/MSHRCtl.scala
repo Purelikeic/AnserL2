@@ -123,15 +123,20 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   val txReqCandidates = VecInit((0 until p.mshrCount).map(i =>
     validReg(i) && taskReg(i).channel =/= TaskChannel.Snp &&
-      !reqSentReg(i) && !dirReg(i).hit))
+      !reqSentReg(i) && (!dirReg(i).hit || InternalOpcode.isCmo(taskReg(i).opcode))))
   val txReqValid = txReqCandidates.asUInt.orR
   val txReqId = PriorityEncoder(txReqCandidates)
   val txReqTask = Wire(new TaskBundle(p))
   txReqTask := taskReg(txReqId)
   txReqTask.mshrTask := true.B
   txReqTask.mshrId := txReqId
-  txReqTask.chiOpcode := Mux(taskReg(txReqId).opcode === InternalOpcode.ReadUnique,
-    DownstreamOpcode.ReadUnique, DownstreamOpcode.ReadNotSharedDirty)
+  txReqTask.chiOpcode := MuxLookup(taskReg(txReqId).opcode,
+    DownstreamOpcode.ReadNotSharedDirty)(Seq(
+      InternalOpcode.ReadUnique -> DownstreamOpcode.ReadUnique,
+      InternalOpcode.MakeUnique -> DownstreamOpcode.MakeUnique,
+      InternalOpcode.CleanShared -> DownstreamOpcode.CleanShared,
+      InternalOpcode.CleanInvalid -> DownstreamOpcode.CleanInvalid,
+      InternalOpcode.MakeInvalid -> DownstreamOpcode.MakeInvalid))
   io.chiTXREQTask.valid := txReqValid
   io.chiTXREQTask.bits := txReqTask
   when (io.chiTXREQTask.fire) {
@@ -140,7 +145,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   val replayCandidates = VecInit((0 until p.mshrCount).map(i =>
     validReg(i) && !replaySentReg(i) &&
-      (dataReadyReg(i) || taskReg(i).channel === TaskChannel.Snp && snoopDoneReg(i))))
+      (dataReadyReg(i) || taskReg(i).channel === TaskChannel.Snp && snoopDoneReg(i) ||
+        InternalOpcode.isCmo(taskReg(i).opcode) && reqSentReg(i))))
   val replayValid = replayCandidates.asUInt.orR
   val replayId = PriorityEncoder(replayCandidates)
   val replayTask = Wire(new TaskBundle(p))
