@@ -109,6 +109,25 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "block refill installation while a clean victim is unreleased" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.victimReleased.poke(false.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.SC)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+    }
+  }
+
   it should "allocate a probe MSHR when a downstream Snoop sees an L1D client" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
