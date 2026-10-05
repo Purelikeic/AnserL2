@@ -57,6 +57,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val cmoRespDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val replDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val mergeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val deniedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val corruptReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
 
   val releaseNow = Wire(Vec(p.mshrCount, Bool()))
   for (i <- 0 until p.mshrCount) {
@@ -93,6 +95,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     cmoRespDoneReg(allocPtr) := false.B
     replDoneReg(allocPtr) := false.B
     mergeReg(allocPtr) := false.B
+    deniedReg(allocPtr) := false.B
+    corruptReg(allocPtr) := false.B
     when (InternalOpcode.isCmo(io.mshrAlloc_s3.bits.task.opcode) &&
       io.mshrAlloc_s3.bits.task.opcode =/= InternalOpcode.MakeInvalid &&
       io.mshrAlloc_s3.bits.dirResult.meta.state === CacheState.UD) {
@@ -126,6 +130,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       cmoRespDoneReg(i) := false.B
       replDoneReg(i) := false.B
       mergeReg(i) := false.B
+      deniedReg(i) := false.B
+      corruptReg(i) := false.B
     }
   }
 
@@ -151,6 +157,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (rxDataMatch && rxDataBeatValid) {
     val nextMask = dataMaskReg(rxId) | rxDataBeatMask
     dataMaskReg(rxId) := nextMask
+    deniedReg(rxId) := deniedReg(rxId) || io.chiRXDAT.bits.respErr === CompactChiRespErr.NDERR
+    corruptReg(rxId) := corruptReg(rxId) || io.chiRXDAT.bits.respErr === CompactChiRespErr.DERR
     compAckNeededReg(rxId) := true.B
     compAckTgtReg(rxId) := io.chiRXDAT.bits.homeNID
     compAckTxnReg(rxId) := io.chiRXDAT.bits.dbID
@@ -161,6 +169,12 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   val rxRspInRange = io.chiRXRSP.bits.txnID < p.mshrCount.U
   val rxRspId = io.chiRXRSP.bits.txnID(p.mshrBits - 1, 0)
+  when (io.chiRXRSP.valid && rxRspInRange && validReg(rxRspId)) {
+    deniedReg(rxRspId) := deniedReg(rxRspId) ||
+      io.chiRXRSP.bits.respErr === CompactChiRespErr.NDERR
+    corruptReg(rxRspId) := corruptReg(rxRspId) ||
+      io.chiRXRSP.bits.respErr === CompactChiRespErr.DERR
+  }
   when (io.chiRXRSP.valid && rxRspInRange && validReg(rxRspId) &&
     io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.Comp) {
     when (InternalOpcode.isCmo(taskReg(rxRspId).opcode)) {
@@ -380,6 +394,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     !InternalOpcode.isCmo(taskReg(replayId).opcode)
   replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W))
   replayTask.victimReleased := victimReleasedReg(replayId)
+  replayTask.denied := deniedReg(replayId)
+  replayTask.corrupt := corruptReg(replayId)
   replayTask.wayMask := Fill(p.ways, 1.U(1.W))
   io.mshrTask.valid := releaseValid || replayValid
   io.mshrTask.bits := Mux(releaseValid, releaseTask, replayTask)
