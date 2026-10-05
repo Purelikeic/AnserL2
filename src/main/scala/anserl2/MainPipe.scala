@@ -46,7 +46,7 @@ class MainPipe(p: CacheParams) extends Module {
   val isReplay = task.mshrTask && task.refill && io.replResp_s3.valid
   val isMshrCmo = task.mshrTask && InternalOpcode.isCmo(task.opcode) && !task.refill
   val isReqProbeReplay = task.mshrTask && task.channel === TaskChannel.Req &&
-    !task.refill && !InternalOpcode.isCmo(task.opcode) &&
+    !task.refill && !InternalOpcode.isCmo(task.opcode) && !task.releaseVictim &&
     (InternalOpcode.isRead(task.opcode) || task.opcode === InternalOpcode.MakeUnique)
   val active = io.taskFromArb_s2.valid &&
     (io.dirResp_s3.valid || isReplay || isMshrCmo || isReqProbeReplay || isDrain ||
