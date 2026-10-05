@@ -51,10 +51,9 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
-      drive(dut, InternalOpcode.ReadOnce, hit = true)
-      dut.io.mshrAlloc_s3.valid.expect(false.B)
-      dut.io.dsReq_s3.valid.expect(true.B)
-      dut.io.dsReq_s3.bits.way.expect(1.U)
+      drive(dut, InternalOpcode.ReadShared, hit = true)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.SC)
+      dut.io.metaWReq.bits.meta.client.expect(true.B)
     }
   }
 
