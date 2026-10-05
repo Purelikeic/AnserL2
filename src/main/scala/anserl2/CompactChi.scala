@@ -78,6 +78,7 @@ object DownstreamResponseOpcode {
   val RetryAck = 0x03.U(5.W)
   val Comp = 0x04.U(5.W)
   val CompDBIDResp = 0x05.U(5.W)
+  val DBIDResp = 0x06.U(5.W)
   val PCrdGrant = 0x07.U(5.W)
   val SnpRespFwded = 0x09.U(5.W)
 }
@@ -85,6 +86,7 @@ object DownstreamResponseOpcode {
 object DownstreamDataOpcode {
   val SnpRespData = 0x01.U(4.W)
   val CopyBackWrData = 0x02.U(4.W)
+  val NonCopyBackWrData = 0x03.U(4.W)
   val SnpRespDataFwded = 0x06.U(4.W)
   val CompData = 0x04.U(4.W)
 }
@@ -123,6 +125,8 @@ object CompactChiOpcode {
     val ReadNoSnp = 0x02.U(6.W)
     val ReadOnce = 0x03.U(6.W)
     val ReadShared = 0x04.U(6.W)
+    val WriteNoSnpPtl = 0x08.U(6.W)
+    val WriteNoSnpFull = 0x09.U(6.W)
     val CleanShared = 0x0c.U(6.W)
     val CleanInvalid = 0x0d.U(6.W)
     val MakeInvalid = 0x0e.U(6.W)
