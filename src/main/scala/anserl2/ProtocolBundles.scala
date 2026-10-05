@@ -81,6 +81,8 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val writeBackId = UInt(p.wbbBits.W)
   val txTarget = UInt(TxTarget.width.W)
   val chiOpcode = UInt(8.W)
+  val allowRetry = Bool()
+  val pCrdType = UInt(4.W)
   val fwdNID = UInt(ProtocolWidths.nodeId.W)
   val fwdTxnID = UInt(ProtocolWidths.txnId.W)
   val retToSrc = Bool()
