@@ -293,8 +293,12 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val cmoDirtyBlocked = InternalOpcode.isCmo(taskReg(i).opcode) &&
       taskReg(i).opcode =/= InternalOpcode.MakeInvalid &&
       dirReg(i).meta.state === CacheState.UD && !victimReleasedReg(i)
+    val needsPermission = (taskReg(i).opcode === InternalOpcode.ReadUnique ||
+      taskReg(i).opcode === InternalOpcode.MakeUnique) &&
+      dirReg(i).meta.state === CacheState.SC
     validReg(i) && taskReg(i).channel =/= TaskChannel.Snp && !cmoDirtyBlocked &&
-      !reqSentReg(i) && (!dirReg(i).hit || InternalOpcode.isCmo(taskReg(i).opcode))
+      !reqSentReg(i) && (!dirReg(i).hit || needsPermission ||
+        InternalOpcode.isCmo(taskReg(i).opcode))
   }))
   val txReqValid = txReqCandidates.asUInt.orR
   val acquireId = PriorityEncoder(txReqCandidates)
@@ -320,6 +324,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     txReqTask.chiOpcode := MuxLookup(taskReg(acquireId).opcode,
       DownstreamOpcode.ReadNotSharedDirty)(Seq(
         InternalOpcode.ReadUnique -> DownstreamOpcode.ReadUnique,
+      InternalOpcode.StashUnique -> DownstreamOpcode.ReadUnique,
         InternalOpcode.MakeUnique -> DownstreamOpcode.MakeUnique,
         InternalOpcode.CleanShared -> DownstreamOpcode.CleanShared,
         InternalOpcode.CleanInvalid -> DownstreamOpcode.CleanInvalid,
@@ -370,7 +375,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.mshrTask := true.B
   replayTask.mshrId := replayId
   replayTask.way := dirReg(replayId).way
-  replayTask.refill := dataReadyReg(replayId) &&
+  replayTask.refill := dataReadyReg(replayId) && !dirReg(replayId).hit &&
+    taskReg(replayId).opcode =/= InternalOpcode.MakeUnique &&
     !InternalOpcode.isCmo(taskReg(replayId).opcode)
   replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W))
   replayTask.victimReleased := victimReleasedReg(replayId)
