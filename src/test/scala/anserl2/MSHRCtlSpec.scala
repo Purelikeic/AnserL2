@@ -173,6 +173,54 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "write back dirty CMO data before issuing CleanInvalid" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
+      dut.io.mshrAlloc_s3.bits.task.set.poke(0.U)
+      dut.io.mshrAlloc_s3.bits.task.tag.poke("h10".U)
+      dut.io.mshrAlloc_s3.bits.dirResult.hit.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.way.poke(1.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UD)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.releaseVictim.expect(true.B)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(true.B)
+      dut.io.victimReleaseDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.CleanInvalid)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.opcode.expect(InternalOpcode.CleanInvalid)
+    }
+  }
+
   it should "reissue a request after RetryAck and matching PCrdGrant" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
