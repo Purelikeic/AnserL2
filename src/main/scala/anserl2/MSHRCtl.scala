@@ -381,6 +381,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   releaseTask.txnID := victimTxnReg(releaseId)
   releaseTask.dbID := 0.U
   releaseTask.resp := 6.U
+  releaseTask.txTarget := (1 << TxTarget.ChiDat).U
 
   val replayCandidates = VecInit((0 until p.mshrCount).map(i =>
     validReg(i) && !replaySentReg(i) &&
