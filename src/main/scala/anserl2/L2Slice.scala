@@ -52,6 +52,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val txSnp = Module(new CCHITXSNP(c))
   val upRxRsp = Module(new CCHIRXRSP(c))
   val upRxDat = Module(new CCHIRXDAT(c, p))
+  val upstreamRespCtl = Module(new UpstreamRespCtl(c, p))
   val downTxRsp = Module(new CHITXRSP(d, p))
   val downTxDat = Module(new CHITXDAT(d, p))
   val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -106,11 +107,13 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   dataStorage.io.req := mainPipe.io.dsReq_s3
   dataStorage.io.wdata := mainPipe.io.dsWdata_s3
 
-  txRsp.io.task <> mainPipe.io.cchiTXRSPTask
+  txRsp.io.task <> upstreamRespCtl.io.rspOut
   txRsp.io.l2NodeId := io.l2NodeId
-  io.upRsp <> txRsp.io.rsp
-  txDat.io.task <> mainPipe.io.cchiTXDATTask
+  upstreamRespCtl.io.rspIn <> mainPipe.io.cchiTXRSPTask
+  txDat.io.task <> upstreamRespCtl.io.datOut
   txDat.io.l2NodeId := io.l2NodeId
+  upstreamRespCtl.io.datIn <> mainPipe.io.cchiTXDATTask
+  io.upRsp <> txRsp.io.rsp
   io.upDat <> txDat.io.dat
 
   rxRsp.io.rsp <> io.downRsp
@@ -136,6 +139,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   upRxDat.io.dat <> io.upDatIn
   mshrCtl.io.snpResp := upRxRsp.io.snpResp
   mshrCtl.io.snpDataResp := upRxDat.io.dataResp
+  upstreamRespCtl.io.compAck := upRxRsp.io.compAck
 
   downTxRsp.io.task <> mainPipe.io.chiTXRSPTask
   downTxRsp.io.l2NodeId := io.l2NodeId
