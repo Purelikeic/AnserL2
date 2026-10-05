@@ -69,6 +69,7 @@ class MainPipe(p: CacheParams) extends Module {
 
   val readTask_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
   val dsReq_q = RegInit(0.U.asTypeOf(new DSRequest(p)))
+  val dsWdata_q = RegInit(0.U.asTypeOf(new DSBlock(p)))
   val readPending1 = RegInit(false.B)
   val readPending2 = RegInit(false.B)
   val victimPending1 = RegInit(false.B)
@@ -135,13 +136,15 @@ class MainPipe(p: CacheParams) extends Module {
   dsReqComputed.set := task.set
   dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way,
     Mux(task.mshrTask, task.way, dir.way))
-  dsReqComputed.wen := installRefill || isDrain || reqWbbData
+  val dsWdataComputed = Mux(isDrain || reqWbbData || snoopWbbData, io.writeBackBufResp_s3.bits,
+    Mux(isReplay, io.refillBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p))))
+  dsReqComputed.wen := installRefill || isDrain || reqWbbData || snoopWbbData
   when (io.dsReq_s3.valid) {
     dsReq_q := dsReqComputed
+    dsWdata_q := dsWdataComputed
   }
   io.dsReq_s3.bits := Mux(io.dsReq_s3.valid, dsReqComputed, dsReq_q)
-  io.dsWdata_s3 := Mux(isDrain || reqWbbData, io.writeBackBufResp_s3.bits,
-    Mux(isReplay, io.refillBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p))))
+  io.dsWdata_s3 := Mux(io.dsReq_s3.valid, dsWdataComputed, dsWdata_q)
 
   when (localRead || probeStorageRead) {
     readTask_q := task
