@@ -56,6 +56,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val writeBackCtl = Module(new WriteBackCtl(c, p))
   val downTxRsp = Module(new CHITXRSP(d, p))
   val downTxDat = Module(new CHITXDAT(d, p))
+  val mshrTaskArb = Module(new Arbiter(new TaskBundle(p), 2))
   val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   mshrFree_q := VecInit(Seq.fill(p.mshrCount)(false.B))
   when (mainPipe.io.mshrDone.valid) {
@@ -74,7 +75,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   requestArb.io.snpTask <> rxSnp.io.task
   rxSnp.io.snp <> io.downSnp
   rxSnp.io.msInfo := mshrCtl.io.msInfo
-  requestArb.io.mshrTask <> mshrCtl.io.mshrTask
+  mshrTaskArb.io.in(0) <> mshrCtl.io.mshrTask
+  mshrTaskArb.io.in(1) <> writeBackCtl.io.drainTask
+  requestArb.io.mshrTask <> mshrTaskArb.io.out
   requestArb.io.fromMSHRCtl := 0.U.asTypeOf(new BlockInfo)
   requestArb.io.fromMainPipe := 0.U.asTypeOf(new BlockInfo)
   requestArb.io.fromUpTXRSP := false.B
@@ -113,6 +116,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   upstreamRespCtl.io.rspIn <> writeBackCtl.io.taskOut
   writeBackCtl.io.taskIn <> mainPipe.io.cchiTXRSPTask
   writeBackCtl.io.dataResp := upRxDat.io.dataResp
+  writeBackCtl.io.drainDone := mainPipe.io.writeBackDrainDone
   txDat.io.task <> upstreamRespCtl.io.datOut
   txDat.io.l2NodeId := io.l2NodeId
   upstreamRespCtl.io.datIn <> mainPipe.io.cchiTXDATTask
