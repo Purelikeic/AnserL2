@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def init(dut: MSHRCtl, p: CacheParams): Unit = {
     dut.io.mshrAlloc_s3.valid.poke(false.B)
+    dut.io.aMergeTask.valid.poke(false.B)
     dut.io.chiRXRSP.valid.poke(false.B)
     dut.io.chiRXDAT.valid.poke(false.B)
     dut.io.replResp.valid.poke(false.B)
@@ -81,6 +82,42 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrTask.bits.mshrTask.expect(true.B)
       dut.io.mshrTask.bits.refill.expect(true.B)
       dut.io.mshrTask.bits.mshrId.expect(0.U)
+    }
+  }
+
+  it should "replace prefetch context with a merged demand request" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.StashShared)
+      dut.io.mshrAlloc_s3.bits.task.fromL2pft.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.aMergeTask.valid.poke(true.B)
+      dut.io.aMergeTask.bits.id.poke(0.U)
+      dut.io.aMergeTask.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.aMergeTask.bits.task.srcID.poke(3.U)
+      dut.io.aMergeTask.bits.task.txnID.poke(9.U)
+      dut.io.aMergeTask.bits.task.set.poke(0.U)
+      dut.io.aMergeTask.bits.task.tag.poke(3.U)
+      dut.clock.step()
+      dut.io.aMergeTask.valid.poke(false.B)
+      dut.io.msInfo(0).bits.mergeA.expect(true.B)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.opcode.expect(InternalOpcode.ReadShared)
+      dut.io.mshrTask.bits.srcID.expect(3.U)
+      dut.io.mshrTask.bits.txnID.expect(9.U)
     }
   }
 
