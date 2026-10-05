@@ -36,8 +36,9 @@ class MainPipe(p: CacheParams) extends Module {
   val dir = io.dirResp_s3.bits
   val isSnoop = task.channel === TaskChannel.Snp
   val isReplay = task.mshrTask && task.refill && io.replResp_s3.valid
+  val isMshrCmo = task.mshrTask && InternalOpcode.isCmo(task.opcode) && !task.refill
   val active = io.taskFromArb_s2.valid &&
-    (io.dirResp_s3.valid || isReplay || (task.mshrTask && isSnoop))
+    (io.dirResp_s3.valid || isReplay || isMshrCmo || (task.mshrTask && isSnoop))
   val isMaintenance = InternalOpcode.isCmo(task.opcode)
   val isMiss = !Mux(isReplay, true.B, dir.hit)
   val isEvent = task.opcode === InternalOpcode.Evict ||
@@ -56,11 +57,12 @@ class MainPipe(p: CacheParams) extends Module {
   io.mshrAlloc_s3.bits.task := task
   io.mshrAlloc_s3.bits.dirResult := dir
 
+  val cmoComplete = isMshrCmo
   val localNoData = active && !needsMshr &&
     (task.opcode === InternalOpcode.Evict ||
       task.opcode === InternalOpcode.WriteBackFull ||
       task.opcode === InternalOpcode.MakeUnique)
-  io.cchiTXRSPTask.valid := localNoData
+  io.cchiTXRSPTask.valid := localNoData || cmoComplete
   io.cchiTXRSPTask.bits := task
   io.cchiTXRSPTask.bits.resp := 0.U
   io.cchiTXRSPTask.bits.denied := false.B
@@ -135,7 +137,8 @@ class MainPipe(p: CacheParams) extends Module {
     task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
     task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
   val snoopMetaWrite = active && isSnoop && dir.hit && !needsMshr
-  io.metaWReq.valid := replayDataValid || snoopMetaWrite
+  val cmoMetaWrite = cmoComplete && dir.hit
+  io.metaWReq.valid := replayDataValid || snoopMetaWrite || cmoMetaWrite
   io.metaWReq.bits.set := task.set
   io.metaWReq.bits.way := Mux(replayDataValid, io.replResp_s3.bits.way, dir.way)
   io.metaWReq.bits.meta := Mux(replayDataValid, io.replResp_s3.bits.meta, dir.meta)
@@ -149,6 +152,9 @@ class MainPipe(p: CacheParams) extends Module {
     when (task.mshrTask) {
       io.metaWReq.bits.meta.client := false.B
     }
+  }.elsewhen (cmoMetaWrite) {
+    io.metaWReq.bits.meta.state := CacheState.I
+    io.metaWReq.bits.meta.client := false.B
   }
   io.tagWReq.valid := replayDataValid
   io.tagWReq.bits.set := task.set
@@ -158,7 +164,8 @@ class MainPipe(p: CacheParams) extends Module {
   val snoopDone = task.mshrTask && isSnoop &&
     ((io.chiTXRSPTask.valid && io.chiTXRSPTask.ready) ||
       (io.chiTXDATTask.valid && io.chiTXDATTask.ready))
-  io.mshrDone.valid := refillDone || snoopDone
+  val cmoDone = cmoComplete && io.cchiTXRSPTask.ready
+  io.mshrDone.valid := refillDone || snoopDone || cmoDone
   io.mshrDone.bits := task.mshrId
 
   assert(!(io.replResp_s3.valid && !task.mshrTask),
