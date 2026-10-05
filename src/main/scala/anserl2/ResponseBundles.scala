@@ -41,6 +41,7 @@ class CHIDownstreamData(d: ChiParams) extends Bundle {
   val tgtID = UInt(d.nodeIdBits.W)
   val opcode = UInt(d.datOpcodeBits.W)
   val dbID = UInt(d.dbidBits.W)
+  val homeNID = UInt(d.nodeIdBits.W)
   val respErr = UInt(d.respErrBits.W)
   val resp = UInt(d.respBits.W)
   val dataID = UInt(d.dataIdBits.W)
