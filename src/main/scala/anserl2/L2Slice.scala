@@ -108,6 +108,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mainPipe.io.refillBufResp_s3 := refillBuffer.io.resp
   mainPipe.io.writeBackBufResp_s3 := writeBackBuffer.io.resp
   mshrCtl.io.mshrAlloc_s3 <> mainPipe.io.mshrAlloc_s3
+  mainPipe.io.mshrAllocPtr := mshrCtl.io.mshrAllocPtr
   mainPipe.io.dsRdata_s5 := dataStorage.io.rdata
   mainPipe.io.dsError_s5 := dataStorage.io.error
   dataStorage.io.en := mainPipe.io.dsReq_s3.valid
