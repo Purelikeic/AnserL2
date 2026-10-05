@@ -79,11 +79,17 @@ class MainPipe(p: CacheParams) extends Module {
   io.mshrAlloc_s3.bits.dirResult := dir
 
   val cmoComplete = isMshrCmo
+  val isStash = InternalOpcode.isStash(task.opcode)
+  val stashRefillReady = isReplay && isStash && io.refillBufResp_s3.valid &&
+    (io.replResp_s3.bits.meta.state === CacheState.I || task.victimReleased)
+  val localStashComplete = active && !needsMshr && !task.mshrTask && isStash
+  val permissionComplete = isReqProbeReplay && task.opcode === InternalOpcode.MakeUnique
   val localNoData = active && !needsMshr &&
     (task.opcode === InternalOpcode.Evict ||
       task.opcode === InternalOpcode.WriteBackFull ||
       task.opcode === InternalOpcode.MakeUnique)
-  io.cchiTXRSPTask.valid := localNoData || (cmoComplete && !task.cmoAll)
+  io.cchiTXRSPTask.valid := localNoData || (cmoComplete && !task.cmoAll) ||
+    ((localStashComplete || stashRefillReady) && task.expCompStash) || permissionComplete
   io.cchiTXRSPTask.bits := task
   when (task.opcode === InternalOpcode.WriteBackFull) {
     io.cchiTXRSPTask.bits.way := dir.way
@@ -115,7 +121,8 @@ class MainPipe(p: CacheParams) extends Module {
   val snoopWbbData = isSnoop && task.mshrTask && task.replaceData &&
     io.writeBackBufResp_s3.valid
   val reqWbbData = isReqProbeReplay && task.replaceData && io.writeBackBufResp_s3.valid
-  val probeStorageRead = isReqProbeReplay && !task.replaceData
+  val probeStorageRead = isReqProbeReplay && !task.replaceData &&
+    task.opcode =/= InternalOpcode.MakeUnique
   val victimReleaseData = task.mshrTask && task.releaseVictim &&
     io.writeBackBufResp_s3.valid
   val dirtyCmoCapture = active && !task.mshrTask && needsMshr &&
@@ -156,6 +163,7 @@ class MainPipe(p: CacheParams) extends Module {
   val localDataValid = readPending2
   val localReqData = localDataValid && readTask_q.channel === TaskChannel.Req
   val reqWbbDataValid = reqWbbData
+  val replayReturnsData = replayDataValid && !InternalOpcode.isStash(task.opcode)
   val localSnoopData = localDataValid && readTask_q.channel === TaskChannel.Snp
   val snoopWbbDataValid = snoopWbbData
   val snoopResponseTask = Mux(snoopWbbDataValid, task, readTask_q)
@@ -166,9 +174,10 @@ class MainPipe(p: CacheParams) extends Module {
     snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpPreferUniqueFwd ||
     snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd
   val forwardedData = (localSnoopData || snoopWbbDataValid) && forwardedSnoop
-  io.cchiTXDATTask.valid := localReqData || replayDataValid || reqWbbDataValid
-  io.cchiTXDATTask.bits.task := Mux(replayDataValid || reqWbbDataValid, task, readTask_q)
-  io.cchiTXDATTask.bits.task.corrupt := Mux(replayDataValid || reqWbbDataValid,
+  io.cchiTXDATTask.valid := localReqData || replayReturnsData ||
+    (reqWbbDataValid && task.opcode =/= InternalOpcode.MakeUnique)
+  io.cchiTXDATTask.bits.task := Mux(replayReturnsData || reqWbbDataValid, task, readTask_q)
+  io.cchiTXDATTask.bits.task.corrupt := Mux(replayReturnsData || reqWbbDataValid,
     task.corrupt, readTask_q.corrupt) || io.dsError_s5
   io.cchiTXDATTask.bits.data := Mux(reqWbbDataValid, io.writeBackBufResp_s3.bits,
     Mux(replayDataValid, io.refillBufResp_s3.bits, io.dsRdata_s5))
@@ -216,8 +225,8 @@ class MainPipe(p: CacheParams) extends Module {
   io.metaWReq.bits.meta := Mux(replayDataValid, io.replResp_s3.bits.meta,
     Mux(reqProbeMetaWrite, 0.U.asTypeOf(new MetaEntry(p)), dir.meta))
   when (replayDataValid) {
-    io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadUnique,
-      CacheState.UC, CacheState.SC)
+    io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadUnique ||
+      task.opcode === InternalOpcode.StashUnique, CacheState.UC, CacheState.SC)
     io.metaWReq.bits.meta.client := true.B
   }.elsewhen (snoopMetaWrite) {
     io.metaWReq.bits.meta.state := Mux(snoopInvalidates, CacheState.I,
@@ -249,16 +258,19 @@ class MainPipe(p: CacheParams) extends Module {
   io.tagWReq.bits.set := task.set
   io.tagWReq.bits.way := io.replResp_s3.bits.way
   io.tagWReq.bits.tag := task.tag
-  val refillDone = replayDataValid && io.cchiTXDATTask.ready
+  val refillDone = replayReturnsData && io.cchiTXDATTask.ready
   val snoopDataAccepted = io.chiTXDATTask.valid && io.chiTXDATTask.ready &&
     (!forwardedData || io.chiDCTTask.ready)
   val snoopDone = task.mshrTask && isSnoop &&
     ((io.chiTXRSPTask.valid && io.chiTXRSPTask.ready) || snoopDataAccepted)
   val cmoDone = cmoComplete && (task.cmoAll || io.cchiTXRSPTask.ready)
+  val stashDone = stashRefillReady && (!task.expCompStash || io.cchiTXRSPTask.ready)
+  val permissionDone = permissionComplete && io.cchiTXRSPTask.ready
   io.cmoLineDone := flushInvalid || cmoDone
   val reqProbeDone = (reqWbbDataValid && io.cchiTXDATTask.ready) ||
     (localReqData && readTask_q.mshrTask && io.cchiTXDATTask.ready)
-  io.mshrDone.valid := refillDone || snoopDone || cmoDone || reqProbeDone
+  io.mshrDone.valid := refillDone || snoopDone || cmoDone || reqProbeDone ||
+    stashDone || permissionDone
   io.mshrDone.bits := task.mshrId
   io.writeBackDrainDone.valid := isDrain
   io.writeBackDrainDone.bits := task.writeBackId
