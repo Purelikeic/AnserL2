@@ -10,6 +10,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.taskFromArb_s2.valid.poke(false.B)
     dut.io.dirResp_s3.valid.poke(false.B)
     dut.io.replResp_s3.valid.poke(false.B)
+    dut.io.mshrAllocPtr.poke(0.U)
     dut.io.refillBufResp_s3.valid.poke(false.B)
     for (beat <- 0 until p.beatCount) {
       dut.io.refillBufResp_s3.bits.data(beat).poke(0.U)
