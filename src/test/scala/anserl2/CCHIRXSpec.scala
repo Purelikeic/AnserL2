@@ -28,18 +28,22 @@ class CCHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "forward upstream data beats with their transaction identity" in {
     val c = CompactChiParams()
-    test(new CCHIRXDAT(c)) { dut =>
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new CCHIRXDAT(c, p)) { dut =>
       dut.io.dat.valid.poke(true.B)
       dut.io.dat.bits.opcode.poke(CompactChiOpcode.Dat.CopyBackWrData)
       dut.io.dat.bits.srcID.poke(3.U)
       dut.io.dat.bits.txnID.poke(7.U)
-      dut.io.dat.bits.dataID.poke(2.U)
+      dut.io.dat.bits.dataID.poke(1.U)
       dut.io.dat.bits.data.poke("hdeadbeef".U)
       dut.io.dataResp.valid.expect(true.B)
       dut.io.dataResp.bits.opcode.expect(CompactChiOpcode.Dat.CopyBackWrData)
       dut.io.dataResp.bits.txnID.expect(7.U)
-      dut.io.dataResp.bits.dataID.expect(2.U)
+      dut.io.dataResp.bits.dataID.expect(1.U)
       dut.io.dataResp.bits.data.expect("hdeadbeef".U)
+      dut.io.writeBack.valid.expect(true.B)
+      dut.io.writeBack.bits.id.expect(7.U)
+      dut.io.writeBack.bits.beatMask.expect("b10".U)
     }
   }
 }
