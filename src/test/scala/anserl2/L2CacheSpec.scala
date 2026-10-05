@@ -12,6 +12,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val d = ChiParams()
     test(new L2Cache(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(2.U)
       dut.io.req.valid.poke(false.B)
       dut.io.evt.valid.poke(false.B)
       dut.io.prefetchTask.valid.poke(false.B)
