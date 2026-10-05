@@ -21,6 +21,7 @@ class CHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     test(new CHIRXDAT(d)) { dut =>
       dut.io.dat.valid.poke(true.B)
       dut.io.dat.bits.txnID.poke(5.U)
+      dut.io.dat.bits.homeNID.poke(6.U)
       dut.io.dat.bits.dataID.poke(2.U)
       dut.io.dat.bits.data.poke("habc".U)
       dut.io.data.valid.expect(true.B)
