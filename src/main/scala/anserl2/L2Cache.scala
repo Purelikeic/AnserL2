@@ -38,6 +38,8 @@ class L2Cache(
 
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
+    val flush = Input(Bool())
+    val flushDone = Output(Bool())
   })
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
@@ -47,7 +49,9 @@ class L2Cache(
   for (slice <- slices) {
     slice.io.l2NodeId := io.l2NodeId
     slice.io.vaddr := io.vaddr
+    slice.io.flush := io.flush
   }
+  io.flushDone := slices.map(_.io.flushDone).reduce(_ && _)
 
   val reqSel = io.req.bits.addr(7, 6)
   val reqIsMMIO = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp ||
