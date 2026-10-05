@@ -60,6 +60,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val downTxDat = Module(new CHITXDAT(d, p))
   val dctTxDat = Module(new CHITXDAT(d, p))
   val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), 2))
+  val taskQueueDepth = math.max(4, p.mshrCount)
+  val cchiRspQueue = Module(new Queue(new TaskBundle(p), taskQueueDepth))
+  val cchiDatQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
+  val chiRspQueue = Module(new Queue(new TaskBundle(p), taskQueueDepth))
+  val chiDatQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
+  val dctQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
   val flushCtl = Module(new FlushCtl(p))
   val reqEntranceArb = Module(new Arbiter(new TaskBundle(p), 2))
   val mshrTaskArb = Module(new Arbiter(new TaskBundle(p), 2))
@@ -90,7 +96,14 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mshrTaskArb.io.in(1) <> writeBackCtl.io.drainTask
   requestArb.io.mshrTask <> mshrTaskArb.io.out
   requestArb.io.fromMSHRCtl := mshrCtl.io.block
+  val txQueuesNearFull = Seq(cchiRspQueue.io.count, cchiDatQueue.io.count,
+    chiRspQueue.io.count, chiDatQueue.io.count, dctQueue.io.count)
+    .map(_ >= (taskQueueDepth - 2).U).reduce(_ || _)
   requestArb.io.fromMainPipe := 0.U.asTypeOf(new BlockInfo)
+  requestArb.io.fromMainPipe.blockREQ := txQueuesNearFull
+  requestArb.io.fromMainPipe.blockSNP := txQueuesNearFull
+  requestArb.io.fromMainPipe.blockEVT := txQueuesNearFull
+  requestArb.io.fromMainPipe.blockMSHR := txQueuesNearFull
   requestArb.io.fromUpTXRSP := false.B
   requestArb.io.fromUpTXDAT := false.B
   requestArb.io.fromDownTXREQ := false.B
@@ -127,15 +140,21 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   dataStorage.io.req := mainPipe.io.dsReq_s3
   dataStorage.io.wdata := mainPipe.io.dsWdata_s3
 
+  cchiRspQueue.io.enq <> mainPipe.io.cchiTXRSPTask
+  cchiDatQueue.io.enq <> mainPipe.io.cchiTXDATTask
+  chiRspQueue.io.enq <> mainPipe.io.chiTXRSPTask
+  chiDatQueue.io.enq <> mainPipe.io.chiTXDATTask
+  dctQueue.io.enq <> mainPipe.io.chiDCTTask
+
   txRsp.io.task <> upstreamRespCtl.io.rspOut
   txRsp.io.l2NodeId := io.l2NodeId
   upstreamRespCtl.io.rspIn <> writeBackCtl.io.taskOut
-  writeBackCtl.io.taskIn <> mainPipe.io.cchiTXRSPTask
+  writeBackCtl.io.taskIn <> cchiRspQueue.io.deq
   writeBackCtl.io.dataResp := upRxDat.io.dataResp
   writeBackCtl.io.drainDone := mainPipe.io.writeBackDrainDone
   txDat.io.task <> upstreamRespCtl.io.datOut
   txDat.io.l2NodeId := io.l2NodeId
-  upstreamRespCtl.io.datIn <> mainPipe.io.cchiTXDATTask
+  upstreamRespCtl.io.datIn <> cchiDatQueue.io.deq
   io.upRsp <> txRsp.io.rsp
   io.upDat <> txDat.io.dat
 
@@ -167,13 +186,13 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   upstreamRespCtl.io.compAck.bits := upRxRsp.io.compAck.bits
   upRxRsp.io.compAck.ready := true.B
 
-  downTxRsp.io.task <> mainPipe.io.chiTXRSPTask
+  downTxRsp.io.task <> chiRspQueue.io.deq
   downTxRsp.io.mshrRsp <> mshrCtl.io.chiTXRSP
   downTxRsp.io.l2NodeId := io.l2NodeId
   io.downTxRsp <> downTxRsp.io.rsp
-  downTxDat.io.task <> mainPipe.io.chiTXDATTask
+  downTxDat.io.task <> chiDatQueue.io.deq
   downTxDat.io.l2NodeId := io.l2NodeId
-  dctTxDat.io.task <> mainPipe.io.chiDCTTask
+  dctTxDat.io.task <> dctQueue.io.deq
   dctTxDat.io.l2NodeId := io.l2NodeId
   downDatArb.io.in(0) <> downTxDat.io.dat
   downDatArb.io.in(1) <> dctTxDat.io.dat
