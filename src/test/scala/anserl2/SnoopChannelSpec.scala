@@ -64,6 +64,7 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     test(new CHITXRSP(d, p)) { dut =>
       dut.io.l2NodeId.poke(4.U)
       dut.io.task.valid.poke(true.B)
+      dut.io.mshrRsp.valid.poke(false.B)
       dut.io.task.bits.srcID.poke(6.U)
       dut.io.task.bits.txnID.poke(8.U)
       dut.io.task.bits.chiOpcode.poke(DownstreamResponseOpcode.SnpResp)
