@@ -80,7 +80,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mshrTaskArb.io.in(0) <> mshrCtl.io.mshrTask
   mshrTaskArb.io.in(1) <> writeBackCtl.io.drainTask
   requestArb.io.mshrTask <> mshrTaskArb.io.out
-  requestArb.io.fromMSHRCtl := 0.U.asTypeOf(new BlockInfo)
+  requestArb.io.fromMSHRCtl := mshrCtl.io.block
   requestArb.io.fromMainPipe := 0.U.asTypeOf(new BlockInfo)
   requestArb.io.fromUpTXRSP := false.B
   requestArb.io.fromUpTXDAT := false.B
