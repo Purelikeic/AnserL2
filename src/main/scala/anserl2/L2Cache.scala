@@ -37,26 +37,34 @@ class L2Cache(
     val downTxDat = Decoupled(new CHITXDATFlit(d))
 
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
+    val homeNodeId = Input(UInt(d.nodeIdBits.W))
   })
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
+  val mmio = Module(new MMIOBridge(c, d, p))
+  mmio.io.l2NodeId := io.l2NodeId
+  mmio.io.homeNodeId := io.homeNodeId
   for (slice <- slices) {
     slice.io.l2NodeId := io.l2NodeId
     slice.io.vaddr := io.vaddr
   }
 
   val reqSel = io.req.bits.addr(7, 6)
+  val reqIsMMIO = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp
   val evtSel = io.evt.bits.addr(7, 6)
   val pftSel = io.prefetchTask.bits.address(7, 6)
   for ((slice, i) <- slices.zipWithIndex) {
-    slice.io.req.valid := io.req.valid && reqSel === i.U
+    slice.io.req.valid := io.req.valid && !reqIsMMIO && reqSel === i.U
     slice.io.req.bits := io.req.bits
     slice.io.evt.valid := io.evt.valid && evtSel === i.U
     slice.io.evt.bits := io.evt.bits
     slice.io.prefetchTask.valid := io.prefetchTask.valid && pftSel === i.U
     slice.io.prefetchTask.bits := io.prefetchTask.bits
   }
-  io.req.ready := Mux1H(UIntToOH(reqSel, sliceCount), slices.map(_.io.req.ready))
+  mmio.io.req.valid := io.req.valid && reqIsMMIO
+  mmio.io.req.bits := io.req.bits
+  io.req.ready := Mux(reqIsMMIO, mmio.io.req.ready,
+    Mux1H(UIntToOH(reqSel, sliceCount), slices.map(_.io.req.ready)))
   io.evt.ready := Mux1H(UIntToOH(evtSel, sliceCount), slices.map(_.io.evt.ready))
   io.prefetchTask.ready := Mux1H(UIntToOH(pftSel, sliceCount),
     slices.map(_.io.prefetchTask.ready))
@@ -71,9 +79,9 @@ class L2Cache(
   }
 
   val upRspArb = Module(new Arbiter(new CCHITXRSPFlit(c), sliceCount))
-  val upDatArb = Module(new Arbiter(new CCHITXDATFlit(c), sliceCount))
+  val upDatArb = Module(new Arbiter(new CCHITXDATFlit(c), sliceCount + 1))
   val upSnpArb = Module(new Arbiter(new CCHISNPFlit(c), sliceCount))
-  val downReqArb = Module(new Arbiter(new CHITXREQFlit(d), sliceCount))
+  val downReqArb = Module(new Arbiter(new CHITXREQFlit(d), sliceCount + 1))
   val downRspArb = Module(new Arbiter(new CHIRSPFlit(d), sliceCount))
   val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), sliceCount))
 
@@ -101,6 +109,8 @@ class L2Cache(
     downRspArb.io.in(i) <> slice.io.downTxRsp
     downDatArb.io.in(i) <> slice.io.downTxDat
   }
+  upDatArb.io.in(sliceCount) <> mmio.io.upDat
+  downReqArb.io.in(sliceCount) <> mmio.io.downReq
   io.upRsp <> upRspArb.io.out
   io.upDat <> upDatArb.io.out
   io.upSnp <> upSnpArb.io.out
@@ -127,19 +137,27 @@ class L2Cache(
     downstreamLocalBits)
   val downDatSlice = io.downDat.bits.txnID(downstreamLocalBits + sliceBits - 1,
     downstreamLocalBits)
+  val downRspMMIO = io.downRsp.bits.txnID(d.txnIdBits - 1)
+  val downDatMMIO = io.downDat.bits.txnID(d.txnIdBits - 1)
   val isPCrdGrant = io.downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
   for ((slice, i) <- slices.zipWithIndex) {
-    slice.io.downRsp.valid := io.downRsp.valid && (isPCrdGrant || downRspSlice === i.U)
+    slice.io.downRsp.valid := io.downRsp.valid && !downRspMMIO &&
+      (isPCrdGrant || downRspSlice === i.U)
     slice.io.downRsp.bits := io.downRsp.bits
     slice.io.downRsp.bits.txnID := io.downRsp.bits.txnID(downstreamLocalBits - 1, 0)
-    slice.io.downDat.valid := io.downDat.valid && downDatSlice === i.U
+    slice.io.downDat.valid := io.downDat.valid && !downDatMMIO && downDatSlice === i.U
     slice.io.downDat.bits := io.downDat.bits
     slice.io.downDat.bits.txnID := io.downDat.bits.txnID(downstreamLocalBits - 1, 0)
   }
-  io.downRsp.ready := Mux(isPCrdGrant, slices.map(_.io.downRsp.ready).reduce(_ && _),
-    Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready)))
-  io.downDat.ready := Mux1H(UIntToOH(downDatSlice, sliceCount),
-    slices.map(_.io.downDat.ready))
+  mmio.io.downRsp.valid := io.downRsp.valid && downRspMMIO
+  mmio.io.downRsp.bits := io.downRsp.bits
+  mmio.io.downDat.valid := io.downDat.valid && downDatMMIO
+  mmio.io.downDat.bits := io.downDat.bits
+  io.downRsp.ready := Mux(downRspMMIO, mmio.io.downRsp.ready,
+    Mux(isPCrdGrant, slices.map(_.io.downRsp.ready).reduce(_ && _),
+      Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready))))
+  io.downDat.ready := Mux(downDatMMIO, mmio.io.downDat.ready,
+    Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)))
 
   val downSnpSlice = io.downSnp.bits.addr(4, 3)
   for ((slice, i) <- slices.zipWithIndex) {
