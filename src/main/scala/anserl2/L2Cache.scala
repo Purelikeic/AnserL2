@@ -50,7 +50,9 @@ class L2Cache(
   }
 
   val reqSel = io.req.bits.addr(7, 6)
-  val reqIsMMIO = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp
+  val reqIsMMIO = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp ||
+    io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
+    io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpFull
   val evtSel = io.evt.bits.addr(7, 6)
   val pftSel = io.prefetchTask.bits.address(7, 6)
   for ((slice, i) <- slices.zipWithIndex) {
@@ -78,12 +80,12 @@ class L2Cache(
       slice.U(sliceBits.W), local(downstreamLocalBits - 1, 0))
   }
 
-  val upRspArb = Module(new Arbiter(new CCHITXRSPFlit(c), sliceCount))
+  val upRspArb = Module(new Arbiter(new CCHITXRSPFlit(c), sliceCount + 1))
   val upDatArb = Module(new Arbiter(new CCHITXDATFlit(c), sliceCount + 1))
   val upSnpArb = Module(new Arbiter(new CCHISNPFlit(c), sliceCount))
   val downReqArb = Module(new Arbiter(new CHITXREQFlit(d), sliceCount + 1))
   val downRspArb = Module(new Arbiter(new CHIRSPFlit(d), sliceCount))
-  val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), sliceCount))
+  val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), sliceCount + 1))
 
   for ((slice, i) <- slices.zipWithIndex) {
     upRspArb.io.in(i).valid := slice.io.upRsp.valid
@@ -109,8 +111,10 @@ class L2Cache(
     downRspArb.io.in(i) <> slice.io.downTxRsp
     downDatArb.io.in(i) <> slice.io.downTxDat
   }
+  upRspArb.io.in(sliceCount) <> mmio.io.upRsp
   upDatArb.io.in(sliceCount) <> mmio.io.upDat
   downReqArb.io.in(sliceCount) <> mmio.io.downReq
+  downDatArb.io.in(sliceCount) <> mmio.io.downTxDat
   io.upRsp <> upRspArb.io.out
   io.upDat <> upDatArb.io.out
   io.upSnp <> upSnpArb.io.out
@@ -120,18 +124,21 @@ class L2Cache(
 
   val upRspSlice = io.upRspIn.bits.txnID(upstreamLocalBits + sliceBits - 1, upstreamLocalBits)
   val upDatSlice = io.upDatIn.bits.txnID(upstreamLocalBits + sliceBits - 1, upstreamLocalBits)
+  val upDatMMIO = io.upDatIn.bits.txnID(c.txnIdBits - 1)
   for ((slice, i) <- slices.zipWithIndex) {
     slice.io.upRspIn.valid := io.upRspIn.valid && upRspSlice === i.U
     slice.io.upRspIn.bits := io.upRspIn.bits
     slice.io.upRspIn.bits.txnID := io.upRspIn.bits.txnID(upstreamLocalBits - 1, 0)
-    slice.io.upDatIn.valid := io.upDatIn.valid && upDatSlice === i.U
+    slice.io.upDatIn.valid := io.upDatIn.valid && !upDatMMIO && upDatSlice === i.U
     slice.io.upDatIn.bits := io.upDatIn.bits
     slice.io.upDatIn.bits.txnID := io.upDatIn.bits.txnID(upstreamLocalBits - 1, 0)
   }
   io.upRspIn.ready := Mux1H(UIntToOH(upRspSlice, sliceCount),
     slices.map(_.io.upRspIn.ready))
-  io.upDatIn.ready := Mux1H(UIntToOH(upDatSlice, sliceCount),
-    slices.map(_.io.upDatIn.ready))
+  mmio.io.upDatIn.valid := io.upDatIn.valid && upDatMMIO
+  mmio.io.upDatIn.bits := io.upDatIn.bits
+  io.upDatIn.ready := Mux(upDatMMIO, mmio.io.upDatIn.ready,
+    Mux1H(UIntToOH(upDatSlice, sliceCount), slices.map(_.io.upDatIn.ready)))
 
   val downRspSlice = io.downRsp.bits.txnID(downstreamLocalBits + sliceBits - 1,
     downstreamLocalBits)
