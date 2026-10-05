@@ -136,9 +136,12 @@ class MainPipe(p: CacheParams) extends Module {
     task.chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
     task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
     task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
+  val localReqMetaWrite = active && !needsMshr && !task.mshrTask && dir.hit &&
+    (task.opcode === InternalOpcode.ReadShared ||
+      task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique)
   val snoopMetaWrite = active && isSnoop && dir.hit && !needsMshr
   val cmoMetaWrite = cmoComplete && dir.hit
-  io.metaWReq.valid := replayDataValid || snoopMetaWrite || cmoMetaWrite
+  io.metaWReq.valid := replayDataValid || snoopMetaWrite || cmoMetaWrite || localReqMetaWrite
   io.metaWReq.bits.set := task.set
   io.metaWReq.bits.way := Mux(replayDataValid, io.replResp_s3.bits.way, dir.way)
   io.metaWReq.bits.meta := Mux(replayDataValid, io.replResp_s3.bits.meta, dir.meta)
@@ -155,6 +158,12 @@ class MainPipe(p: CacheParams) extends Module {
   }.elsewhen (cmoMetaWrite) {
     io.metaWReq.bits.meta.state := CacheState.I
     io.metaWReq.bits.meta.client := false.B
+  }.elsewhen (localReqMetaWrite) {
+    io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadShared,
+      CacheState.SC, dir.meta.state)
+    io.metaWReq.bits.meta.client := true.B
+    io.metaWReq.bits.meta.alias := task.alias
+    io.metaWReq.bits.meta.accessed := true.B
   }
   io.tagWReq.valid := replayDataValid
   io.tagWReq.bits.set := task.set
