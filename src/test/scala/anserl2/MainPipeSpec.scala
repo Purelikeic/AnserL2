@@ -97,6 +97,26 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "allocate a probe MSHR when a downstream Snoop sees an L1D client" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Snp)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.Snoop)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.taskFromArb_s2.bits.srcID.poke(4.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(6.U)
+      dut.io.dirResp_s3.valid.poke(true.B)
+      dut.io.dirResp_s3.bits.hit.poke(true.B)
+      dut.io.dirResp_s3.bits.way.poke(1.U)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.SC)
+      dut.io.dirResp_s3.bits.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.expect(true.B)
+      dut.io.chiTXRSPTask.valid.expect(false.B)
+    }
+  }
+
   it should "complete a replayed CMO and invalidate its directory entry" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
