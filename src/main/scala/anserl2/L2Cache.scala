@@ -44,6 +44,10 @@ class L2Cache(
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
   val mmio = Module(new MMIOBridge(c, d, p))
+  val bop = Module(new BestOffsetPrefetch(p))
+  val pftArb = Module(new Arbiter(new PrefetchReq(p), 2))
+  pftArb.io.in(0) <> io.prefetchTask
+  pftArb.io.in(1) <> bop.io.out
   mmio.io.l2NodeId := io.l2NodeId
   mmio.io.homeNodeId := io.homeNodeId
   for (slice <- slices) {
@@ -58,21 +62,23 @@ class L2Cache(
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpFull
   val evtSel = io.evt.bits.addr(7, 6)
-  val pftSel = io.prefetchTask.bits.address(7, 6)
+  val pftSel = pftArb.io.out.bits.address(7, 6)
+  bop.io.train.valid := io.req.fire && !reqIsMMIO
+  bop.io.train.bits := io.req.bits.addr
   for ((slice, i) <- slices.zipWithIndex) {
     slice.io.req.valid := io.req.valid && !reqIsMMIO && reqSel === i.U
     slice.io.req.bits := io.req.bits
     slice.io.evt.valid := io.evt.valid && evtSel === i.U
     slice.io.evt.bits := io.evt.bits
-    slice.io.prefetchTask.valid := io.prefetchTask.valid && pftSel === i.U
-    slice.io.prefetchTask.bits := io.prefetchTask.bits
+    slice.io.prefetchTask.valid := pftArb.io.out.valid && pftSel === i.U
+    slice.io.prefetchTask.bits := pftArb.io.out.bits
   }
   mmio.io.req.valid := io.req.valid && reqIsMMIO
   mmio.io.req.bits := io.req.bits
   io.req.ready := Mux(reqIsMMIO, mmio.io.req.ready,
     Mux1H(UIntToOH(reqSel, sliceCount), slices.map(_.io.req.ready)))
   io.evt.ready := Mux1H(UIntToOH(evtSel, sliceCount), slices.map(_.io.evt.ready))
-  io.prefetchTask.ready := Mux1H(UIntToOH(pftSel, sliceCount),
+  pftArb.io.out.ready := Mux1H(UIntToOH(pftSel, sliceCount),
     slices.map(_.io.prefetchTask.ready))
 
   def upstreamEncoded(local: UInt, slice: Int): UInt = {
