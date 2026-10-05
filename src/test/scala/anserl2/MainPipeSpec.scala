@@ -332,8 +332,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
-  it should "send only CopyBackWrData for a victim release replay" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+  it should "send only CopyBackWrData for a victim release replay" in {    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -371,6 +370,52 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.writeBackBufResp_s3.valid.poke(false.B)
       dut.clock.step()
       dut.io.victimReleaseDone.valid.expect(false.B)
+    }
+  }
+
+  it should "write Snoop-returned WriteBackBuffer data into DataStorage" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Snp)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.Snoop)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.replaceData.poke(true.B)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.way.poke(1.U)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.taskFromArb_s2.bits.srcID.poke(4.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(6.U)
+      dut.io.dirResp_s3.valid.poke(true.B)
+      dut.io.dirResp_s3.bits.hit.poke(true.B)
+      dut.io.dirResp_s3.bits.way.poke(1.U)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.dirResp_s3.bits.meta.client.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.writeBackBufResp_s3.bits.data(0).poke("h5555".U)
+      dut.io.writeBackBufResp_s3.bits.data(1).poke("h6666".U)
+
+      dut.io.dsReq_s3.valid.expect(true.B)
+      dut.io.dsReq_s3.bits.wen.expect(true.B)
+      dut.io.dsReq_s3.bits.set.expect(1.U)
+      dut.io.dsReq_s3.bits.way.expect(1.U)
+      dut.io.dsWdata_s3.data(0).expect("h5555".U)
+      dut.io.dsWdata_s3.data(1).expect("h6666".U)
+      dut.io.chiTXDATTask.valid.expect(true.B)
+      dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.SnpRespData)
+      dut.io.chiTXDATTask.bits.data.data(1).expect("h6666".U)
+
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(false.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.dsReq_s3.bits.wen.expect(true.B)
+      dut.io.dsReq_s3.bits.set.expect(1.U)
+      dut.io.dsReq_s3.bits.way.expect(1.U)
+      dut.io.dsWdata_s3.data(0).expect("h5555".U)
+      dut.io.dsWdata_s3.data(1).expect("h6666".U)
     }
   }
 }
