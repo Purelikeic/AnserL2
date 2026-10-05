@@ -148,6 +148,11 @@ class BlockInfo extends Bundle {
   val blockCmo = Bool()
 }
 
+class UpstreamRespInfo(p: CacheParams) extends Bundle {
+  val set = UInt(p.setBits.W)
+  val tag = UInt(p.tagBits.W)
+}
+
 class CCHISnoopTask(c: CompactChiParams) extends Bundle {
   val address = UInt(c.addrBits.W)
   val chiOpcode = UInt(c.snpOpcodeBits.W)
