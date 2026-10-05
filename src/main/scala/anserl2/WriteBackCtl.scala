@@ -10,10 +10,14 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
     val taskOut = Decoupled(new TaskBundle(p))
     val dataResp = Input(Valid(new CCHIDataResp(c)))
     val writeBack = Output(Valid(new WBBWrite(p)))
+    val drainTask = Decoupled(new TaskBundle(p))
+    val drainDone = Input(Valid(UInt(p.wbbBits.W)))
   })
 
   val validReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(false.B)))
   val maskReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(0.U(p.beatCount.W))))
+  val taskReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(0.U.asTypeOf(new TaskBundle(p)))))
+  val drainSentReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(false.B)))
   val isWbf = io.taskIn.bits.opcode === InternalOpcode.WriteBackFull
   val freeMask = VecInit(validReg.map(!_)).asUInt
   val hasFree = freeMask.orR
@@ -28,6 +32,9 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   when (io.taskIn.fire && isWbf) {
     validReg(slot) := true.B
     maskReg(slot) := 0.U
+    taskReg(slot) := io.taskIn.bits
+    taskReg(slot).dbID := absoluteId
+    drainSentReg(slot) := false.B
   }
 
   val dataIdValid = io.dataResp.bits.dataID < p.beatCount.U
@@ -47,6 +54,29 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
 
   when (dataMatch) {
     maskReg(poolSlot) := maskReg(poolSlot) | beatMask
+  }
+
+  val fullMask = Fill(p.beatCount, 1.U(1.W))
+  val drainCandidates = VecInit((0 until p.wbbReserved).map(i =>
+    validReg(i) && maskReg(i) === fullMask && !drainSentReg(i)))
+  val drainValid = drainCandidates.asUInt.orR
+  val drainSlot = PriorityEncoder(drainCandidates)
+  io.drainTask.valid := drainValid
+  io.drainTask.bits := taskReg(drainSlot)
+  io.drainTask.bits.mshrTask := true.B
+  io.drainTask.bits.drainWriteBack := true.B
+  io.drainTask.bits.writeBackId := p.mshrCount.U + drainSlot
+  when (io.drainTask.fire) {
+    drainSentReg(drainSlot) := true.B
+  }
+
+  val doneInRange = io.drainDone.bits >= p.mshrCount.U &&
+    io.drainDone.bits < (p.mshrCount + p.wbbReserved).U
+  val doneSlot = (io.drainDone.bits - p.mshrCount.U)(poolSlotBits - 1, 0)
+  when (io.drainDone.valid && doneInRange) {
+    validReg(doneSlot) := false.B
+    maskReg(doneSlot) := 0.U
+    drainSentReg(doneSlot) := false.B
   }
   assert(!(io.dataResp.valid && io.dataResp.bits.opcode === CompactChiOpcode.Dat.CopyBackWrData &&
     !dataMatch), "CopyBackWrData does not match a reserved WriteBackFull DBID")
