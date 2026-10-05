@@ -78,6 +78,7 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val refillPrefetch = Bool()
   val drainWriteBack = Bool()
   val replaceData = Bool()
+  val victimReleased = Bool()
   val writeBackId = UInt(p.wbbBits.W)
   val txTarget = UInt(TxTarget.width.W)
   val chiOpcode = UInt(8.W)
