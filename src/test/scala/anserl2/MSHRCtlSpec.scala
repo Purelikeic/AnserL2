@@ -81,6 +81,29 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "reissue a request after RetryAck and matching PCrdGrant" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 1, hit = false)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.RetryAck)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(5.U)
+      dut.io.chiRXRSP.bits.pCrdType.poke(3.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.PCrdGrant)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.allowRetry.expect(false.B)
+      dut.io.chiTXREQTask.bits.pCrdType.expect(3.U)
+    }
+  }
+
   it should "emit an upstream Snoop task for an allocated client probe" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
