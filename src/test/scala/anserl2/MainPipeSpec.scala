@@ -128,6 +128,35 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "capture a dirty victim into WriteBackBuffer" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.mshrId.poke(1.U)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.way.poke(1.U)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.dsReq_s3.valid.expect(true.B)
+      dut.io.dsReq_s3.bits.wen.expect(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.refillBufResp_s3.valid.poke(false.B)
+      dut.io.dsRdata_s5.data(0).poke("h1111".U)
+      dut.io.dsRdata_s5.data(1).poke("h2222".U)
+      dut.clock.step()
+      dut.io.victimWrite.valid.expect(true.B)
+      dut.io.victimWrite.bits.id.expect(1.U)
+      dut.io.victimWrite.bits.data.data(1).expect("h2222".U)
+      dut.io.victimDataReady.valid.expect(true.B)
+    }
+  }
+
   it should "allocate a probe MSHR when a downstream Snoop sees an L1D client" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
