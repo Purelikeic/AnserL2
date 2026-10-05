@@ -160,12 +160,19 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     compAckSentReg(compAckId) := true.B
   }
 
-  val snoopCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && taskReg(i).channel === TaskChannel.Snp &&
-      dirReg(i).meta.client && !snoopSentReg(i)))
+  val snoopCandidates = VecInit((0 until p.mshrCount).map(i => {
+    val reqProbe = taskReg(i).channel === TaskChannel.Req &&
+      (InternalOpcode.isRead(taskReg(i).opcode) ||
+        taskReg(i).opcode === InternalOpcode.MakeUnique)
+    validReg(i) && dirReg(i).meta.client && !snoopSentReg(i) &&
+      (taskReg(i).channel === TaskChannel.Snp || reqProbe)
+  }))
   val snoopValid = snoopCandidates.asUInt.orR
   val snoopId = PriorityEncoder(snoopCandidates)
-  val invalidatingSnoop = taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
+  val invalidatingSnoop = taskReg(snoopId).channel === TaskChannel.Req &&
+    (taskReg(snoopId).opcode === InternalOpcode.ReadUnique ||
+      taskReg(snoopId).opcode === InternalOpcode.MakeUnique) ||
+    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
@@ -227,7 +234,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   val replayCandidates = VecInit((0 until p.mshrCount).map(i =>
     validReg(i) && !replaySentReg(i) &&
-      (dataReadyReg(i) || taskReg(i).channel === TaskChannel.Snp && snoopDoneReg(i) ||
+      (dataReadyReg(i) || snoopDoneReg(i) ||
         InternalOpcode.isCmo(taskReg(i).opcode) && reqSentReg(i))))
   val replayValid = replayCandidates.asUInt.orR
   val replayId = PriorityEncoder(replayCandidates)
@@ -236,7 +243,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.mshrTask := true.B
   replayTask.mshrId := replayId
   replayTask.way := dirReg(replayId).way
-  replayTask.refill := taskReg(replayId).channel =/= TaskChannel.Snp
+  replayTask.refill := dataReadyReg(replayId) &&
+    !InternalOpcode.isCmo(taskReg(replayId).opcode)
   replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W))
   replayTask.wayMask := Fill(p.ways, 1.U(1.W))
   io.mshrTask.valid := replayValid
