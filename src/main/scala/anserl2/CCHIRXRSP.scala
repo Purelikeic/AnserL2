@@ -6,14 +6,15 @@ import chisel3.util._
 class CCHIRXRSP(c: CompactChiParams) extends Module {
   val io = IO(new Bundle {
     val rsp = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
-    val compAck = Output(Valid(new CCHICompAck(c)))
-    val snpResp = Output(Valid(new CCHISnoopResp(c)))
+    val compAck = Decoupled(new CCHICompAck(c))
+    val snpResp = Decoupled(new CCHISnoopResp(c))
   })
 
-  io.rsp.ready := true.B
-  val fire = io.rsp.valid && io.rsp.ready
   val isCompAck = io.rsp.bits.opcode === CompactChiOpcode.Rsp.CompAck
   val isSnpResp = io.rsp.bits.opcode === CompactChiOpcode.Rsp.SnpResp
+  io.rsp.ready := Mux(isCompAck, io.compAck.ready,
+    Mux(isSnpResp, io.snpResp.ready, false.B))
+  val fire = io.rsp.valid && io.rsp.ready
   assert(!io.rsp.valid || isCompAck || isSnpResp, "unsupported upstream RSP opcode")
 
   io.compAck.valid := fire && isCompAck
