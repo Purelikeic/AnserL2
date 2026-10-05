@@ -252,6 +252,8 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.taskFromArb_s2.bits.txnID.poke(6.U)
       dut.io.taskFromArb_s2.bits.fwdNID.poke(9.U)
       dut.io.taskFromArb_s2.bits.fwdTxnID.poke(10.U)
+      dut.io.taskFromArb_s2.bits.txTarget.poke(
+        ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat) | (1 << TxTarget.Dct)).U)
       dut.io.dirResp_s3.valid.poke(true.B)
       dut.io.dirResp_s3.bits.hit.poke(true.B)
       dut.io.dirResp_s3.bits.way.poke(1.U)
@@ -416,6 +418,186 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.dsReq_s3.bits.way.expect(1.U)
       dut.io.dsWdata_s3.data(0).expect("h5555".U)
       dut.io.dsWdata_s3.data(1).expect("h6666".U)
+    }
+  }
+
+  it should "hold an upstream response through two not-ready cycles" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.cchiTXRSPTask.ready.poke(false.B)
+      drive(dut, InternalOpcode.Evict, hit = false)
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      // s4 retry: still valid, still not accepted
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.io.statusVecToTX(1).valid.expect(true.B)
+      dut.io.statusVecToTX(1).bits.txTarget.expect((1 << TxTarget.CchiRsp).U)
+      dut.clock.step()
+      // s5 retry: release the queue, exactly one fire
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.io.statusVecToTX(2).bits.txTarget.expect((1 << TxTarget.CchiRsp).U)
+      dut.io.cchiTXRSPTask.ready.poke(true.B)
+      var fires = 0
+      if (dut.io.cchiTXRSPTask.valid.peek().litToBoolean &&
+          dut.io.cchiTXRSPTask.ready.peek().litToBoolean) fires += 1
+      dut.clock.step()
+      dut.io.cchiTXRSPTask.valid.expect(false.B)
+      fires shouldBe 1
+    }
+  }
+
+  it should "hold a replayed CompData through two not-ready cycles" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.cchiTXDATTask.ready.poke(false.B)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(20.U)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.way.poke(1.U)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.I)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.refillBufResp_s3.bits.data(0).poke("h1111".U)
+      dut.io.refillBufResp_s3.bits.data(1).poke("h2222".U)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.refillBufResp_s3.valid.poke(false.B)
+      // s4 retry: the captured refill data is still offered
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.data.data(0).expect("h1111".U)
+      dut.io.cchiTXDATTask.ready.poke(false.B)
+      dut.clock.step()
+      // s5 retry: release the queue, exactly one fire with the refill data
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.data.data(1).expect("h2222".U)
+      dut.io.cchiTXDATTask.bits.task.txnID.expect(20.U)
+      dut.io.cchiTXDATTask.ready.poke(true.B)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+    }
+  }
+
+  it should "hold Home and DCT together until both queues accept" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.chiDCTTask.ready.poke(false.B)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Snp)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.Snoop)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.replaceData.poke(true.B)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamSnoopOpcode.SnpSharedFwd)
+      dut.io.taskFromArb_s2.bits.srcID.poke(4.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(6.U)
+      dut.io.taskFromArb_s2.bits.fwdNID.poke(9.U)
+      dut.io.taskFromArb_s2.bits.fwdTxnID.poke(10.U)
+      dut.io.taskFromArb_s2.bits.txTarget.poke(
+        ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat) | (1 << TxTarget.Dct)).U)
+      dut.io.dirResp_s3.valid.poke(true.B)
+      dut.io.dirResp_s3.bits.hit.poke(true.B)
+      dut.io.dirResp_s3.bits.way.poke(1.U)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.dirResp_s3.bits.meta.client.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.writeBackBufResp_s3.bits.data(0).poke("h1111".U)
+      dut.io.writeBackBufResp_s3.bits.data(1).poke("h2222".U)
+      // DCT queue is not ready: the pair is held, neither half is offered
+      dut.io.chiTXDATTask.valid.expect(false.B)
+      dut.io.chiDCTTask.valid.expect(false.B)
+      dut.io.statusVecToTX(0).bits.txTarget.expect(
+        ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat) | (1 << TxTarget.Dct)).U)
+      dut.io.chiTXDATTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(false.B)
+      dut.io.chiTXDATTask.valid.expect(false.B)
+      dut.io.chiDCTTask.valid.expect(false.B)
+      dut.io.chiDCTTask.ready.poke(true.B)
+      // both fire in the same cycle at s4
+      dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.SnpRespDataFwded)
+      dut.io.chiDCTTask.bits.task.tgtID.expect(9.U)
+      dut.io.chiDCTTask.bits.task.txnID.expect(10.U)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.chiTXDATTask.valid.expect(false.B)
+      dut.io.chiDCTTask.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+    }
+  }
+
+  it should "keep back-to-back deferred reads distinct" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      // first hit
+      drive(dut, InternalOpcode.ReadOnce, hit = true)
+      dut.io.taskFromArb_s2.bits.txnID.poke(100.U)
+      dut.clock.step()
+      // second hit one cycle later
+      drive(dut, InternalOpcode.ReadOnce, hit = true)
+      dut.io.taskFromArb_s2.bits.set.poke(2.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(200.U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      // first task reaches s5 with its own data
+      dut.io.dsRdata_s5.data(0).poke("haaa".U)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.task.txnID.expect(100.U)
+      dut.io.cchiTXDATTask.bits.data.data(0).expect("haaa".U)
+      dut.clock.step()
+      // second task reaches s5 with its own data
+      dut.io.dsRdata_s5.data(0).poke("hbbb".U)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.task.txnID.expect(200.U)
+      dut.io.cchiTXDATTask.bits.data.data(0).expect("hbbb".U)
+      dut.clock.step()
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+    }
+  }
+
+  it should "hold a downstream Snoop response through two not-ready cycles" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.chiTXRSPTask.ready.poke(false.B)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Snp)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.Snoop)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.taskFromArb_s2.bits.srcID.poke(4.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(6.U)
+      dut.io.dirResp_s3.valid.poke(true.B)
+      dut.io.dirResp_s3.bits.hit.poke(true.B)
+      dut.io.dirResp_s3.bits.way.poke(1.U)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.SC)
+      dut.io.dirResp_s3.bits.meta.client.poke(false.B)
+      dut.io.chiTXRSPTask.valid.expect(true.B)
+      dut.io.chiTXRSPTask.bits.resp.expect(1.U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.chiTXRSPTask.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.chiTXRSPTask.valid.expect(true.B)
+      dut.io.chiTXRSPTask.bits.tgtID.expect(4.U)
+      dut.io.chiTXRSPTask.bits.chiOpcode.expect(DownstreamResponseOpcode.SnpResp)
+      dut.io.chiTXRSPTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.chiTXRSPTask.valid.expect(false.B)
     }
   }
 }
