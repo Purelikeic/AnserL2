@@ -331,4 +331,46 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.cchiTXRSPTask.bits.opcode.expect(InternalOpcode.Evict)
     }
   }
+
+  it should "send only CopyBackWrData for a victim release replay" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.releaseVictim.poke(true.B)
+      dut.io.taskFromArb_s2.bits.replaceData.poke(true.B)
+      dut.io.taskFromArb_s2.bits.mshrId.poke(2.U)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.way.poke(1.U)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamDataOpcode.CopyBackWrData)
+      dut.io.taskFromArb_s2.bits.tgtID.poke(7.U)
+      dut.io.taskFromArb_s2.bits.txnID.poke(9.U)
+      dut.io.taskFromArb_s2.bits.resp.poke(6.U)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.writeBackBufResp_s3.bits.data(0).poke("h3333".U)
+      dut.io.writeBackBufResp_s3.bits.data(1).poke("h4444".U)
+
+      dut.io.chiTXDATTask.valid.expect(true.B)
+      dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.CopyBackWrData)
+      dut.io.chiTXDATTask.bits.task.tgtID.expect(7.U)
+      dut.io.chiTXDATTask.bits.task.txnID.expect(9.U)
+      dut.io.chiTXDATTask.bits.data.data(0).expect("h3333".U)
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.cchiTXRSPTask.valid.expect(false.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+      dut.io.victimReleaseDone.valid.expect(true.B)
+      dut.io.victimReleaseDone.bits.expect(2.U)
+      dut.io.chiTXDATTask.ready.poke(true.B)
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.expect(false.B)
+    }
+  }
 }
