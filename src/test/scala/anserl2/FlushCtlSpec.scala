@@ -1,0 +1,31 @@
+package anserl2
+
+import chisel3._
+import chiseltest._
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class FlushCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  it should "scan every set and way exactly once" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new FlushCtl(p)) { dut =>
+      dut.io.flush.poke(true.B)
+      dut.io.task.ready.poke(true.B)
+      dut.io.lineDone.poke(false.B)
+      dut.clock.step()
+      var seen = Seq.empty[(BigInt, BigInt)]
+      for (_ <- 0 until 4) {
+        dut.io.task.valid.expect(true.B)
+        seen = seen :+ (
+          dut.io.task.bits.set.peek().litValue,
+          dut.io.task.bits.cmoWay.peek().litValue)
+        dut.clock.step()
+        dut.io.lineDone.poke(true.B)
+        dut.clock.step()
+        dut.io.lineDone.poke(false.B)
+      }
+      seen shouldBe Seq((0, 0), (0, 1), (1, 0), (1, 1))
+      dut.io.done.expect(true.B)
+    }
+  }
+}
