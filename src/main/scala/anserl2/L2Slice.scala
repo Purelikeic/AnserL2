@@ -140,9 +140,13 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.upSnp <> txSnp.io.snp
   upRxRsp.io.rsp <> io.upRspIn
   upRxDat.io.dat <> io.upDatIn
-  mshrCtl.io.snpResp := upRxRsp.io.snpResp
+  mshrCtl.io.snpResp.valid := upRxRsp.io.snpResp.valid
+  mshrCtl.io.snpResp.bits := upRxRsp.io.snpResp.bits
+  upRxRsp.io.snpResp.ready := true.B
   mshrCtl.io.snpDataResp := upRxDat.io.dataResp
-  upstreamRespCtl.io.compAck := upRxRsp.io.compAck
+  upstreamRespCtl.io.compAck.valid := upRxRsp.io.compAck.valid
+  upstreamRespCtl.io.compAck.bits := upRxRsp.io.compAck.bits
+  upRxRsp.io.compAck.ready := true.B
 
   downTxRsp.io.task <> mainPipe.io.chiTXRSPTask
   downTxRsp.io.l2NodeId := io.l2NodeId
