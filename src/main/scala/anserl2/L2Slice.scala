@@ -31,6 +31,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val replResp_s3 = Output(Valid(new ReplacerResult(p)))
     val msInfo = Output(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
     val resetFinish = Output(Bool())
+    val flush = Input(Bool())
+    val flushDone = Output(Bool())
   })
 
   val rxreq = Module(new CCHIRXREQ(c, p))
@@ -58,6 +60,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val downTxDat = Module(new CHITXDAT(d, p))
   val dctTxDat = Module(new CHITXDAT(d, p))
   val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), 2))
+  val flushCtl = Module(new FlushCtl(p))
+  val reqEntranceArb = Module(new Arbiter(new TaskBundle(p), 2))
   val mshrTaskArb = Module(new Arbiter(new TaskBundle(p), 2))
   val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   mshrFree_q := VecInit(Seq.fill(p.mshrCount)(false.B))
@@ -72,7 +76,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   rxevt.io.evt <> io.evt
   requestArb.io.evtTask <> rxevt.io.task
-  requestArb.io.reqTask <> reqBuffer.io.out
+  reqEntranceArb.io.in(0) <> reqBuffer.io.out
+  reqEntranceArb.io.in(1) <> flushCtl.io.task
+  requestArb.io.reqTask <> reqEntranceArb.io.out
+  flushCtl.io.flush := io.flush
+  flushCtl.io.lineDone := mainPipe.io.cmoLineDone
+  io.flushDone := flushCtl.io.done
 
   requestArb.io.snpTask <> rxSnp.io.task
   rxSnp.io.snp <> io.downSnp
