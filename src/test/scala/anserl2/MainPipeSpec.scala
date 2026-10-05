@@ -57,6 +57,18 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "probe L1D before serving a read when the client owns the line" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.ReadShared, hit = true)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.dirResp_s3.bits.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.expect(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+    }
+  }
+
   it should "return DataStorage data after the s5 delay" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
