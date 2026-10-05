@@ -1,0 +1,48 @@
+package anserl2
+
+import chisel3._
+import chiseltest._
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  it should "allocate a response DBID and retire it on CompAck" in {
+    val c = CompactChiParams()
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new UpstreamRespCtl(c, p)) { dut =>
+      dut.io.rspIn.valid.poke(true.B)
+      dut.io.rspIn.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.rspIn.bits.srcID.poke(3.U)
+      dut.io.rspIn.bits.txnID.poke(9.U)
+      dut.io.rspOut.ready.poke(true.B)
+      dut.io.datIn.valid.poke(false.B)
+      dut.io.datOut.ready.poke(true.B)
+      dut.io.compAck.valid.poke(false.B)
+      dut.io.rspOut.valid.expect(true.B)
+      dut.io.rspOut.bits.dbID.expect(0.U)
+      dut.clock.step()
+      dut.io.rspIn.valid.poke(false.B)
+      dut.io.compAck.valid.poke(true.B)
+      dut.io.compAck.bits.srcID.poke(3.U)
+      dut.io.compAck.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.compAck.valid.poke(false.B)
+      dut.io.rspIn.valid.expect(false.B)
+    }
+  }
+
+  it should "pass a non-acknowledged Evict without consuming context" in {
+    val c = CompactChiParams()
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new UpstreamRespCtl(c, p)) { dut =>
+      dut.io.rspIn.valid.poke(true.B)
+      dut.io.rspIn.bits.opcode.poke(InternalOpcode.Evict)
+      dut.io.rspOut.ready.poke(true.B)
+      dut.io.datIn.valid.poke(false.B)
+      dut.io.datOut.ready.poke(true.B)
+      dut.io.compAck.valid.poke(false.B)
+      dut.io.rspOut.valid.expect(true.B)
+      dut.io.rspOut.bits.dbID.expect(0.U)
+    }
+  }
+}
