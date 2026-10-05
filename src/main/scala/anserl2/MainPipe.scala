@@ -26,6 +26,7 @@ class MainPipe(p: CacheParams) extends Module {
     val cchiTXDATTask = Decoupled(new TaskWithData(p))
     val chiTXRSPTask = Decoupled(new TaskBundle(p))
     val chiTXDATTask = Decoupled(new TaskWithData(p))
+    val chiDCTTask = Decoupled(new TaskWithData(p))
     val metaWReq = Output(Valid(new MetaWrite(p)))
     val tagWReq = Output(Valid(new TagWrite(p)))
     val mshrDone = Output(Valid(UInt(p.mshrBits.W)))
@@ -135,7 +136,6 @@ class MainPipe(p: CacheParams) extends Module {
   when (localRead || probeStorageRead) {
     readTask_q := task
     when (isSnoop) {
-      readTask_q.chiOpcode := DownstreamDataOpcode.SnpRespData
       readTask_q.resp := snoopResp
       readTask_q.tgtID := task.srcID
       readTask_q.dbID := task.txnID
@@ -156,6 +156,14 @@ class MainPipe(p: CacheParams) extends Module {
   val reqWbbDataValid = reqWbbData
   val localSnoopData = localDataValid && readTask_q.channel === TaskChannel.Snp
   val snoopWbbDataValid = snoopWbbData
+  val snoopResponseTask = Mux(snoopWbbDataValid, task, readTask_q)
+  val forwardedSnoop = snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpSharedFwd ||
+    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpCleanFwd ||
+    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpOnceFwd ||
+    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpNotSharedDirtyFwd ||
+    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpPreferUniqueFwd ||
+    snoopResponseTask.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd
+  val forwardedData = (localSnoopData || snoopWbbDataValid) && forwardedSnoop
   io.cchiTXDATTask.valid := localReqData || replayDataValid || reqWbbDataValid
   io.cchiTXDATTask.bits.task := Mux(replayDataValid || reqWbbDataValid, task, readTask_q)
   io.cchiTXDATTask.bits.task.corrupt := Mux(replayDataValid || reqWbbDataValid,
@@ -167,15 +175,24 @@ class MainPipe(p: CacheParams) extends Module {
   io.chiTXDATTask.bits.task := Mux(victimReleaseData, task,
     Mux(snoopWbbDataValid, task, readTask_q))
   when (!victimReleaseData) {
-    io.chiTXDATTask.bits.task.chiOpcode := DownstreamDataOpcode.SnpRespData
-    io.chiTXDATTask.bits.task.resp := snoopResp
-    io.chiTXDATTask.bits.task.tgtID := task.srcID
-    io.chiTXDATTask.bits.task.dbID := task.txnID
+    io.chiTXDATTask.bits.task.chiOpcode := Mux(forwardedData,
+      DownstreamDataOpcode.SnpRespDataFwded, DownstreamDataOpcode.SnpRespData)
+    io.chiTXDATTask.bits.task.resp := snoopResponseTask.resp
+    io.chiTXDATTask.bits.task.tgtID := snoopResponseTask.srcID
+    io.chiTXDATTask.bits.task.dbID := snoopResponseTask.txnID
   }
   io.chiTXDATTask.bits.task.corrupt := Mux(victimReleaseData || snoopWbbDataValid,
     task.corrupt, readTask_q.corrupt) || io.dsError_s5
   io.chiTXDATTask.bits.data := Mux(victimReleaseData || snoopWbbDataValid,
     io.writeBackBufResp_s3.bits, io.dsRdata_s5)
+
+  io.chiDCTTask.valid := forwardedData
+  io.chiDCTTask.bits := io.chiTXDATTask.bits
+  io.chiDCTTask.bits.task.chiOpcode := DownstreamDataOpcode.CompData
+  io.chiDCTTask.bits.task.tgtID := snoopResponseTask.fwdNID
+  io.chiDCTTask.bits.task.txnID := snoopResponseTask.fwdTxnID
+  io.chiDCTTask.bits.task.homeNID := snoopResponseTask.srcID
+  io.chiDCTTask.bits.task.dbID := snoopResponseTask.txnID
 
   val snoopInvalidates = task.chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
     task.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
@@ -231,9 +248,10 @@ class MainPipe(p: CacheParams) extends Module {
   io.tagWReq.bits.way := io.replResp_s3.bits.way
   io.tagWReq.bits.tag := task.tag
   val refillDone = replayDataValid && io.cchiTXDATTask.ready
+  val snoopDataAccepted = io.chiTXDATTask.valid && io.chiTXDATTask.ready &&
+    (!forwardedData || io.chiDCTTask.ready)
   val snoopDone = task.mshrTask && isSnoop &&
-    ((io.chiTXRSPTask.valid && io.chiTXRSPTask.ready) ||
-      (io.chiTXDATTask.valid && io.chiTXDATTask.ready))
+    ((io.chiTXRSPTask.valid && io.chiTXRSPTask.ready) || snoopDataAccepted)
   val cmoDone = cmoComplete && io.cchiTXRSPTask.ready
   val reqProbeDone = (reqWbbDataValid && io.cchiTXDATTask.ready) ||
     (localReqData && readTask_q.mshrTask && io.cchiTXDATTask.ready)
