@@ -13,6 +13,8 @@ class CCHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.rsp.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)
       dut.io.rsp.bits.srcID.poke(4.U)
       dut.io.rsp.bits.txnID.poke(9.U)
+      dut.io.compAck.ready.poke(true.B)
+      dut.io.snpResp.ready.poke(true.B)
       dut.io.compAck.valid.expect(true.B)
       dut.io.compAck.bits.srcID.expect(4.U)
       dut.io.compAck.bits.txnID.expect(9.U)
