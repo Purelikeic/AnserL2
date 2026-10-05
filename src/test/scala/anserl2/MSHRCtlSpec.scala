@@ -10,6 +10,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.mshrAlloc_s3.valid.poke(false.B)
     dut.io.chiRXRSP.valid.poke(false.B)
     dut.io.chiRXDAT.valid.poke(false.B)
+    dut.io.replResp.valid.poke(false.B)
     dut.io.chiTXREQTask.ready.poke(true.B)
     dut.io.chiTXRSP.ready.poke(true.B)
     dut.io.mshrTask.ready.poke(true.B)
@@ -78,6 +79,41 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrTask.bits.mshrTask.expect(true.B)
       dut.io.mshrTask.bits.refill.expect(true.B)
       dut.io.mshrTask.bits.mshrId.expect(0.U)
+    }
+  }
+
+  it should "delay refill installation until a clean victim is released" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.SC)
+      dut.io.replResp.bits.retry.poke(false.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.Evict)
+      dut.io.chiTXREQTask.bits.tag.expect("h55".U)
+      dut.clock.step()
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.victimReleased.expect(true.B)
     }
   }
 
