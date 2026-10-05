@@ -60,6 +60,24 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "allow EVT to proceed while only REQ is capacity blocked" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(3)
+      dut.io.fromMSHRCtl.blockREQ.poke(true.B)
+      dut.io.evtTask.valid.poke(true.B)
+      dut.io.evtTask.bits.channel.poke(TaskChannel.Evt)
+      dut.io.evtTask.bits.opcode.poke(InternalOpcode.Evict)
+      dut.io.evtTask.bits.wayMask.poke("b11".U)
+      dut.io.reqTask.valid.poke(true.B)
+      dut.io.reqTask.bits.channel.poke(TaskChannel.Req)
+      dut.io.reqTask.bits.wayMask.poke("b11".U)
+      dut.io.evtTask.ready.expect(true.B)
+      dut.io.reqTask.ready.expect(false.B)
+    }
+  }
+
   it should "accept an MSHR replay before a same-cycle ordinary request" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
