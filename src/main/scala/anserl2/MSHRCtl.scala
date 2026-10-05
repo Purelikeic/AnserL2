@@ -21,6 +21,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val cchiSnoopTask = Decoupled(new CCHISnoopTask(c))
     val snpResp = Input(Valid(new CCHISnoopResp(c)))
     val snpDataResp = Input(Valid(new CCHIDataResp(c)))
+    val upRespInfo = Input(Vec(p.mshrCount, Valid(new UpstreamRespInfo(p))))
     val victimDataReady = Input(Valid(UInt(p.mshrBits.W)))
     val victimReleaseDone = Input(Valid(UInt(p.mshrBits.W)))
     val count = Output(UInt(Widths.index(p.mshrCount + 1).W))
@@ -247,7 +248,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
-  io.cchiSnoopTask.valid := snoopValid
+  val snoopBlockedByResp = io.upRespInfo.map(info => info.valid &&
+    info.bits.set === taskReg(snoopId).set && info.bits.tag === taskReg(snoopId).tag)
+    .reduce(_ || _)
+  io.cchiSnoopTask.valid := snoopValid && !snoopBlockedByResp
   io.cchiSnoopTask.bits.address := Cat(taskReg(snoopId).tag, taskReg(snoopId).set,
     0.U(p.lineOffsetBits.W))
   io.cchiSnoopTask.bits.chiOpcode := Mux(invalidatingSnoop,
