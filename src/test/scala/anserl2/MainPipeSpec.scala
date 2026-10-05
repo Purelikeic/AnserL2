@@ -111,6 +111,27 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "propagate NDERR without installing refill data" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.denied.poke(true.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.I)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.tagWReq.valid.expect(false.B)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.task.denied.expect(true.B)
+      dut.io.mshrDone.valid.expect(true.B)
+    }
+  }
+
   it should "complete Stash refill without returning CompData" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
