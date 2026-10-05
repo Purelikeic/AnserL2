@@ -21,6 +21,7 @@ class MainPipe(p: CacheParams) extends Module {
     val dsRdata_s5 = Input(new DSBlock(p))
     val dsError_s5 = Input(Bool())
     val mshrAlloc_s3 = Output(Valid(new MSHRRequest(p)))
+    val mshrAllocPtr = Input(UInt(p.mshrBits.W))
     val cchiTXRSPTask = Decoupled(new TaskBundle(p))
     val cchiTXDATTask = Decoupled(new TaskWithData(p))
     val chiTXRSPTask = Decoupled(new TaskBundle(p))
@@ -114,8 +115,11 @@ class MainPipe(p: CacheParams) extends Module {
   val probeStorageRead = isReqProbeReplay && !task.replaceData
   val victimReleaseData = task.mshrTask && task.releaseVictim &&
     io.writeBackBufResp_s3.valid
+  val dirtyCmoCapture = active && !task.mshrTask && needsMshr &&
+    (task.opcode === InternalOpcode.CleanShared || task.opcode === InternalOpcode.CleanInvalid) &&
+    dir.hit && dir.meta.state === CacheState.UD
   io.dsReq_s3.valid := localRead || snoopWbbData || reqWbbData || probeStorageRead ||
-    dirtyVictimCapture || isDrain || replayDataValid
+    dirtyVictimCapture || dirtyCmoCapture || isDrain || replayDataValid
   val dsReqComputed = Wire(new DSRequest(p))
   dsReqComputed.set := task.set
   dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way,
@@ -139,10 +143,12 @@ class MainPipe(p: CacheParams) extends Module {
   }
   readPending1 := localRead || probeStorageRead
   readPending2 := readPending1
-  victimPending1 := dirtyVictimCapture
+  victimPending1 := dirtyVictimCapture || dirtyCmoCapture
   victimPending2 := victimPending1
   when (dirtyVictimCapture) {
     victimId_q := task.mshrId
+  }.elsewhen (dirtyCmoCapture) {
+    victimId_q := io.mshrAllocPtr
   }
 
   val localDataValid = readPending2
