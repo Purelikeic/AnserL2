@@ -37,6 +37,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val compAckSentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val compAckTgtReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val compAckTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
+  val reissueReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val retryPendingReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val retrySrcReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
+  val retryPCrdReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(4.W))))
 
   val releaseNow = Wire(Vec(p.mshrCount, Bool()))
   for (i <- 0 until p.mshrCount) {
@@ -62,6 +66,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     replayDoneReg(allocPtr) := false.B
     compAckNeededReg(allocPtr) := false.B
     compAckSentReg(allocPtr) := false.B
+    reissueReg(allocPtr) := false.B
+    retryPendingReg(allocPtr) := false.B
   }
   for (i <- 0 until p.mshrCount) {
     when (io.free(i)) {
@@ -79,6 +85,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       replayDoneReg(i) := false.B
       compAckNeededReg(i) := false.B
       compAckSentReg(i) := false.B
+      reissueReg(i) := false.B
+      retryPendingReg(i) := false.B
     }
   }
 
@@ -114,6 +122,23 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     compAckTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
     compAckTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
     dataReadyReg(rxRspId) := true.B
+  }
+  when (io.chiRXRSP.valid && rxRspInRange && validReg(rxRspId) &&
+    io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.RetryAck) {
+    retryPendingReg(rxRspId) := true.B
+    retrySrcReg(rxRspId) := io.chiRXRSP.bits.srcID
+    retryPCrdReg(rxRspId) := io.chiRXRSP.bits.pCrdType
+  }
+  when (io.chiRXRSP.valid && io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.PCrdGrant) {
+    for (i <- 0 until p.mshrCount) {
+      when (validReg(i) && retryPendingReg(i) &&
+        retrySrcReg(i) === io.chiRXRSP.bits.srcID &&
+        retryPCrdReg(i) === io.chiRXRSP.bits.pCrdType) {
+        retryPendingReg(i) := false.B
+        reissueReg(i) := true.B
+        reqSentReg(i) := false.B
+      }
+    }
   }
 
   val compAckCandidates = VecInit((0 until p.mshrCount).map(i =>
@@ -184,6 +209,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   txReqTask.mshrId := txReqId
   val isCmoTx = InternalOpcode.isCmo(taskReg(txReqId).opcode)
   txReqTask.expCompData := !isCmoTx
+  txReqTask.allowRetry := !reissueReg(txReqId)
+  txReqTask.pCrdType := Mux(reissueReg(txReqId), retryPCrdReg(txReqId), 0.U)
   txReqTask.chiOpcode := MuxLookup(taskReg(txReqId).opcode,
     DownstreamOpcode.ReadNotSharedDirty)(Seq(
       InternalOpcode.ReadUnique -> DownstreamOpcode.ReadUnique,
@@ -195,6 +222,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.chiTXREQTask.bits := txReqTask
   when (io.chiTXREQTask.fire) {
     reqSentReg(txReqId) := true.B
+    reissueReg(txReqId) := false.B
   }
 
   val replayCandidates = VecInit((0 until p.mshrCount).map(i =>
