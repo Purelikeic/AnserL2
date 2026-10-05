@@ -113,11 +113,12 @@ class MainPipe(p: CacheParams) extends Module {
   val localRead = active && !needsMshr && !task.mshrTask &&
     (InternalOpcode.isRead(task.opcode) || snoopNeedsData)
   val refillDataAvailable = isReplay && io.refillBufResp_s3.valid
-  val victimBlocksRefill = refillDataAvailable &&
+  val victimBlocksRefill = refillDataAvailable && !task.denied &&
     io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimReleased
   val dirtyVictimCapture = victimBlocksRefill &&
     io.replResp_s3.bits.meta.state === CacheState.UD
   val replayDataValid = refillDataAvailable && !victimBlocksRefill
+  val installRefill = replayDataValid && !task.denied
   val snoopWbbData = isSnoop && task.mshrTask && task.replaceData &&
     io.writeBackBufResp_s3.valid
   val reqWbbData = isReqProbeReplay && task.replaceData && io.writeBackBufResp_s3.valid
@@ -129,12 +130,12 @@ class MainPipe(p: CacheParams) extends Module {
     (task.opcode === InternalOpcode.CleanShared || task.opcode === InternalOpcode.CleanInvalid) &&
     dir.hit && dir.meta.state === CacheState.UD
   io.dsReq_s3.valid := localRead || snoopWbbData || reqWbbData || probeStorageRead ||
-    dirtyVictimCapture || dirtyCmoCapture || isDrain || replayDataValid
+    dirtyVictimCapture || dirtyCmoCapture || isDrain || installRefill
   val dsReqComputed = Wire(new DSRequest(p))
   dsReqComputed.set := task.set
   dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way,
     Mux(task.mshrTask, task.way, dir.way))
-  dsReqComputed.wen := replayDataValid || isDrain || reqWbbData
+  dsReqComputed.wen := installRefill || isDrain || reqWbbData
   when (io.dsReq_s3.valid) {
     dsReq_q := dsReqComputed
   }
@@ -217,17 +218,18 @@ class MainPipe(p: CacheParams) extends Module {
   val snoopMetaWrite = active && isSnoop && dir.hit && !needsMshr
   val cmoMetaWrite = cmoComplete && dir.hit
   val drainMetaWrite = isDrain
-  io.metaWReq.valid := replayDataValid || snoopMetaWrite || cmoMetaWrite ||
+  io.metaWReq.valid := installRefill || snoopMetaWrite || cmoMetaWrite ||
     localReqMetaWrite || reqProbeMetaWrite || drainMetaWrite
   io.metaWReq.bits.set := task.set
-  io.metaWReq.bits.way := Mux(replayDataValid, io.replResp_s3.bits.way,
+  io.metaWReq.bits.way := Mux(installRefill, io.replResp_s3.bits.way,
     Mux(isDrain || reqProbeMetaWrite, task.way, dir.way))
-  io.metaWReq.bits.meta := Mux(replayDataValid, io.replResp_s3.bits.meta,
+  io.metaWReq.bits.meta := Mux(installRefill, io.replResp_s3.bits.meta,
     Mux(reqProbeMetaWrite, 0.U.asTypeOf(new MetaEntry(p)), dir.meta))
-  when (replayDataValid) {
+  when (installRefill) {
     io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadUnique ||
       task.opcode === InternalOpcode.StashUnique, CacheState.UC, CacheState.SC)
     io.metaWReq.bits.meta.client := true.B
+    io.metaWReq.bits.meta.dataErr := task.corrupt
   }.elsewhen (snoopMetaWrite) {
     io.metaWReq.bits.meta.state := Mux(snoopInvalidates, CacheState.I,
       Mux(dir.meta.state === CacheState.UD, CacheState.SC, dir.meta.state))
@@ -254,7 +256,7 @@ class MainPipe(p: CacheParams) extends Module {
     io.metaWReq.bits.meta.state := CacheState.UD
     io.metaWReq.bits.meta.client := false.B
   }
-  io.tagWReq.valid := replayDataValid
+  io.tagWReq.valid := installRefill
   io.tagWReq.bits.set := task.set
   io.tagWReq.bits.way := io.replResp_s3.bits.way
   io.tagWReq.bits.tag := task.tag
