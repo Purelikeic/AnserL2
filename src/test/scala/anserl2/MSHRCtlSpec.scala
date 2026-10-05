@@ -74,6 +74,29 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "emit an upstream Snoop task for an allocated client probe" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    test(new MSHRCtl(c, ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Snp)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.Snoop)
+      dut.io.mshrAlloc_s3.bits.task.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.mshrAlloc_s3.bits.task.set.poke(1.U)
+      dut.io.mshrAlloc_s3.bits.task.tag.poke("h22".U)
+      dut.io.mshrAlloc_s3.bits.dirResult.hit.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.way.poke(0.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.io.cchiSnoopTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.cchiSnoopTask.valid.expect(true.B)
+      dut.io.cchiSnoopTask.bits.targetID.expect(0.U)
+      dut.io.cchiSnoopTask.bits.snoopTxnID.expect(0.U)
+    }
+  }
+
   it should "reuse an MSHR released in the same cycle" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
