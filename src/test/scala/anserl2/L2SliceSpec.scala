@@ -15,6 +15,7 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.evt.valid.poke(false.B)
       dut.io.prefetchTask.valid.poke(false.B)
       dut.io.l2NodeId.poke(1.U)
+      dut.io.flush.poke(false.B)
       dut.io.upRsp.ready.poke(true.B)
       dut.io.upDat.ready.poke(true.B)
       dut.io.upSnp.ready.poke(true.B)
@@ -77,6 +78,7 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val d = ChiParams()
     test(new L2Slice(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
+      dut.io.flush.poke(false.B)
       dut.io.upRsp.ready.poke(true.B)
       dut.io.upDat.ready.poke(true.B)
       dut.io.upSnp.ready.poke(true.B)
@@ -156,6 +158,7 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val d = ChiParams()
     test(new L2Slice(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
+      dut.io.flush.poke(false.B)
       dut.io.req.valid.poke(false.B)
       dut.io.evt.valid.poke(false.B)
       dut.io.prefetchTask.valid.poke(false.B)
