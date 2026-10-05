@@ -6,10 +6,9 @@ import chisel3.util._
 /**
   * Directory storage and the fixed s1/s2/s3 read contract.
   *
-  * The replacement policy is intentionally small here: an invalid way wins,
-  * otherwise a per-set round-robin pointer supplies the candidate. MSHR-owned
-  * ways are removed before the candidate is selected, which is the important
-  * correctness rule for refill retry.
+  * The replacement state uses a compact RRIP policy: invalid ways win,
+  * otherwise the eligible way with the largest RRPV is selected. Two leader
+  * sets steer SRRIP versus bimodal insertion for follower sets.
   */
 class Directory(p: CacheParams) extends Module {
   val io = IO(new Bundle {
@@ -27,7 +26,11 @@ class Directory(p: CacheParams) extends Module {
   val metas = RegInit(VecInit(Seq.fill(p.sets)(
     VecInit(Seq.fill(p.ways)(0.U.asTypeOf(new MetaEntry(p))))
   )))
-  val rrWay = RegInit(VecInit(Seq.fill(p.sets)(0.U(p.wayBits.W))))
+  val rrpv = RegInit(VecInit(Seq.fill(p.sets)(
+    VecInit(Seq.fill(p.ways)(3.U(2.W)))
+  )))
+  val psel = RegInit(512.U(10.W))
+  val brripCounter = RegInit(0.U(5.W))
 
   val writeBusy = io.metaWReq.valid || io.tagWReq.valid
   io.read.ready := !writeBusy
@@ -76,8 +79,16 @@ class Directory(p: CacheParams) extends Module {
   val hitWay = Mux(read_s2.cmoAll, read_s2.cmoWay, PriorityEncoder(hitMask))
   val hasFree = allowedMask.orR
   val invalidAllowed = invalidMask & allowedMask
+  val eligibleRrpv = VecInit((0 until p.ways).map { way =>
+    Mux(allowedMask(way), rrpv(read_s2.set)(way), 0.U)
+  })
+  val maxRrpv = eligibleRrpv.reduce((a, b) => Mux(a >= b, a, b))
+  val maxRrpvMask = VecInit((0 until p.ways).map { way =>
+    allowedMask(way) && rrpv(read_s2.set)(way) === maxRrpv
+  }).asUInt
+  val rripCandidate = PriorityEncoder(maxRrpvMask)
   val candidate = Mux(invalidAllowed.orR, PriorityEncoder(invalidAllowed),
-    Mux(hasFree, Mux(allowedMask(rrWay(read_s2.set)), rrWay(read_s2.set), PriorityEncoder(allowedMask)), 0.U))
+    Mux(hasFree, rripCandidate, 0.U))
   val selectedWay = Mux(hasHit, hitWay, candidate)
   val retry = !hasHit && !hasFree && !read_s2.cmoAll
   val selectedMeta = metas_s2(selectedWay)
@@ -101,7 +112,19 @@ class Directory(p: CacheParams) extends Module {
   io.replResp.bits.retry := retry
   io.replResp.bits.error := false.B
 
-  when (resultValid && !retry && !read_s2.cmoAll) {
-    rrWay(read_s2.set) := selectedWay + 1.U
+  when (resultValid && hasHit) {
+    rrpv(read_s2.set)(selectedWay) := 0.U
+  }.elsewhen (resultValid && read_s2.refill && !retry) {
+    val leaderSrrip = read_s2.set === 0.U
+    val leaderBrrip = read_s2.set === 1.U
+    val useBrrip = leaderBrrip || (!leaderSrrip && psel(9))
+    val insertion = Mux(useBrrip && brripCounter =/= 0.U, 3.U, 2.U)
+    rrpv(read_s2.set)(selectedWay) := insertion
+    brripCounter := brripCounter + 1.U
+    when (leaderSrrip && psel =/= 1023.U) {
+      psel := psel + 1.U
+    }.elsewhen (leaderBrrip && psel =/= 0.U) {
+      psel := psel - 1.U
+    }
   }
 }
