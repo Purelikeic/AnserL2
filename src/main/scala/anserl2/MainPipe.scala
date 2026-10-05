@@ -34,6 +34,7 @@ class MainPipe(p: CacheParams) extends Module {
     val victimWrite = Output(Valid(new WBBWrite(p)))
     val victimDataReady = Output(Valid(UInt(p.mshrBits.W)))
     val victimReleaseDone = Output(Valid(UInt(p.mshrBits.W)))
+    val cmoLineDone = Output(Bool())
     val dsReq_s3 = Output(Valid(new DSRequest(p)))
     val dsWdata_s3 = Output(new DSBlock(p))
   })
@@ -53,6 +54,7 @@ class MainPipe(p: CacheParams) extends Module {
       (task.mshrTask && isSnoop))
   val isMaintenance = InternalOpcode.isCmo(task.opcode)
   val isMiss = !Mux(isReplay, true.B, dir.hit)
+  val flushInvalid = active && task.cmoAll && !dir.hit
   val isEvent = task.opcode === InternalOpcode.Evict ||
     task.opcode === InternalOpcode.WriteBackFull
   val snoopNeedsUpstream = isSnoop && dir.hit && dir.meta.client
@@ -61,7 +63,7 @@ class MainPipe(p: CacheParams) extends Module {
   val reqNeedsPermission = !isSnoop && dir.hit &&
     (task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique) &&
     dir.meta.state === CacheState.SC
-  val needsMshr = active && !task.mshrTask && !isEvent &&
+  val needsMshr = active && !task.mshrTask && !isEvent && !flushInvalid &&
     (snoopNeedsUpstream || reqNeedsUpstream || reqNeedsPermission || !isSnoop &&
       (isMiss || isMaintenance))
 
@@ -81,7 +83,7 @@ class MainPipe(p: CacheParams) extends Module {
     (task.opcode === InternalOpcode.Evict ||
       task.opcode === InternalOpcode.WriteBackFull ||
       task.opcode === InternalOpcode.MakeUnique)
-  io.cchiTXRSPTask.valid := localNoData || cmoComplete
+  io.cchiTXRSPTask.valid := localNoData || (cmoComplete && !task.cmoAll)
   io.cchiTXRSPTask.bits := task
   when (task.opcode === InternalOpcode.WriteBackFull) {
     io.cchiTXRSPTask.bits.way := dir.way
@@ -252,7 +254,8 @@ class MainPipe(p: CacheParams) extends Module {
     (!forwardedData || io.chiDCTTask.ready)
   val snoopDone = task.mshrTask && isSnoop &&
     ((io.chiTXRSPTask.valid && io.chiTXRSPTask.ready) || snoopDataAccepted)
-  val cmoDone = cmoComplete && io.cchiTXRSPTask.ready
+  val cmoDone = cmoComplete && (task.cmoAll || io.cchiTXRSPTask.ready)
+  io.cmoLineDone := flushInvalid || cmoDone
   val reqProbeDone = (reqWbbDataValid && io.cchiTXDATTask.ready) ||
     (localReqData && readTask_q.mshrTask && io.cchiTXDATTask.ready)
   io.mshrDone.valid := refillDone || snoopDone || cmoDone || reqProbeDone
