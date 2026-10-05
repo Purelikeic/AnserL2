@@ -45,7 +45,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
       var encodedTxn = BigInt(-1)
       for (_ <- 0 until 12) {
-        if (dut.io.downReq.valid.peek().litToBoolean) {
+        if (dut.io.downReq.valid.peek().litToBoolean && encodedTxn < 0) {
           encodedTxn = dut.io.downReq.bits.txnID.peek().litValue
         }
         dut.clock.step()
