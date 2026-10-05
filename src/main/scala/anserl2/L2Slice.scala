@@ -149,6 +149,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   upRxRsp.io.compAck.ready := true.B
 
   downTxRsp.io.task <> mainPipe.io.chiTXRSPTask
+  downTxRsp.io.mshrRsp <> mshrCtl.io.chiTXRSP
   downTxRsp.io.l2NodeId := io.l2NodeId
   io.downTxRsp <> downTxRsp.io.rsp
   downTxDat.io.task <> mainPipe.io.chiTXDATTask
