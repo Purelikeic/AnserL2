@@ -39,18 +39,25 @@ class MainPipe(p: CacheParams) extends Module {
   val isDrain = task.mshrTask && task.drainWriteBack && io.writeBackBufResp_s3.valid
   val isReplay = task.mshrTask && task.refill && io.replResp_s3.valid
   val isMshrCmo = task.mshrTask && InternalOpcode.isCmo(task.opcode) && !task.refill
+  val isReqProbeReplay = task.mshrTask && task.channel === TaskChannel.Req &&
+    !task.refill && !InternalOpcode.isCmo(task.opcode) &&
+    (InternalOpcode.isRead(task.opcode) || task.opcode === InternalOpcode.MakeUnique)
   val active = io.taskFromArb_s2.valid &&
-    (io.dirResp_s3.valid || isReplay || isMshrCmo || isDrain ||
+    (io.dirResp_s3.valid || isReplay || isMshrCmo || isReqProbeReplay || isDrain ||
       (task.mshrTask && isSnoop))
   val isMaintenance = InternalOpcode.isCmo(task.opcode)
   val isMiss = !Mux(isReplay, true.B, dir.hit)
   val isEvent = task.opcode === InternalOpcode.Evict ||
     task.opcode === InternalOpcode.WriteBackFull
   val snoopNeedsUpstream = isSnoop && dir.hit && dir.meta.client
+  val reqNeedsUpstream = !isSnoop && dir.hit && dir.meta.client &&
+    (InternalOpcode.isRead(task.opcode) || task.opcode === InternalOpcode.MakeUnique)
+  val reqNeedsPermission = !isSnoop && dir.hit &&
+    (task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique) &&
+    dir.meta.state === CacheState.SC
   val needsMshr = active && !task.mshrTask && !isEvent &&
-    (snoopNeedsUpstream || !isSnoop &&
-      (isMiss || isMaintenance || task.opcode === InternalOpcode.ReadUnique ||
-        task.opcode === InternalOpcode.MakeUnique))
+    (snoopNeedsUpstream || reqNeedsUpstream || reqNeedsPermission || !isSnoop &&
+      (isMiss || isMaintenance))
 
   val readTask_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
   val dsReq_q = RegInit(0.U.asTypeOf(new DSRequest(p)))
@@ -90,21 +97,23 @@ class MainPipe(p: CacheParams) extends Module {
     (InternalOpcode.isRead(task.opcode) || snoopNeedsData)
   val snoopWbbData = isSnoop && task.mshrTask && task.replaceData &&
     io.writeBackBufResp_s3.valid
-  io.dsReq_s3.valid := localRead || snoopWbbData || isDrain ||
+  val reqWbbData = isReqProbeReplay && task.replaceData && io.writeBackBufResp_s3.valid
+  val probeStorageRead = isReqProbeReplay && !task.replaceData
+  io.dsReq_s3.valid := localRead || snoopWbbData || reqWbbData || probeStorageRead || isDrain ||
     (isReplay && io.refillBufResp_s3.valid)
   val dsReqComputed = Wire(new DSRequest(p))
   dsReqComputed.set := task.set
   dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way,
     Mux(task.mshrTask, task.way, dir.way))
-  dsReqComputed.wen := (isReplay && io.refillBufResp_s3.valid) || isDrain
+  dsReqComputed.wen := (isReplay && io.refillBufResp_s3.valid) || isDrain || reqWbbData
   when (io.dsReq_s3.valid) {
     dsReq_q := dsReqComputed
   }
   io.dsReq_s3.bits := Mux(io.dsReq_s3.valid, dsReqComputed, dsReq_q)
-  io.dsWdata_s3 := Mux(isDrain, io.writeBackBufResp_s3.bits,
+  io.dsWdata_s3 := Mux(isDrain || reqWbbData, io.writeBackBufResp_s3.bits,
     Mux(isReplay, io.refillBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p))))
 
-  when (localRead) {
+  when (localRead || probeStorageRead) {
     readTask_q := task
     when (isSnoop) {
       readTask_q.chiOpcode := DownstreamDataOpcode.SnpRespData
@@ -113,19 +122,21 @@ class MainPipe(p: CacheParams) extends Module {
       readTask_q.dbID := task.txnID
     }
   }
-  readPending1 := localRead
+  readPending1 := localRead || probeStorageRead
   readPending2 := readPending1
 
   val localDataValid = readPending2
   val replayDataValid = isReplay && io.refillBufResp_s3.valid
   val localReqData = localDataValid && readTask_q.channel === TaskChannel.Req
+  val reqWbbDataValid = reqWbbData
   val localSnoopData = localDataValid && readTask_q.channel === TaskChannel.Snp
   val snoopWbbDataValid = snoopWbbData
-  io.cchiTXDATTask.valid := localReqData || replayDataValid
-  io.cchiTXDATTask.bits.task := Mux(replayDataValid, task, readTask_q)
-  io.cchiTXDATTask.bits.task.corrupt := Mux(replayDataValid, task.corrupt,
-    readTask_q.corrupt) || io.dsError_s5
-  io.cchiTXDATTask.bits.data := Mux(replayDataValid, io.refillBufResp_s3.bits, io.dsRdata_s5)
+  io.cchiTXDATTask.valid := localReqData || replayDataValid || reqWbbDataValid
+  io.cchiTXDATTask.bits.task := Mux(replayDataValid || reqWbbDataValid, task, readTask_q)
+  io.cchiTXDATTask.bits.task.corrupt := Mux(replayDataValid || reqWbbDataValid,
+    task.corrupt, readTask_q.corrupt) || io.dsError_s5
+  io.cchiTXDATTask.bits.data := Mux(reqWbbDataValid, io.writeBackBufResp_s3.bits,
+    Mux(replayDataValid, io.refillBufResp_s3.bits, io.dsRdata_s5))
 
   io.chiTXDATTask.valid := localSnoopData || snoopWbbDataValid
   io.chiTXDATTask.bits.task := Mux(snoopWbbDataValid, task, readTask_q)
@@ -146,15 +157,17 @@ class MainPipe(p: CacheParams) extends Module {
   val localReqMetaWrite = active && !needsMshr && !task.mshrTask && dir.hit &&
     (task.opcode === InternalOpcode.ReadShared ||
       task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique)
+  val reqProbeMetaWrite = isReqProbeReplay
   val snoopMetaWrite = active && isSnoop && dir.hit && !needsMshr
   val cmoMetaWrite = cmoComplete && dir.hit
   val drainMetaWrite = isDrain
   io.metaWReq.valid := replayDataValid || snoopMetaWrite || cmoMetaWrite ||
-    localReqMetaWrite || drainMetaWrite
+    localReqMetaWrite || reqProbeMetaWrite || drainMetaWrite
   io.metaWReq.bits.set := task.set
   io.metaWReq.bits.way := Mux(replayDataValid, io.replResp_s3.bits.way,
-    Mux(isDrain, task.way, dir.way))
-  io.metaWReq.bits.meta := Mux(replayDataValid, io.replResp_s3.bits.meta, dir.meta)
+    Mux(isDrain || reqProbeMetaWrite, task.way, dir.way))
+  io.metaWReq.bits.meta := Mux(replayDataValid, io.replResp_s3.bits.meta,
+    Mux(reqProbeMetaWrite, 0.U.asTypeOf(new MetaEntry(p)), dir.meta))
   when (replayDataValid) {
     io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadUnique,
       CacheState.UC, CacheState.SC)
@@ -174,6 +187,12 @@ class MainPipe(p: CacheParams) extends Module {
     io.metaWReq.bits.meta.client := true.B
     io.metaWReq.bits.meta.alias := task.alias
     io.metaWReq.bits.meta.accessed := true.B
+  }.elsewhen (reqProbeMetaWrite) {
+    io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadUnique ||
+      task.opcode === InternalOpcode.MakeUnique, CacheState.UC, CacheState.SC)
+    io.metaWReq.bits.meta.client := true.B
+    io.metaWReq.bits.meta.alias := task.alias
+    io.metaWReq.bits.meta.accessed := true.B
   }.elsewhen (drainMetaWrite) {
     io.metaWReq.bits.meta := 0.U.asTypeOf(new MetaEntry(p))
     io.metaWReq.bits.meta.state := CacheState.UD
@@ -188,7 +207,9 @@ class MainPipe(p: CacheParams) extends Module {
     ((io.chiTXRSPTask.valid && io.chiTXRSPTask.ready) ||
       (io.chiTXDATTask.valid && io.chiTXDATTask.ready))
   val cmoDone = cmoComplete && io.cchiTXRSPTask.ready
-  io.mshrDone.valid := refillDone || snoopDone || cmoDone
+  val reqProbeDone = (reqWbbDataValid && io.cchiTXDATTask.ready) ||
+    (localReqData && readTask_q.mshrTask && io.cchiTXDATTask.ready)
+  io.mshrDone.valid := refillDone || snoopDone || cmoDone || reqProbeDone
   io.mshrDone.bits := task.mshrId
   io.writeBackDrainDone.valid := isDrain
   io.writeBackDrainDone.bits := task.writeBackId
