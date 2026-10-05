@@ -20,13 +20,16 @@ class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       dut.io.compAck.valid.poke(false.B)
       dut.io.rspOut.valid.expect(true.B)
       dut.io.rspOut.bits.dbID.expect(0.U)
+      dut.io.info(0).valid.expect(false.B)
       dut.clock.step()
+      dut.io.info(0).valid.expect(true.B)
       dut.io.rspIn.valid.poke(false.B)
       dut.io.compAck.valid.poke(true.B)
       dut.io.compAck.bits.srcID.poke(3.U)
       dut.io.compAck.bits.txnID.poke(0.U)
       dut.clock.step()
       dut.io.compAck.valid.poke(false.B)
+      dut.io.info(0).valid.expect(false.B)
       dut.io.rspIn.valid.expect(false.B)
     }
   }
