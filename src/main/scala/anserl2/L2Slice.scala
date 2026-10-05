@@ -91,6 +91,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   reqBuffer.io.mainPipeBlock := VecInit(Seq.fill(2)(false.B))
   reqBuffer.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
   reqBuffer.io.s1Entrance := requestArb.io.s1Entrance
+  mshrCtl.io.aMergeTask := reqBuffer.io.aMergeTask
 
   directory.io.read <> requestArb.io.dirRead_s1
   directory.io.metaWReq <> mainPipe.io.metaWReq
