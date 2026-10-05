@@ -99,6 +99,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   mshrCtl.io.free := mshrFree_q
   mshrCtl.io.replResp := directory.io.replResp
+  mshrCtl.io.victimDataReady := mainPipe.io.victimDataReady
+  mshrCtl.io.victimReleaseDone := mainPipe.io.victimReleaseDone
 
   mainPipe.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
   mainPipe.io.dirResp_s3 := directory.io.resp
@@ -135,8 +137,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   refillBuffer.io.read := requestArb.io.refillBufRead_s2
   writeBackBuffer.io.read := requestArb.io.writeBackBufRead_s2
   writeBackBuffer.io.wRxDat := writeBackCtl.io.writeBack
-  writeBackBuffer.io.wVictim.valid := false.B
-  writeBackBuffer.io.wVictim.bits := 0.U.asTypeOf(new WBBWrite(p))
+  writeBackBuffer.io.wVictim := mainPipe.io.victimWrite
   writeBackBuffer.io.wNested.valid := false.B
   writeBackBuffer.io.wNested.bits := 0.U.asTypeOf(new WBBWrite(p))
 
