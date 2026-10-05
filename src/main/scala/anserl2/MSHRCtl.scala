@@ -11,6 +11,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val free = Input(Vec(p.mshrCount, Bool()))
     val msInfo = Output(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
     val chiTXREQTask = Decoupled(new TaskBundle(p))
+    val chiTXRSP = Decoupled(new CHIRSPFlit(d))
     val chiRXRSP = Input(Valid(new CHIDownstreamResp(d)))
     val chiRXDAT = Input(Valid(new CHIDownstreamData(d)))
     val mshrTask = Decoupled(new TaskBundle(p))
@@ -31,8 +32,18 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val snoopSentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val snoopDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val snoopDataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
+  val replayDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val compAckNeededReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val compAckSentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val compAckTgtReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
+  val compAckTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
 
-  val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || io.free(i)))
+  val releaseNow = Wire(Vec(p.mshrCount, Bool()))
+  for (i <- 0 until p.mshrCount) {
+    releaseNow(i) := validReg(i) && (replayDoneReg(i) || io.free(i)) &&
+      (!compAckNeededReg(i) || compAckSentReg(i))
+  }
+  val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || releaseNow(i)))
   val hasAvailable = available.asUInt.orR
   val allocPtr = PriorityEncoder(available)
   io.mshrAllocPtr := allocPtr
@@ -48,9 +59,15 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     snoopSentReg(allocPtr) := false.B
     snoopDoneReg(allocPtr) := false.B
     snoopDataMaskReg(allocPtr) := 0.U
+    replayDoneReg(allocPtr) := false.B
+    compAckNeededReg(allocPtr) := false.B
+    compAckSentReg(allocPtr) := false.B
   }
   for (i <- 0 until p.mshrCount) {
-    when (io.free(i) && !(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)) {
+    when (io.free(i)) {
+      replayDoneReg(i) := true.B
+    }
+    when (releaseNow(i) && !(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)) {
       validReg(i) := false.B
       reqSentReg(i) := false.B
       replaySentReg(i) := false.B
@@ -59,6 +76,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       snoopSentReg(i) := false.B
       snoopDoneReg(i) := false.B
       snoopDataMaskReg(i) := 0.U
+      replayDoneReg(i) := false.B
+      compAckNeededReg(i) := false.B
+      compAckSentReg(i) := false.B
     }
   }
 
@@ -78,9 +98,41 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (rxDataMatch && rxDataBeatValid) {
     val nextMask = dataMaskReg(rxId) | rxDataBeatMask
     dataMaskReg(rxId) := nextMask
+    compAckNeededReg(rxId) := true.B
+    compAckTgtReg(rxId) := io.chiRXDAT.bits.homeNID
+    compAckTxnReg(rxId) := io.chiRXDAT.bits.dbID
     when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
       dataReadyReg(rxId) := true.B
     }
+  }
+
+  val rxRspInRange = io.chiRXRSP.bits.txnID < p.mshrCount.U
+  val rxRspId = io.chiRXRSP.bits.txnID(p.mshrBits - 1, 0)
+  when (io.chiRXRSP.valid && rxRspInRange && validReg(rxRspId) &&
+    io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.Comp) {
+    compAckNeededReg(rxRspId) := true.B
+    compAckTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
+    compAckTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+    dataReadyReg(rxRspId) := true.B
+  }
+
+  val compAckCandidates = VecInit((0 until p.mshrCount).map(i =>
+    validReg(i) && compAckNeededReg(i) && dataReadyReg(i) && !compAckSentReg(i)))
+  val compAckValid = compAckCandidates.asUInt.orR
+  val compAckId = PriorityEncoder(compAckCandidates)
+  io.chiTXRSP.valid := compAckValid
+  io.chiTXRSP.bits.txnID := compAckTxnReg(compAckId)
+  io.chiTXRSP.bits.srcID := 0.U
+  io.chiTXRSP.bits.tgtID := compAckTgtReg(compAckId)
+  io.chiTXRSP.bits.opcode := DownstreamResponseOpcode.CompAck
+  io.chiTXRSP.bits.dbID := 0.U
+  io.chiTXRSP.bits.respErr := 0.U
+  io.chiTXRSP.bits.resp := 0.U
+  io.chiTXRSP.bits.fwdState := 0.U
+  io.chiTXRSP.bits.pCrdType := 0.U
+  io.chiTXRSP.bits.traceTag := false.B
+  when (io.chiTXRSP.fire) {
+    compAckSentReg(compAckId) := true.B
   }
 
   val snoopCandidates = VecInit((0 until p.mshrCount).map(i =>
@@ -130,6 +182,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   txReqTask := taskReg(txReqId)
   txReqTask.mshrTask := true.B
   txReqTask.mshrId := txReqId
+  val isCmoTx = InternalOpcode.isCmo(taskReg(txReqId).opcode)
+  txReqTask.expCompData := !isCmoTx
   txReqTask.chiOpcode := MuxLookup(taskReg(txReqId).opcode,
     DownstreamOpcode.ReadNotSharedDirty)(Seq(
       InternalOpcode.ReadUnique -> DownstreamOpcode.ReadUnique,
