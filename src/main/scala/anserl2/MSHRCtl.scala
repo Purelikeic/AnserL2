@@ -63,8 +63,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   val releaseNow = Wire(Vec(p.mshrCount, Bool()))
   for (i <- 0 until p.mshrCount) {
-    releaseNow(i) := validReg(i) && (replayDoneReg(i) || io.free(i)) &&
-      stateReg(i).s_rcompack
+    // Documented release rule (MSHR doc 4.8): every schedule and wait bit
+    // done, and the MainPipe replay completion latched (Plan 5.1).
+    releaseNow(i) := validReg(i) && stateReg(i).willFree &&
+      (replayDoneReg(i) || io.free(i))
   }
   val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || releaseNow(i)))
   val hasAvailable = available.asUInt.orR
