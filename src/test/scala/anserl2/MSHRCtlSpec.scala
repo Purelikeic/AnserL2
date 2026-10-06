@@ -88,6 +88,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.msInfo(0).bits.set.expect(2.U)
       dut.io.msInfo(0).bits.tag.expect("h44".U)
       dut.io.msInfo(0).bits.blockRefill.expect(false.B)
+      dut.io.msInfo(0).bits.wGrantFirst.expect(false.B)
       dut.io.count.expect(1.U)
     }
   }
