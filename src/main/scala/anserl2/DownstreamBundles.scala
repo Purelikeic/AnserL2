@@ -13,4 +13,5 @@ class CHITXDATFlit(d: ChiParams) extends Bundle {
   val resp = UInt(d.respBits.W)
   val dataID = UInt(d.dataIdBits.W)
   val data = UInt(d.dataBits.W)
+  val byteEnable = UInt(d.byteEnableBits.W)
 }

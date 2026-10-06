@@ -109,4 +109,113 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.upRsp.bits.txnID.expect(8.U)
     }
   }
+
+  it should "pass write byte enables through to the downstream data" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(2.U)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.WriteNoSnpPtl)
+      dut.io.req.bits.addr.poke("h2004".U)
+      dut.io.req.bits.size.poke(2.U)
+      dut.io.req.bits.srcID.poke(3.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(8.U)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+      dut.clock.step() // CompDBIDResp accepted
+      dut.io.upDatIn.valid.poke(true.B)
+      dut.io.upDatIn.bits.opcode.poke(CompactChiOpcode.Dat.NonCopyBackWrData)
+      dut.io.upDatIn.bits.dataID.poke(0.U)
+      dut.io.upDatIn.bits.data.poke("hcafebabe".U)
+      dut.io.upDatIn.bits.byteEnable.poke("h0000000f".U)
+      dut.clock.step()
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.clock.step() // downstream request
+      // the combined variant answers CompDBIDResp instead of DBIDResp
+      dut.io.downRsp.valid.poke(true.B)
+      dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.downRsp.bits.srcID.poke(9.U)
+      dut.io.downRsp.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downTxDat.valid.expect(true.B)
+      dut.io.downTxDat.bits.byteEnable.expect("h0000000f".U)
+      dut.io.downTxDat.bits.data.expect("hcafebabe".U)
+      dut.clock.step()
+      // combined completion: no downstream Comp follows
+      dut.io.upRsp.valid.expect(true.B)
+      dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
+      dut.io.upRsp.bits.respErr.expect(0.U)
+    }
+  }
+
+  it should "complete the split DBIDResp variant and forward the write error" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(2.U)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.WriteNoSnpFull)
+      dut.io.req.bits.addr.poke("h3000".U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(3.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(8.U)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+      dut.clock.step() // CompDBIDResp accepted
+      for (beat <- Seq(0, 1)) {
+        dut.io.upDatIn.valid.poke(true.B)
+        dut.io.upDatIn.bits.opcode.poke(CompactChiOpcode.Dat.NonCopyBackWrData)
+        dut.io.upDatIn.bits.dataID.poke(beat.U)
+        dut.io.upDatIn.bits.data.poke(if (beat == 0) "h1111".U else "h2222".U)
+        dut.io.upDatIn.bits.byteEnable.poke("hffffffff".U)
+        dut.clock.step()
+      }
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.clock.step() // downstream request
+      dut.io.downRsp.valid.poke(true.B)
+      dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.DBIDResp)
+      dut.io.downRsp.bits.srcID.poke(9.U)
+      dut.io.downRsp.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.downRsp.valid.poke(false.B)
+      // two beats downstream
+      dut.io.downTxDat.valid.expect(true.B)
+      dut.io.downTxDat.bits.data.expect("h1111".U)
+      dut.clock.step()
+      dut.io.downTxDat.valid.expect(true.B)
+      dut.io.downTxDat.bits.data.expect("h2222".U)
+      dut.clock.step()
+      // split variant: wait for the Comp and forward its error
+      dut.io.downRsp.valid.poke(true.B)
+      dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.io.downRsp.bits.respErr.poke(CompactChiRespErr.NDERR)
+      dut.clock.step()
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.upRsp.valid.expect(true.B)
+      dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
+      dut.io.upRsp.bits.respErr.expect(CompactChiRespErr.NDERR)
+      dut.clock.step()
+      dut.io.upRsp.valid.expect(false.B)
+    }
+  }
 }

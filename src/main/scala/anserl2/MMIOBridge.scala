@@ -25,7 +25,10 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val readDatValid = RegInit(false.B)
   val readDatReg = RegInit(0.U.asTypeOf(new CHIDownstreamData(d)))
   val writeData = RegInit(VecInit(Seq.fill(p.beatCount)(0.U(c.dataBits.W))))
+  val writeByteEn = RegInit(VecInit(Seq.fill(p.beatCount)(0.U(c.byteEnableBits.W))))
   val writeMask = RegInit(0.U(p.beatCount.W))
+  val writeCombined = RegInit(false.B)
+  val writeCompErr = RegInit(0.U(d.respErrBits.W))
   val sendBeat = RegInit(0.U(1.W))
   val writeTgt = RegInit(0.U(d.nodeIdBits.W))
   val writeTxn = RegInit(0.U(d.dbidBits.W))
@@ -50,6 +53,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.upRsp.bits.tgtID := reqReg.srcID
   io.upRsp.bits.opcode := Mux(state === sWriteDBID,
     CompactChiOpcode.Rsp.CompDBIDResp, CompactChiOpcode.Rsp.Comp)
+  io.upRsp.bits.respErr := Mux(state === sSendWriteComp, writeCompErr, 0.U)
   io.upRsp.bits.dbID := Mux(state === sWriteDBID, mmioUpDBID, 0.U)
   when (state === sWriteDBID && io.upRsp.fire) {
     state := sCollectWrite
@@ -62,6 +66,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.upDatIn.ready := state === sCollectWrite && upDataIdValid
   when (io.upDatIn.fire) {
     writeData(io.upDatIn.bits.dataID(0)) := io.upDatIn.bits.data
+    writeByteEn(io.upDatIn.bits.dataID(0)) := io.upDatIn.bits.byteEnable
     val nextMask = writeMask | UIntToOH(io.upDatIn.bits.dataID, p.beatCount)
     writeMask := nextMask
     when (nextMask === Mux(reqReg.size === 6.U,
@@ -83,7 +88,9 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     DownstreamOpcode.ReadNoSnp)
   io.downReq.bits.size := reqReg.size
   io.downReq.bits.addr := reqReg.addr
-  io.downReq.bits.allowRetry := true.B
+  // No-retry contract: the MMIO bridge owns a reserved downstream TxnID and
+  // runs with AllowRetry=0; a RetryAck would be a protocol error (asserted).
+  io.downReq.bits.allowRetry := false.B
   when (io.downReq.fire) {
     state := Mux(requestIsWrite, sWaitWriteDBID, sWaitRead)
   }
@@ -92,13 +99,18 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   when (io.downRsp.fire && state === sWaitWriteDBID &&
     (io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDResp ||
       io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)) {
+    // CompDBIDResp completes the write; DBIDResp still expects a Comp.
+    writeCombined := io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp
     writeTgt := io.downRsp.bits.srcID
     writeTxn := io.downRsp.bits.dbID
     sendBeat := 0.U
     state := sSendWriteData
   }
+  assert(!(io.downRsp.fire && io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck),
+    "MMIO downstream request was retried despite AllowRetry=0")
   when (io.downRsp.fire && state === sWaitWriteComp &&
     io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp) {
+    writeCompErr := io.downRsp.bits.respErr
     state := sSendWriteComp
   }
 
@@ -110,9 +122,12 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downTxDat.bits.opcode := DownstreamDataOpcode.NonCopyBackWrData
   io.downTxDat.bits.dataID := Mux(sendBeat === 0.U, 0.U, 2.U)
   io.downTxDat.bits.data := writeData(sendBeat)
+  io.downTxDat.bits.byteEnable := writeByteEn(sendBeat)
   when (io.downTxDat.fire) {
     when (reqReg.size =/= 6.U || sendBeat === 1.U) {
-      state := sWaitWriteComp
+      // The combined CompDBIDResp variant completes without a downstream
+      // Comp; the split DBIDResp+Comp variant waits for it.
+      state := Mux(writeCombined, sSendWriteComp, sWaitWriteComp)
     }.otherwise {
       sendBeat := 1.U
     }

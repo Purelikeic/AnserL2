@@ -46,4 +46,5 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
   io.dat.bits.resp := taskReg.task.resp
   io.dat.bits.dataID := dataId
   io.dat.bits.data := taskReg.data.data(lane)
+  io.dat.bits.byteEnable := Fill(d.byteEnableBits, 1.U)
 }
