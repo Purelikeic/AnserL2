@@ -12,6 +12,7 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
     val writeBack = Output(Valid(new WBBWrite(p)))
     val drainTask = Decoupled(new TaskBundle(p))
     val drainDone = Input(Valid(UInt(p.wbbBits.W)))
+    val info = Output(Vec(p.wbbReserved, Valid(new WBBInfo(p))))
   })
 
   val validReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(false.B)))
@@ -85,4 +86,14 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   }
   assert(!(io.dataResp.valid && io.dataResp.bits.opcode === CompactChiOpcode.Dat.CopyBackWrData &&
     !dataMatch), "CopyBackWrData does not match a reserved WriteBackFull DBID")
+
+  // Live contexts block downstream Snoops for their address until the data
+  // is drained into DataStorage: before the drain the WriteBackBuffer holds
+  // the latest copy and DataStorage is stale (Snoop-data-source invariant).
+  for ((port, i) <- io.info.zipWithIndex) {
+    port.valid := validReg(i)
+    port.bits.valid := validReg(i)
+    port.bits.set := taskReg(i).set
+    port.bits.tag := taskReg(i).tag
+  }
 }

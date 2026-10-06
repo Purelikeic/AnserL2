@@ -92,6 +92,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   requestArb.io.snpTask <> rxSnp.io.task
   rxSnp.io.snp <> io.downSnp
   rxSnp.io.msInfo := mshrCtl.io.msInfo
+  rxSnp.io.wbbInfo := writeBackCtl.io.info
   mshrTaskArb.io.in(0) <> mshrCtl.io.mshrTask
   mshrTaskArb.io.in(1) <> writeBackCtl.io.drainTask
   requestArb.io.mshrTask <> mshrTaskArb.io.out

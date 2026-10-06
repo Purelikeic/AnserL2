@@ -11,6 +11,7 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
     val snp = Flipped(Decoupled(new CHISNPFlit(d)))
     val task = Decoupled(new TaskBundle(p))
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
+    val wbbInfo = Input(Vec(p.wbbReserved, Valid(new WBBInfo(p))))
   })
 
   val queue = Module(new Queue(new CHISNPFlit(d), 2, flow = false))
@@ -20,7 +21,12 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
   val tag = fullAddress(d.addrBits - 1, p.lineOffsetBits + p.setBits)
   val set = fullAddress(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
   val conflict = io.msInfo.map(info => info.valid && !info.bits.willFree &&
-    info.bits.set === set && info.bits.tag === tag).reduce(_ || _)
+    info.bits.set === set && info.bits.tag === tag).reduce(_ || _) ||
+    // A line owned by a pending upstream WriteBackFull is undrained: the
+    // WriteBackBuffer holds the latest copy, so hold the Snoop until the
+    // drain lands it in DataStorage.
+    io.wbbInfo.map(info => info.valid &&
+      info.bits.set === set && info.bits.tag === tag).reduce(_ || _)
 
   val task = Wire(new TaskBundle(p))
   task := 0.U.asTypeOf(new TaskBundle(p))

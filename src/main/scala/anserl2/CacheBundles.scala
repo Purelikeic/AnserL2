@@ -119,6 +119,13 @@ class WBBRead(p: CacheParams) extends Bundle {
 
 }
 
+/** Live upstream WriteBackFull context broadcast for Snoop blocking. */
+class WBBInfo(p: CacheParams) extends Bundle {
+  val valid = Bool()
+  val set = UInt(p.setBits.W)
+  val tag = UInt(p.tagBits.W)
+}
+
 class WBBWrite(p: CacheParams) extends Bundle {
   val id = UInt(p.wbbBits.W)
   val data = new DSBlock(p)

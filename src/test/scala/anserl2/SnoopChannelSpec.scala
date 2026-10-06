@@ -35,6 +35,43 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
+  it should "hold a Snoop for a line pending WriteBackFull drain" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
+    val d = ChiParams()
+    test(new CHIRXSNP(d, p)) { dut =>
+      val lineAddr = BigInt("12345678000", 16)
+      dut.io.snp.valid.poke(true.B)
+      dut.io.snp.bits.addr.poke((lineAddr >> 3).U)
+      dut.io.snp.bits.srcID.poke(7.U)
+      dut.io.snp.bits.txnID.poke(9.U)
+      dut.io.snp.bits.opcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.task.ready.poke(true.B)
+      for (i <- 0 until p.mshrCount) {
+        dut.io.msInfo(i).valid.poke(false.B)
+      }
+      for (i <- 0 until p.wbbReserved) {
+        dut.io.wbbInfo(i).valid.poke(false.B)
+        dut.io.wbbInfo(i).bits.set.poke(0.U)
+        dut.io.wbbInfo(i).bits.tag.poke(0.U)
+      }
+      dut.clock.step()
+      dut.io.snp.valid.poke(false.B)
+      // the flit is queued and unblocked
+      dut.io.task.valid.expect(true.B)
+      // a live WriteBackFull context owns this exact line: hold the Snoop
+      dut.io.wbbInfo(0).valid.poke(true.B)
+      dut.io.wbbInfo(0).bits.set.poke(((lineAddr >> 6) & 0x3).U)
+      dut.io.wbbInfo(0).bits.tag.poke((lineAddr >> 8).U)
+      dut.io.task.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.task.valid.expect(false.B)
+      // drained: the Snoop proceeds against fresh DataStorage data
+      dut.io.wbbInfo(0).valid.poke(false.B)
+      dut.io.task.valid.expect(true.B)
+      dut.io.task.bits.txnID.expect(9.U)
+    }
+  }
+
   it should "hold an upstream Compact CHI Snoop under backpressure" in {
     val c = CompactChiParams()
     test(new CCHITXSNP(c)) { dut =>
