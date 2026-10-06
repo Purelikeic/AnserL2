@@ -294,6 +294,12 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.metaWReq.valid.expect(true.B)
       dut.io.metaWReq.bits.meta.state.expect(CacheState.I)
       dut.io.mshrDone.valid.expect(true.B)
+      // CleanInvalid removes the line, but a replayed CleanShared that
+      // finished its writeback keeps the line shareable
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.CleanShared)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.cchiTXRSPTask.bits.opcode.expect(InternalOpcode.CleanShared)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.SC)
     }
   }
 

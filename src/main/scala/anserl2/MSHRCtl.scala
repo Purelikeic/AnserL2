@@ -255,12 +255,17 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val invalidatingSnoop = aliasMismatchReg(snoopId) ||
     taskReg(snoopId).channel === TaskChannel.Req &&
     (taskReg(snoopId).opcode === InternalOpcode.ReadUnique ||
-      taskReg(snoopId).opcode === InternalOpcode.MakeUnique) ||
+      taskReg(snoopId).opcode === InternalOpcode.MakeUnique ||
+      taskReg(snoopId).opcode === InternalOpcode.CleanInvalid ||
+      taskReg(snoopId).opcode === InternalOpcode.MakeInvalid) ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
+  // CleanShared probes the client with SnpToClean: the copy stays shared
+  // but must lose its dirty state (manual Snoop set: SnpToClean).
+  val cleanSharedSnoop = taskReg(snoopId).opcode === InternalOpcode.CleanShared
   val snoopBlockedByResp = io.upRespInfo.map(info => info.valid &&
     info.bits.set === taskReg(snoopId).set && info.bits.tag === taskReg(snoopId).tag)
     .reduce(_ || _)
@@ -268,7 +273,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.cchiSnoopTask.bits.address := Cat(taskReg(snoopId).tag, taskReg(snoopId).set,
     0.U(p.lineOffsetBits.W))
   io.cchiSnoopTask.bits.chiOpcode := Mux(invalidatingSnoop,
-    CompactChiOpcode.Snp.SnpToInvalid, CompactChiOpcode.Snp.SnpToShared)
+    CompactChiOpcode.Snp.SnpToInvalid,
+    Mux(cleanSharedSnoop, CompactChiOpcode.Snp.SnpToClean,
+      CompactChiOpcode.Snp.SnpToShared))
   io.cchiSnoopTask.bits.targetID := 0.U
   io.cchiSnoopTask.bits.snoopTxnID := snoopId
   when (io.cchiSnoopTask.fire) {

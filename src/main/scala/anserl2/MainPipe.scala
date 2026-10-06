@@ -305,7 +305,10 @@ class MainPipe(p: CacheParams) extends Module {
       io.metaWReq.bits.meta.client := false.B
     }
   }.elsewhen (cmoMetaWrite) {
-    io.metaWReq.bits.meta.state := CacheState.I
+    // CleanShared keeps the line in a shareable state after the dirty data
+    // was written back; CleanInvalid and MakeInvalid remove it.
+    io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.CleanShared,
+      CacheState.SC, CacheState.I)
     io.metaWReq.bits.meta.client := false.B
   }.elsewhen (localReqMetaWrite) {
     io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.ReadShared,

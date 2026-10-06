@@ -892,6 +892,28 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "probe the client with SnpToClean for a client-owned CleanShared" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    test(new MSHRCtl(c, ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanShared)
+      dut.io.mshrAlloc_s3.bits.task.set.poke(0.U)
+      dut.io.mshrAlloc_s3.bits.task.tag.poke("h10".U)
+      dut.io.mshrAlloc_s3.bits.dirResult.hit.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.way.poke(1.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UD)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(false.B)
+      dut.io.cchiSnoopTask.valid.expect(true.B)
+      dut.io.cchiSnoopTask.bits.chiOpcode.expect(CompactChiOpcode.Snp.SnpToClean)
+    }
+  }
+
   it should "progress mixed transactions independently" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
