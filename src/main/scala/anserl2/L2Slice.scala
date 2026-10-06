@@ -87,6 +87,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   requestArb.io.reqTask <> reqEntranceArb.io.out
   flushCtl.io.flush := io.flush
   flushCtl.io.lineDone := mainPipe.io.cmoLineDone
+  // Hold Flush tasks while any downstream Snoop task sits in s2-s5. Only
+  // registered stage indicators feed this so the hold does not close a
+  // combinational loop back through the entrance arbitration.
+  flushCtl.io.snpBlock :=
+    (requestArb.io.statusVecToTX(1).valid && requestArb.io.statusVecToTX(1).bits.channel === TaskChannel.Snp) ||
+    mainPipe.io.statusVecToTX.map(s => s.valid && s.bits.channel === TaskChannel.Snp).reduce(_ || _)
   io.flushDone := flushCtl.io.done
 
   requestArb.io.snpTask <> rxSnp.io.task

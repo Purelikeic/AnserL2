@@ -9,6 +9,7 @@ class FlushCtl(p: CacheParams) extends Module {
     val flush = Input(Bool())
     val task = Decoupled(new TaskBundle(p))
     val lineDone = Input(Bool())
+    val snpBlock = Input(Bool())
     val done = Output(Bool())
   })
 
@@ -28,7 +29,10 @@ class FlushCtl(p: CacheParams) extends Module {
     active := true.B
   }
 
-  io.task.valid := active && !waiting
+  // MainPipe doc 4.9: a per-line Flush task must not enter the pipeline
+  // while a downstream Snoop task is in flight, so the two never interleave
+  // on the same set.
+  io.task.valid := active && !waiting && !io.snpBlock
   io.task.bits := 0.U.asTypeOf(new TaskBundle(p))
   io.task.bits.channel := TaskChannel.Req
   io.task.bits.opcode := InternalOpcode.MakeInvalid
