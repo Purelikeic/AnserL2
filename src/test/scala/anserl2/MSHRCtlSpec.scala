@@ -375,6 +375,26 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrAlloc_s3.valid.poke(true.B)
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
+      // complete the read-miss sub-transactions: both beats, the replay
+      // task, the replacement result, and the downstream CompAck
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.clock.step() // replay task fires (mshrTask.ready is high)
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.I)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.clock.step() // CompAck fires and retires s_rcompack
+      // a bare completion pulse may not free the entry early: only the full
+      // bitmap releases it (MSHR doc 4.8)
+      dut.io.msInfo(0).valid.expect(true.B)
+      // release and reuse in the same cycle; allocation wins
       dut.io.free(0).poke(true.B)
       driveAlloc(dut, 1, 2, hit = true)
       dut.io.mshrAlloc_s3.valid.poke(true.B)

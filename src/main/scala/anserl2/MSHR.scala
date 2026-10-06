@@ -85,6 +85,8 @@ object MSHRState {
     s.s_refill := isSnoop || isCmo
     s.s_snpresp := !isSnoop
     s.s_dct := !(isSnoop && isFwdedSnoop(task.chiOpcode))
+    s.s_cmoresp := !isCmo
+    s.s_cmometaw := !isCmo
     s.s_rsnoop := !(probesClient && !isSnoop)
     s.s_psnoop := !(probesClient && isSnoop)
     s.w_rsnoopackfirst := !(probesClient && !isSnoop)
