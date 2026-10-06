@@ -134,6 +134,7 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       sawDownReq shouldBe true
 
       dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.downDat.bits.txnID.poke(0.U)
       dut.io.downDat.bits.dataID.poke(0.U)
       dut.io.downDat.bits.data.poke("h1111".U)
@@ -237,6 +238,7 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       sawDownReq shouldBe true
 
       dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.downDat.bits.txnID.poke(0.U)
       dut.io.downDat.bits.dataID.poke(0.U)
       dut.io.downDat.bits.data.poke("h1111".U)

@@ -54,6 +54,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       ((encodedTxn >> p.mshrBits) & 3) shouldBe 2
 
       dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.downDat.bits.txnID.poke(encodedTxn.U)
       dut.io.downDat.bits.dbID.poke(7.U)
       dut.io.downDat.bits.homeNID.poke(5.U)

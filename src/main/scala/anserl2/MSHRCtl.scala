@@ -148,11 +148,15 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     deniedReg(rxId) := deniedReg(rxId) || io.chiRXDAT.bits.respErr === CompactChiRespErr.NDERR
     corruptReg(rxId) := corruptReg(rxId) || io.chiRXDAT.bits.respErr === CompactChiRespErr.DERR
     stateReg(rxId).w_grantfirst := true.B
-    rcompackTgtReg(rxId) := io.chiRXDAT.bits.homeNID
-    rcompackTxnReg(rxId) := io.chiRXDAT.bits.dbID
     when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
       stateReg(rxId).w_grantlast := true.B
+    }
+    // CompData embeds the completion; DataSepResp beats only carry data.
+    when (io.chiRXDAT.bits.opcode === DownstreamDataOpcode.CompData) {
       stateReg(rxId).w_grant := true.B
+      // CompAck routes from the DAT flit: TgtID=HomeNID, TxnID=DBID.
+      rcompackTgtReg(rxId) := io.chiRXDAT.bits.homeNID
+      rcompackTxnReg(rxId) := io.chiRXDAT.bits.dbID
     }
   }
   assert(!(io.chiRXDAT.valid && rxDataInRange && !validReg(rxId)),
@@ -165,11 +169,23 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       io.chiRXRSP.bits.respErr === CompactChiRespErr.NDERR
     corruptReg(rxRspId) := corruptReg(rxRspId) ||
       io.chiRXRSP.bits.respErr === CompactChiRespErr.DERR
-    when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.Comp) {
+    when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.RespSepData) {
+      // Completion half of a separated response: CompAck routes from RSP.
       stateReg(rxRspId).w_grant := true.B
-      when (!InternalOpcode.isCmo(taskReg(rxRspId).opcode)) {
+      rcompackTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
+      rcompackTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+    }
+    when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.Comp) {
+      when (!stateReg(rxRspId).w_grant) {
+        // Read/CMO completion: no data follows, CompAck routes from RSP.
+        stateReg(rxRspId).w_grantfirst := true.B
+        stateReg(rxRspId).w_grantlast := true.B
+        stateReg(rxRspId).w_grant := true.B
         rcompackTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
         rcompackTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+      }.elsewhen (stateReg(rxRspId).s_release && !stateReg(rxRspId).w_releaseack) {
+        // Comp completing a clean-victim Evict: Evict sends no CompAck.
+        stateReg(rxRspId).w_releaseack := true.B
       }
     }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.CompDBIDResp) {
@@ -203,7 +219,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   }
 
   val compAckCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && !stateReg(i).s_rcompack && stateReg(i).w_grant))
+    validReg(i) && !stateReg(i).s_rcompack && stateReg(i).w_grant &&
+      stateReg(i).w_grantlast))
   val compAckValid = compAckCandidates.asUInt.orR
   val compAckId = PriorityEncoder(compAckCandidates)
   io.chiTXRSP.valid := compAckValid
@@ -298,8 +315,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     when (io.replResp.bits.meta.state =/= CacheState.I && !victimReleasedReg(replId)) {
       victimPendingReg(replId) := true.B
       stateReg(replId).s_release := false.B
+      // A dirty victim waits for CompDBIDResp, a clean one for the Evict Comp.
+      stateReg(replId).w_releaseack := false.B
       when (io.replResp.bits.meta.state === CacheState.UD) {
-        stateReg(replId).w_releaseack := false.B
         stateReg(replId).s_cbwrdata := false.B
       }
     }
@@ -414,7 +432,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val replayPending = Mux(isSnp, !stateReg(i).s_snpresp,
       Mux(isCmo, !stateReg(i).s_cmoresp, !stateReg(i).s_refill))
     val responseReady = Mux(isSnp, stateReg(i).w_psnoopacklast,
-      stateReg(i).w_grant && stateReg(i).w_rsnoopacklast)
+      // CPL2 pending_grant_valid: grantlast, grant and the replace-Snoop
+      // acknowledgement together (CompData states the grant at the first
+      // beat, so grantlast is what protects the data).
+      stateReg(i).w_grantlast && stateReg(i).w_grant && stateReg(i).w_rsnoopacklast)
     validReg(i) && replayPending && responseReady
   }))
   val replayValid = replayCandidates.asUInt.orR

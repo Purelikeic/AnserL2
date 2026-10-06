@@ -50,8 +50,14 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   /** Feed both downstream CompData beats for one entry. */
   private def feedBeats(dut: MSHRCtl, id: Int, dbID: Int, homeNID: Int): Unit = {
+    feedDat(dut, id, dbID, homeNID, DownstreamDataOpcode.CompData)
+  }
+
+  private def feedDat(dut: MSHRCtl, id: Int, dbID: Int, homeNID: Int, opcode: UInt): Unit = {
     dut.io.chiRXDAT.valid.poke(true.B)
+    dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
     dut.io.chiRXDAT.bits.txnID.poke(id.U)
+    dut.io.chiRXDAT.bits.opcode.poke(opcode)
     dut.io.chiRXDAT.bits.dbID.poke(dbID.U)
     dut.io.chiRXDAT.bits.homeNID.poke(homeNID.U)
     dut.io.chiRXDAT.bits.dataID.poke(0.U)
@@ -95,6 +101,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
       dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
       dut.io.chiRXDAT.bits.dbID.poke(7.U)
       dut.io.chiRXDAT.bits.homeNID.poke(5.U)
@@ -127,6 +134,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
       dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
       dut.io.chiRXDAT.bits.dbID.poke(7.U)
       dut.io.chiRXDAT.bits.homeNID.poke(5.U)
@@ -175,6 +183,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.aMergeTask.valid.poke(false.B)
       dut.io.msInfo(0).bits.mergeA.expect(true.B)
       dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
       dut.io.chiRXDAT.bits.dbID.poke(7.U)
       dut.io.chiRXDAT.bits.homeNID.poke(5.U)
@@ -199,6 +208,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
       dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
       dut.io.chiRXDAT.bits.dbID.poke(7.U)
       dut.io.chiRXDAT.bits.homeNID.poke(5.U)
@@ -234,6 +244,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
       dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
       dut.io.chiRXDAT.bits.dbID.poke(7.U)
       dut.io.chiRXDAT.bits.homeNID.poke(5.U)
@@ -408,6 +419,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       // complete the read-miss sub-transactions: both beats, the replay
       // task, the replacement result, and the downstream CompAck
       dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
       dut.io.chiRXDAT.bits.dataID.poke(0.U)
       dut.clock.step()
@@ -443,6 +455,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
       dut.io.chiRXDAT.bits.dataID.poke(0.U)
       dut.clock.step()
@@ -724,6 +737,123 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       // Snoop acknowledged: the CleanShared request may now go out
       dut.io.chiTXREQTask.valid.expect(true.B)
       dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.CleanShared)
+    }
+  }
+
+  it should "complete a separated response only after both halves arrive" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      // data half only: no completion, so no replay and no CompAck
+      feedDat(dut, 0, dbID = 7, homeNID = 5, DownstreamDataOpcode.DataSepResp)
+      dut.io.mshrTask.valid.expect(false.B)
+      dut.io.chiTXRSP.valid.expect(false.B)
+      // completion half on the RSP channel routes the CompAck from RSP
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.RespSepData)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(11.U)
+      dut.io.chiRXRSP.bits.dbID.poke(13.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.chiTXRSP.valid.expect(true.B)
+      dut.io.chiTXRSP.bits.opcode.expect(DownstreamResponseOpcode.CompAck)
+      dut.io.chiTXRSP.bits.tgtID.expect(11.U)
+      dut.io.chiTXRSP.bits.txnID.expect(13.U)
+      dut.io.mshrTask.valid.expect(true.B)
+    }
+  }
+
+  it should "route the CompAck from Comp for a MakeUnique miss" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.MakeUnique)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.clock.step() // acquire fires
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(11.U)
+      dut.io.chiRXRSP.bits.dbID.poke(13.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.chiTXRSP.valid.expect(true.B)
+      dut.io.chiTXRSP.bits.tgtID.expect(11.U)
+      dut.io.chiTXRSP.bits.txnID.expect(13.U)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.opcode.expect(InternalOpcode.MakeUnique)
+    }
+  }
+
+  it should "consume the clean-victim Evict Comp without a CompAck" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // replay fires
+      driveReplResp(dut, 0, CacheState.SC)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.Evict)
+      dut.clock.step() // Evict sent
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      // the Evict completion retires w_releaseack; Evict sends no CompAck
+      dut.io.chiTXRSP.valid.expect(false.B)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+      dut.io.free(0).poke(false.B)
+    }
+  }
+
+  it should "propagate NDERR from Comp into the replay context" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.MakeUnique)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.respErr.poke(CompactChiRespErr.NDERR)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.denied.expect(true.B)
+    }
+  }
+
+  it should "propagate DERR from CompData into the replay context" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.respErr.poke(CompactChiRespErr.DERR)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.corrupt.expect(true.B)
+      dut.io.mshrTask.bits.denied.expect(false.B)
     }
   }
 
