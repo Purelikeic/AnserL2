@@ -81,6 +81,9 @@ object DownstreamResponseOpcode {
   val DBIDResp = 0x06.U(5.W)
   val PCrdGrant = 0x07.U(5.W)
   val SnpRespFwded = 0x09.U(5.W)
+  // Completion half of a separated response on the RSP channel (CPL2 chi
+  // opcode table, issue-C encoding).
+  val RespSepData = 0x0B.U(5.W)
 }
 
 object DownstreamDataOpcode {
@@ -89,6 +92,9 @@ object DownstreamDataOpcode {
   val NonCopyBackWrData = 0x03.U(4.W)
   val SnpRespDataFwded = 0x06.U(4.W)
   val CompData = 0x04.U(4.W)
+  // Data half of a separated response on the DAT channel (CPL2 chi opcode
+  // table, issue-C encoding).
+  val DataSepResp = 0x0B.U(4.W)
 }
 
 object DownstreamSnoopOpcode {
