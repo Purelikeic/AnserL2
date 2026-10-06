@@ -55,6 +55,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val retrySrcReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val retryPCrdReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(4.W))))
   val mergeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  // The requester's alias differs from the alias the client last used: the
+  // probe must invalidate the stale alias, not downgrade it (MSHR doc: the
+  // alias-induced Snoop is one of the s_rsnoop causes).
+  val aliasMismatchReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val deniedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val corruptReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   // Latch of the MainPipe replay completion pulse (Plan 5.1: an MSHR must not
@@ -92,6 +96,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     retryPendingReg(allocPtr) := false.B
     reissueArmedReg(allocPtr) := false.B
     mergeReg(allocPtr) := false.B
+    aliasMismatchReg(allocPtr) := allocDir.hit && allocDir.meta.client &&
+      allocDir.meta.alias =/= allocTask.alias
     deniedReg(allocPtr) := false.B
     corruptReg(allocPtr) := false.B
     replayDoneReg(allocPtr) := false.B
@@ -117,6 +123,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       retryPendingReg(i) := false.B
       reissueArmedReg(i) := false.B
       mergeReg(i) := false.B
+      aliasMismatchReg(i) := false.B
       deniedReg(i) := false.B
       corruptReg(i) := false.B
       replayDoneReg(i) := false.B
@@ -245,7 +252,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     validReg(i) && (!stateReg(i).s_rsnoop || !stateReg(i).s_psnoop)))
   val snoopValid = snoopCandidates.asUInt.orR
   val snoopId = PriorityEncoder(snoopCandidates)
-  val invalidatingSnoop = taskReg(snoopId).channel === TaskChannel.Req &&
+  val invalidatingSnoop = aliasMismatchReg(snoopId) ||
+    taskReg(snoopId).channel === TaskChannel.Req &&
     (taskReg(snoopId).opcode === InternalOpcode.ReadUnique ||
       taskReg(snoopId).opcode === InternalOpcode.MakeUnique) ||
     taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
@@ -487,7 +495,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.dirHit := dirReg(i).hit
     io.msInfo(i).bits.blockRefill := !dirReg(i).hit && stateReg(i).w_replResp
     io.msInfo(i).bits.willFree := io.free(i)
-    io.msInfo(i).bits.aliasTask := false.B
+    io.msInfo(i).bits.aliasTask := aliasMismatchReg(i)
     io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
     io.msInfo(i).bits.mergeA := mergeReg(i)
     io.msInfo(i).bits.wGrantFirst := true.B

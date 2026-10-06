@@ -857,6 +857,41 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "invalidate the old alias with an alias-mismatch probe" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    test(new MSHRCtl(c, ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 1, 0x22, hit = true)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.mshrAlloc_s3.bits.task.alias.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.SC)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.task.alias.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(false.B)
+      // the mismatch is broadcast and the probe invalidates the old alias
+      dut.io.msInfo(0).bits.aliasTask.expect(true.B)
+      dut.io.cchiSnoopTask.valid.expect(true.B)
+      dut.io.cchiSnoopTask.bits.chiOpcode.expect(CompactChiOpcode.Snp.SnpToInvalid)
+      dut.io.cchiSnoopTask.ready.poke(true.B)
+      dut.clock.step()
+      // after the probe retires, the replay resolves the alias
+      dut.io.snpResp.valid.poke(true.B)
+      dut.io.snpResp.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.snpResp.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.mshrTask.expect(true.B)
+      // the dirty data the old alias returned stays in the WBB context
+      dut.io.mshrTask.bits.replaceData.expect(false.B)
+    }
+  }
+
   it should "progress mixed transactions independently" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
