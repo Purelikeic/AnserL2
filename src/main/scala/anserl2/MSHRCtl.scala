@@ -505,7 +505,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.aliasTask := aliasMismatchReg(i)
     io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
     io.msInfo(i).bits.mergeA := mergeReg(i)
-    io.msInfo(i).bits.wGrantFirst := true.B
+    io.msInfo(i).bits.wGrantFirst := stateReg(i).w_grantfirst
     io.msInfo(i).bits.wReleaseAck := stateReg(i).w_releaseack
     io.msInfo(i).bits.wReplResp := stateReg(i).w_replResp
     io.msInfo(i).bits.wRsnoopAckLast := Mux(taskReg(i).channel === TaskChannel.Snp,
@@ -513,8 +513,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.sRelease := stateReg(i).s_release
     io.msInfo(i).bits.sCmoResp := stateReg(i).s_cmoresp
     io.msInfo(i).bits.sCmoMetaW := stateReg(i).s_cmometaw
-    io.msInfo(i).bits.replaceData := false.B
-    io.msInfo(i).bits.releaseToClean := false.B
+    io.msInfo(i).bits.replaceData := victimPendingReg(i) && victimDataReadyReg(i)
+    io.msInfo(i).bits.releaseToClean := taskReg(i).opcode === InternalOpcode.CleanShared
   }
 
   val validCount = PopCount(validReg)
