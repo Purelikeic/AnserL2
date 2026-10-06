@@ -19,6 +19,7 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val maskReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(0.U(p.beatCount.W))))
   val taskReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(0.U.asTypeOf(new TaskBundle(p)))))
   val drainSentReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(false.B)))
+  val poolSlotBits = math.max(1, log2Ceil(p.wbbReserved))
   val isWbf = io.taskIn.bits.opcode === InternalOpcode.WriteBackFull
   // A slot released by this cycle's drainDone is immediately reusable:
   // allocation wins over the release (Plan Task 7).
@@ -48,7 +49,6 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val dataIdValid = io.dataResp.bits.dataID < p.beatCount.U
   val dataIdInPool = io.dataResp.bits.txnID >= p.mshrCount.U &&
     io.dataResp.bits.txnID < (p.mshrCount + p.wbbReserved).U
-  val poolSlotBits = math.max(1, log2Ceil(p.wbbReserved))
   val poolSlot = (io.dataResp.bits.txnID - p.mshrCount.U)(poolSlotBits - 1, 0)
   val dataMatch = io.dataResp.valid && dataIdValid && dataIdInPool && validReg(poolSlot)
   val beatMask = UIntToOH(io.dataResp.bits.dataID, p.beatCount)

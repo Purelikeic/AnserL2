@@ -215,7 +215,16 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   refillBuffer.io.w := mshrCtl.io.refillWrite
   refillBuffer.io.read := requestArb.io.refillBufRead_s2
   writeBackBuffer.io.read := requestArb.io.writeBackBufRead_s2
-  writeBackBuffer.io.wRxDat := writeBackCtl.io.writeBack
+  writeBackBuffer.io.wRxDat := {
+    val rxDat = Wire(Valid(new WBBWrite(p)))
+    val isSnpRespData = upRxDat.io.dataResp.valid &&
+      upRxDat.io.dataResp.bits.opcode === CompactChiOpcode.Dat.SnpRespData
+    rxDat.valid := Mux(isSnpRespData, upRxDat.io.writeBack.valid,
+      writeBackCtl.io.writeBack.valid)
+    rxDat.bits := Mux(isSnpRespData, upRxDat.io.writeBack.bits,
+      writeBackCtl.io.writeBack.bits)
+    rxDat
+  }
   writeBackBuffer.io.wVictim := mainPipe.io.victimWrite
   writeBackBuffer.io.wNested.valid := false.B
   writeBackBuffer.io.wNested.bits := 0.U.asTypeOf(new WBBWrite(p))

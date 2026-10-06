@@ -96,7 +96,7 @@ class MainPipe(p: CacheParams) extends Module {
     (io.replResp_s3.bits.meta.state === CacheState.I || task.victimReleased)
   val localStashComplete = active && !needsMshr && !task.mshrTask && isStash
   val permissionComplete = isReqProbeReplay && task.opcode === InternalOpcode.MakeUnique
-  val localNoData = active && !needsMshr &&
+  val localNoData = active && !needsMshr && !task.mshrTask &&
     (task.opcode === InternalOpcode.Evict ||
       task.opcode === InternalOpcode.WriteBackFull ||
       task.opcode === InternalOpcode.MakeUnique)

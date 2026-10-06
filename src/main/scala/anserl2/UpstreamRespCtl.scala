@@ -44,12 +44,18 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   io.datOut.valid := !chooseRsp && chooseDat && canAccept
   io.rspOut.bits := io.rspIn.bits
   io.datOut.bits := io.datIn.bits
+  val preserveIncomingDbid = io.rspIn.bits.opcode === InternalOpcode.WriteBackFull
   when (chooseNeedsAck) {
     when (chooseRsp) {
       io.rspOut.bits.dbID := allocId
     }.otherwise {
       io.datOut.bits.task.dbID := allocId
     }
+  }.elsewhen (preserveIncomingDbid) {
+    // WriteBackCtl owns the WBF DBID. Keep it visible to the requester so
+    // subsequent CopyBackWrData can select the reserved WBB entry.
+    io.rspOut.bits.dbID := io.rspIn.bits.dbID
+    io.datOut.bits.task.dbID := io.datIn.bits.task.dbID
   }.otherwise {
     io.rspOut.bits.dbID := 0.U
     io.datOut.bits.task.dbID := 0.U
