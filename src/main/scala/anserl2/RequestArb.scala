@@ -66,7 +66,14 @@ class RequestArb(p: CacheParams) extends Module {
   selectedTask := Mux(replaySelected, replayTask,
     Mux(evtSelected, io.evtTask.bits,
       Mux(snpSelected, io.snpTask.bits, io.reqTask.bits)))
-  val selectedFire = baseReady && selectedValid && !mshrFire
+  val txBlockedForSelected =
+    (selectedTask.txTarget(TxTarget.CchiRsp) && io.fromUpTXRSP) ||
+      (selectedTask.txTarget(TxTarget.CchiDat) && io.fromUpTXDAT) ||
+      (selectedTask.txTarget(TxTarget.ChiReq) && io.fromDownTXREQ) ||
+      (selectedTask.txTarget(TxTarget.ChiRsp) && io.fromDownTXRSP) ||
+      (selectedTask.txTarget(TxTarget.ChiDat) && io.fromDownTXDAT)
+  val entranceReady = baseReady && !txBlockedForSelected
+  val selectedFire = entranceReady && selectedValid && !mshrFire
 
   io.mshrTask.ready := resetFinish && !replayValid &&
     !io.fromMSHRCtl.blockMSHR && !io.fromMainPipe.blockMSHR
