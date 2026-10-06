@@ -96,4 +96,34 @@ class BufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.resp.bits.data(1).expect("h44444444".U)
     }
   }
+
+  it should "write independent entries in one cycle" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2, wbbReserved = 2)
+    test(new WriteBackBuffer(p)) { dut =>
+      dut.io.read.valid.poke(false.B)
+      dut.io.wNested.valid.poke(false.B)
+      dut.io.wRxDat.valid.poke(true.B)
+      dut.io.wVictim.valid.poke(true.B)
+      dut.io.wRxDat.bits.id.poke(1.U)
+      dut.io.wVictim.bits.id.poke(0.U)
+      dut.io.wRxDat.bits.beatMask.poke("b11".U)
+      dut.io.wVictim.bits.beatMask.poke("b11".U)
+      dut.io.wRxDat.bits.data.data(0).poke("haaaa".U)
+      dut.io.wRxDat.bits.data.data(1).poke("hbbbb".U)
+      dut.io.wVictim.bits.data.data(0).poke("h1111".U)
+      dut.io.wVictim.bits.data.data(1).poke("h2222".U)
+      dut.clock.step()
+
+      dut.io.wRxDat.valid.poke(false.B)
+      dut.io.wVictim.valid.poke(false.B)
+      dut.io.read.valid.poke(true.B)
+      dut.io.read.bits.id.poke(0.U)
+      dut.clock.step()
+      dut.io.read.bits.id.poke(1.U)
+      dut.clock.step()
+      dut.io.read.valid.poke(false.B)
+      dut.io.resp.bits.data(0).expect("haaaa".U)
+      dut.io.resp.bits.data(1).expect("hbbbb".U)
+    }
+  }
 }
