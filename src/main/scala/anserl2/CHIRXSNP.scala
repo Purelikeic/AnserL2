@@ -47,6 +47,18 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
     ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat) | (1 << TxTarget.Dct)).U,
     ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat)).U)
 
+  // DVM and reserved Snoop opcodes are not supported and must never enter
+  // the pipeline (Plan 5: unsupported opcodes assert).
+  val supportedSnoop = DownstreamSnoopTable.isFwded(queue.io.deq.bits.opcode) ||
+    Seq(DownstreamSnoopOpcode.SnpShared, DownstreamSnoopOpcode.SnpClean,
+      DownstreamSnoopOpcode.SnpOnce, DownstreamSnoopOpcode.SnpNotSharedDirty,
+      DownstreamSnoopOpcode.SnpUnique, DownstreamSnoopOpcode.SnpPreferUnique,
+      DownstreamSnoopOpcode.SnpUniqueStash, DownstreamSnoopOpcode.SnpStashShared,
+      DownstreamSnoopOpcode.SnpStashUnique, DownstreamSnoopOpcode.SnpCleanShared,
+      DownstreamSnoopOpcode.SnpCleanInvalid, DownstreamSnoopOpcode.SnpMakeInvalid,
+      DownstreamSnoopOpcode.SnpMakeInvalidStash, DownstreamSnoopOpcode.SnpQuery)
+    .map(queue.io.deq.bits.opcode === _).reduce(_ || _)
+  assert(!(queue.io.deq.valid && !supportedSnoop), "unsupported downstream Snoop opcode")
   io.task.valid := queue.io.deq.valid && !conflict
   io.task.bits := task
   queue.io.deq.ready := io.task.ready && !conflict

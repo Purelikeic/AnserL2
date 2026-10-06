@@ -101,11 +101,18 @@ class MainPipe(p: CacheParams) extends Module {
       task.opcode === InternalOpcode.WriteBackFull ||
       task.opcode === InternalOpcode.MakeUnique)
 
-  val snoopResp = Mux(!dir.hit, 0.U,
-    Mux(dir.meta.state === CacheState.SC, 1.U,
-      Mux(dir.meta.state === CacheState.UC, 2.U, 6.U)))
-  val snoopNeedsData = isSnoop && dir.hit &&
-    (dir.meta.state === CacheState.UD || task.retToSrc)
+  // Downstream Snoop response construction from the documented table: the
+  // data-back responses encode the data's dirtiness, no-data responses
+  // encode the post-snoop local state (I when the snoop removes the copy).
+  val snoopState = Mux(dir.hit, dir.meta.state, CacheState.I)
+  val snoopInvalidatesNow = DownstreamSnoopTable.invalidates(task.chiOpcode, snoopState)
+  val snoopNeedsData = isSnoop &&
+    DownstreamSnoopTable.dataReturned(task.chiOpcode, dir.hit, snoopState, task.retToSrc)
+  val snoopResp = Mux(snoopNeedsData,
+    Mux(snoopState === CacheState.UD, DownstreamSnoopTable.RespDirty,
+      DownstreamSnoopTable.respEncoding(snoopState)),
+    DownstreamSnoopTable.respEncoding(
+      Mux(snoopInvalidatesNow, CacheState.I, snoopState)))
 
   val refillDataAvailable = isReplay && io.refillBufResp_s3.valid
   val victimBlocksRefill = refillDataAvailable && !task.denied &&
@@ -157,12 +164,14 @@ class MainPipe(p: CacheParams) extends Module {
   when (s3DownRspWant) {
     s3TxTask.chiOpcode := DownstreamResponseOpcode.SnpResp
     s3TxTask.resp := snoopResp
+    s3TxTask.fwdState := DownstreamSnoopTable.fwdState(task.chiOpcode)
     s3TxTask.tgtID := task.srcID
   }
   when (!victimReleaseData && (snoopWbbData || s3DeferDownDat)) {
     s3TxTask.chiOpcode := Mux(fwdSnoopOpcode,
       DownstreamDataOpcode.SnpRespDataFwded, DownstreamDataOpcode.SnpRespData)
     s3TxTask.resp := Mux(snoopWbbData, task.resp, snoopResp)
+    s3TxTask.fwdState := DownstreamSnoopTable.fwdState(task.chiOpcode)
     s3TxTask.tgtID := task.srcID
     s3TxTask.dbID := task.txnID
   }
@@ -249,11 +258,7 @@ class MainPipe(p: CacheParams) extends Module {
   io.victimReleaseDone.bits := downDatSel.mshrId
 
   // ---------------- s3 side effects ----------------
-  val snoopInvalidates = task.chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
-    task.chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
+  val snoopInvalidates = snoopInvalidatesNow
   val dsReq_q = RegInit(0.U.asTypeOf(new DSRequest(p)))
   val dsWdata_q = RegInit(0.U.asTypeOf(new DSBlock(p)))
   val localRead = active && !needsMshr && !task.mshrTask &&
@@ -416,6 +421,8 @@ class MainPipe(p: CacheParams) extends Module {
     s3DeferUpDat || s3DeferDownDat)), "s3 task claims more than one transmit class")
   assert(!(s3DownRspWant && (s3DownDatWant || s3DeferDownDat)),
     "s3 Snoop claims both a response and a data task")
+  assert(!(isSnoop && DownstreamSnoopTable.retToSrcIllegal(task.chiOpcode) && task.retToSrc),
+    "Snoop with illegal RetToSrc request")
   assert(!(io.replResp_s3.valid && !task.mshrTask),
     "replacement results are only valid for MSHR replay tasks")
 
