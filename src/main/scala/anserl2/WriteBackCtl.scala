@@ -19,7 +19,14 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val taskReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(0.U.asTypeOf(new TaskBundle(p)))))
   val drainSentReg = RegInit(VecInit(Seq.fill(p.wbbReserved)(false.B)))
   val isWbf = io.taskIn.bits.opcode === InternalOpcode.WriteBackFull
-  val freeMask = VecInit(validReg.map(!_)).asUInt
+  // A slot released by this cycle's drainDone is immediately reusable:
+  // allocation wins over the release (Plan Task 7).
+  val doneInRange = io.drainDone.bits >= p.mshrCount.U &&
+    io.drainDone.bits < (p.mshrCount + p.wbbReserved).U
+  val doneSlot = (io.drainDone.bits - p.mshrCount.U)(poolSlotBits - 1, 0)
+  val releasing = io.drainDone.valid && doneInRange
+  val freeMask = VecInit((0 until p.wbbReserved).map(i =>
+    !validReg(i) || releasing && doneSlot === i.U)).asUInt
   val hasFree = freeMask.orR
   val slot = PriorityEncoder(freeMask)
   val absoluteId = p.mshrCount.U + slot
@@ -70,10 +77,8 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
     drainSentReg(drainSlot) := true.B
   }
 
-  val doneInRange = io.drainDone.bits >= p.mshrCount.U &&
-    io.drainDone.bits < (p.mshrCount + p.wbbReserved).U
-  val doneSlot = (io.drainDone.bits - p.mshrCount.U)(poolSlotBits - 1, 0)
-  when (io.drainDone.valid && doneInRange) {
+  val reallocating = io.taskIn.fire && isWbf && slot === doneSlot
+  when (io.drainDone.valid && doneInRange && !reallocating) {
     validReg(doneSlot) := false.B
     maskReg(doneSlot) := 0.U
     drainSentReg(doneSlot) := false.B
