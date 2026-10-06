@@ -40,6 +40,36 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.I)
   }
 
+  /** Allocate a cacheable read miss and step once so the entry is live. */
+  private def allocReadMiss(dut: MSHRCtl, id: Int, set: Int, tag: Int): Unit = {
+    driveAlloc(dut, set, tag, hit = false)
+    dut.io.mshrAlloc_s3.valid.poke(true.B)
+    dut.clock.step()
+    dut.io.mshrAlloc_s3.valid.poke(false.B)
+  }
+
+  /** Feed both downstream CompData beats for one entry. */
+  private def feedBeats(dut: MSHRCtl, id: Int, dbID: Int, homeNID: Int): Unit = {
+    dut.io.chiRXDAT.valid.poke(true.B)
+    dut.io.chiRXDAT.bits.txnID.poke(id.U)
+    dut.io.chiRXDAT.bits.dbID.poke(dbID.U)
+    dut.io.chiRXDAT.bits.homeNID.poke(homeNID.U)
+    dut.io.chiRXDAT.bits.dataID.poke(0.U)
+    dut.clock.step()
+    dut.io.chiRXDAT.bits.dataID.poke(2.U)
+    dut.clock.step()
+    dut.io.chiRXDAT.valid.poke(false.B)
+  }
+
+  /** Deliver one non-retry replacement result for an entry. */
+  private def driveReplResp(dut: MSHRCtl, id: Int, state: CacheState.Type): Unit = {
+    dut.io.replResp.valid.poke(true.B)
+    dut.io.replResp.bits.mshrId.poke(id.U)
+    dut.io.replResp.bits.meta.state.poke(state)
+    dut.clock.step()
+    dut.io.replResp.valid.poke(false.B)
+  }
+
   it should "allocate the lowest free MSHR and broadcast its address" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
@@ -404,6 +434,333 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.msInfo(0).bits.set.expect(1.U)
       dut.io.msInfo(0).bits.dirHit.expect(true.B)
       dut.io.count.expect(1.U)
+    }
+  }
+
+  it should "not release before both grant beats arrive" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.free(0).poke(false.B)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // replay fires
+      driveReplResp(dut, 0, CacheState.I)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+    }
+  }
+
+  it should "not release before the downstream CompAck is sent" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.chiTXRSP.ready.poke(false.B)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // replay fires
+      driveReplResp(dut, 0, CacheState.I)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.chiTXRSP.valid.expect(true.B)
+      dut.io.chiTXRSP.ready.poke(true.B)
+      dut.clock.step()
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+      dut.io.free(0).poke(false.B)
+    }
+  }
+
+  it should "not release before the refill replay is scheduled" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.mshrTask.ready.poke(false.B)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      driveReplResp(dut, 0, CacheState.I)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+      dut.io.free(0).poke(false.B)
+    }
+  }
+
+  it should "not release before the replacement result arrives" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // replay fires
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.free(0).poke(false.B)
+      driveReplResp(dut, 0, CacheState.I)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+    }
+  }
+
+  it should "not release before the replace Snoop is sent and acknowledged" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    test(new MSHRCtl(c, ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 1, 0x22, hit = true)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(false.B)
+      // hold the reverse Snoop: the entry may not free
+      dut.io.cchiSnoopTask.ready.poke(false.B)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.free(0).poke(false.B)
+      // send the Snoop but hold its response
+      dut.io.cchiSnoopTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.free(0).poke(false.B)
+      // SnpResp acknowledges the probe; the probe replay then completes
+      dut.io.snpResp.valid.poke(true.B)
+      dut.io.snpResp.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.snpResp.valid.poke(false.B)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step() // probe replay fires
+      dut.clock.step() // release settles
+      dut.io.msInfo(0).valid.expect(false.B)
+    }
+  }
+
+  it should "not release a dirty victim before its writeback chain completes" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // replay fires
+      driveReplResp(dut, 0, CacheState.UD)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      // the blocked replay produced no MainPipe completion, so the entry
+      // stays allocated even with the latch set
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.free(0).poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
+      dut.clock.step() // WBF sent
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.releaseVictim.expect(true.B)
+      dut.clock.step() // CopyBackWrData handed to MainPipe
+      dut.io.victimReleaseDone.valid.poke(true.B)
+      dut.io.victimReleaseDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(false.B)
+      // the re-armed refill replay fires; only its completion frees the entry
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.victimReleased.expect(true.B)
+      dut.clock.step() // re-replay fires
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+      dut.io.free(0).poke(false.B)
+    }
+  }
+
+  it should "not release a CMO before CompCMO is scheduled" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
+      dut.io.mshrAlloc_s3.bits.task.set.poke(0.U)
+      dut.io.mshrAlloc_s3.bits.task.tag.poke("h10".U)
+      dut.io.mshrAlloc_s3.bits.dirResult.hit.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.way.poke(1.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UD)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.releaseVictim.expect(true.B)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(true.B)
+      dut.io.victimReleaseDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.CleanInvalid)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      // hold the CompCMO replay: no release
+      dut.io.mshrTask.ready.poke(false.B)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+      dut.io.free(0).poke(false.B)
+    }
+  }
+
+  it should "not release a retried request before it completes" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 1)
+      dut.clock.step() // first acquire fires
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.RetryAck)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(5.U)
+      dut.io.chiRXRSP.bits.pCrdType.poke(3.U)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      // no PCrdGrant yet and no response: the entry stays allocated
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.free(0).poke(false.B)
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.PCrdGrant)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.allowRetry.expect(false.B)
+      dut.io.chiTXREQTask.bits.pCrdType.expect(3.U)
+      dut.clock.step() // reissued
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // replay fires
+      driveReplResp(dut, 0, CacheState.I)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+    }
+  }
+
+  it should "progress mixed transactions independently" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      // entry 0: a read miss held at its downstream CompAck
+      dut.io.chiTXRSP.ready.poke(false.B)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // entry 0 replay fires; CompAck waits, ready low
+      driveReplResp(dut, 0, CacheState.I)
+      // entry 1: a dirty CMO runs its whole victim chain independently
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
+      dut.io.mshrAlloc_s3.bits.task.set.poke(1.U)
+      dut.io.mshrAlloc_s3.bits.task.tag.poke("h10".U)
+      dut.io.mshrAlloc_s3.bits.dirResult.hit.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.way.poke(1.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UD)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(1.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
+      dut.io.chiTXREQTask.bits.mshrId.expect(1.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.txnID.poke(1.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.releaseVictim.expect(true.B)
+      dut.io.mshrTask.bits.mshrId.expect(1.U)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(true.B)
+      dut.io.victimReleaseDone.bits.poke(1.U)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.CleanInvalid)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.io.chiRXRSP.bits.txnID.poke(1.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.clock.step() // CMO replay fires
+      dut.io.free(1).poke(true.B)
+      dut.clock.step()
+      dut.clock.step()
+      dut.io.free(1).poke(false.B)
+      dut.io.msInfo(1).valid.expect(false.B)
+      // entry 0 is still held by its unsent CompAck even with its replay
+      // completion latched
+      dut.io.free(0).poke(true.B)
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.chiTXRSP.valid.expect(true.B)
+      dut.io.chiTXRSP.ready.poke(true.B)
+      dut.clock.step()
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+      dut.io.free(0).poke(false.B)
     }
   }
 }
