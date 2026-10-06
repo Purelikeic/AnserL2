@@ -149,11 +149,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       (!s5Target(TxTarget.Dct) || dctQueue.io.enq.ready))),
       "s5 task lost its downstream data/DCT queue slot")
   }
-  requestArb.io.fromUpTXRSP := false.B
-  requestArb.io.fromUpTXDAT := false.B
-  requestArb.io.fromDownTXREQ := false.B
-  requestArb.io.fromDownTXRSP := false.B
-  requestArb.io.fromDownTXDAT := false.B
+  requestArb.io.fromUpTXRSP := txNearFull(TxTarget.CchiRsp)
+  requestArb.io.fromUpTXDAT := txNearFull(TxTarget.CchiDat)
+  requestArb.io.fromDownTXREQ := !txReq.io.task.ready
+  requestArb.io.fromDownTXRSP := txNearFull(TxTarget.ChiRsp)
+  requestArb.io.fromDownTXDAT := txNearFull(TxTarget.ChiDat) ||
+    txNearFull(TxTarget.Dct)
   requestArb.io.msInfo := mshrCtl.io.msInfo
 
   reqBuffer.io.mshrInfo := mshrCtl.io.msInfo
