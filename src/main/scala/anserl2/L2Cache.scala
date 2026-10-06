@@ -45,9 +45,14 @@ class L2Cache(
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
   val mmio = Module(new MMIOBridge(c, d, p))
   val bop = Module(new BestOffsetPrefetch(p))
-  val pftArb = Module(new Arbiter(new PrefetchReq(p), 2))
-  pftArb.io.in(0) <> io.prefetchTask
-  pftArb.io.in(1) <> bop.io.out
+  // External prefetches take priority over the local BOP; the BOP output
+  // may additionally be dropped when it duplicates a live MSHR (a local
+  // prefetch requires no external completion).
+  val pftOut = Wire(Decoupled(new PrefetchReq(p)))
+  val pftFromBOP = pftOut.valid && !io.prefetchTask.valid
+  val pftSet = pftOut.bits.address(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
+  val pftTag = pftOut.bits.address(p.addrBits - 1, p.lineOffsetBits + p.setBits)
+  val pftConflicts = Wire(Vec(sliceCount, Bool()))
   mmio.io.l2NodeId := io.l2NodeId
   mmio.io.homeNodeId := io.homeNodeId
   for (slice <- slices) {
@@ -61,24 +66,36 @@ class L2Cache(
   val reqIsMMIO = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp ||
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpFull
+  // Only demand reads train the prefetcher: MMIO, CMO/maintenance and
+  // stash-shaped requests (the prefetch form itself) must not train.
+  val reqIsDemandRead = io.req.bits.opcode === CompactChiOpcode.Req.ReadOnce ||
+    io.req.bits.opcode === CompactChiOpcode.Req.ReadShared ||
+    io.req.bits.opcode === CompactChiOpcode.Req.ReadUnique
   val evtSel = io.evt.bits.addr(7, 6)
-  val pftSel = pftArb.io.out.bits.address(7, 6)
-  bop.io.train.valid := io.req.fire && !reqIsMMIO
+  val pftSel = pftOut.bits.address(7, 6)
+  val dropLocalPft = pftFromBOP && pftConflicts(pftSel)
+  bop.io.train.valid := io.req.fire && reqIsDemandRead
   bop.io.train.bits := io.req.bits.addr
-  for ((slice, i) <- slices.zipWithIndex) {
+  pftOut.valid := io.prefetchTask.valid || bop.io.out.valid
+  pftOut.bits := Mux(io.prefetchTask.valid, io.prefetchTask.bits, bop.io.out.bits)
+  io.prefetchTask.ready := pftOut.ready
+  bop.io.out.ready := pftOut.ready && !io.prefetchTask.valid || dropLocalPft
+  for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
+    conflict := slice.io.msInfo.map(m => m.valid &&
+      m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ ||_)
     slice.io.req.valid := io.req.valid && !reqIsMMIO && reqSel === i.U
     slice.io.req.bits := io.req.bits
     slice.io.evt.valid := io.evt.valid && evtSel === i.U
     slice.io.evt.bits := io.evt.bits
-    slice.io.prefetchTask.valid := pftArb.io.out.valid && pftSel === i.U
-    slice.io.prefetchTask.bits := pftArb.io.out.bits
+    slice.io.prefetchTask.valid := pftOut.valid && pftSel === i.U && !dropLocalPft
+    slice.io.prefetchTask.bits := pftOut.bits
   }
   mmio.io.req.valid := io.req.valid && reqIsMMIO
   mmio.io.req.bits := io.req.bits
   io.req.ready := Mux(reqIsMMIO, mmio.io.req.ready,
     Mux1H(UIntToOH(reqSel, sliceCount), slices.map(_.io.req.ready)))
   io.evt.ready := Mux1H(UIntToOH(evtSel, sliceCount), slices.map(_.io.evt.ready))
-  pftArb.io.out.ready := Mux1H(UIntToOH(pftSel, sliceCount),
+  pftOut.ready := Mux1H(UIntToOH(pftSel, sliceCount),
     slices.map(_.io.prefetchTask.ready))
 
   def upstreamEncoded(local: UInt, slice: Int): UInt = {
@@ -97,7 +114,13 @@ class L2Cache(
   val downRspArb = Module(new Arbiter(new CHIRSPFlit(d), sliceCount))
   val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), sliceCount + 1))
 
-  for ((slice, i) <- slices.zipWithIndex) {
+  pftOut.valid := io.prefetchTask.valid || bop.io.out.valid
+  pftOut.bits := Mux(io.prefetchTask.valid, io.prefetchTask.bits, bop.io.out.bits)
+  io.prefetchTask.ready := pftOut.ready
+  bop.io.out.ready := pftOut.ready && !io.prefetchTask.valid || dropLocalPft
+  for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
+    conflict := slice.io.msInfo.map(m => m.valid &&
+      m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ ||_)
     upRspArb.io.in(i).valid := slice.io.upRsp.valid
     upRspArb.io.in(i).bits := slice.io.upRsp.bits
     upRspArb.io.in(i).bits.dbID := upstreamEncoded(slice.io.upRsp.bits.dbID, i)
@@ -135,7 +158,13 @@ class L2Cache(
   val upRspSlice = io.upRspIn.bits.txnID(upstreamLocalBits + sliceBits - 1, upstreamLocalBits)
   val upDatSlice = io.upDatIn.bits.txnID(upstreamLocalBits + sliceBits - 1, upstreamLocalBits)
   val upDatMMIO = io.upDatIn.bits.txnID(c.txnIdBits - 1)
-  for ((slice, i) <- slices.zipWithIndex) {
+  pftOut.valid := io.prefetchTask.valid || bop.io.out.valid
+  pftOut.bits := Mux(io.prefetchTask.valid, io.prefetchTask.bits, bop.io.out.bits)
+  io.prefetchTask.ready := pftOut.ready
+  bop.io.out.ready := pftOut.ready && !io.prefetchTask.valid || dropLocalPft
+  for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
+    conflict := slice.io.msInfo.map(m => m.valid &&
+      m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ ||_)
     slice.io.upRspIn.valid := io.upRspIn.valid && upRspSlice === i.U
     slice.io.upRspIn.bits := io.upRspIn.bits
     slice.io.upRspIn.bits.txnID := io.upRspIn.bits.txnID(upstreamLocalBits - 1, 0)
@@ -157,7 +186,13 @@ class L2Cache(
   val downRspMMIO = io.downRsp.bits.txnID(d.txnIdBits - 1)
   val downDatMMIO = io.downDat.bits.txnID(d.txnIdBits - 1)
   val isPCrdGrant = io.downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
-  for ((slice, i) <- slices.zipWithIndex) {
+  pftOut.valid := io.prefetchTask.valid || bop.io.out.valid
+  pftOut.bits := Mux(io.prefetchTask.valid, io.prefetchTask.bits, bop.io.out.bits)
+  io.prefetchTask.ready := pftOut.ready
+  bop.io.out.ready := pftOut.ready && !io.prefetchTask.valid || dropLocalPft
+  for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
+    conflict := slice.io.msInfo.map(m => m.valid &&
+      m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ ||_)
     slice.io.downRsp.valid := io.downRsp.valid && !downRspMMIO &&
       (isPCrdGrant || downRspSlice === i.U)
     slice.io.downRsp.bits := io.downRsp.bits
@@ -177,7 +212,13 @@ class L2Cache(
     Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)))
 
   val downSnpSlice = io.downSnp.bits.addr(4, 3)
-  for ((slice, i) <- slices.zipWithIndex) {
+  pftOut.valid := io.prefetchTask.valid || bop.io.out.valid
+  pftOut.bits := Mux(io.prefetchTask.valid, io.prefetchTask.bits, bop.io.out.bits)
+  io.prefetchTask.ready := pftOut.ready
+  bop.io.out.ready := pftOut.ready && !io.prefetchTask.valid || dropLocalPft
+  for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
+    conflict := slice.io.msInfo.map(m => m.valid &&
+      m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ ||_)
     slice.io.downSnp.valid := io.downSnp.valid && downSnpSlice === i.U
     slice.io.downSnp.bits := io.downSnp.bits
   }
