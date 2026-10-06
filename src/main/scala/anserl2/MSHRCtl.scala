@@ -327,11 +327,15 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val cmoDirtyBlocked = InternalOpcode.isCmo(taskReg(i).opcode) &&
       taskReg(i).opcode =/= InternalOpcode.MakeInvalid &&
       dirReg(i).meta.state === CacheState.UD && !victimReleasedReg(i)
+    // MSHR doc 4.2: the downstream CMO request waits for the nested
+    // reverse Snoop to be acknowledged.
+    val cmoSnoopBlocked = InternalOpcode.isCmo(taskReg(i).opcode) &&
+      !stateReg(i).w_rsnoopacklast
     val needsPermission = (taskReg(i).opcode === InternalOpcode.ReadUnique ||
       taskReg(i).opcode === InternalOpcode.MakeUnique) &&
       dirReg(i).meta.state === CacheState.SC
     validReg(i) && taskReg(i).channel =/= TaskChannel.Snp && !cmoDirtyBlocked &&
-      !stateReg(i).s_acquire && (!dirReg(i).hit || needsPermission ||
+      !cmoSnoopBlocked && !stateReg(i).s_acquire && (!dirReg(i).hit || needsPermission ||
         InternalOpcode.isCmo(taskReg(i).opcode))
   }))
   val txReqValid = txReqCandidates.asUInt.orR

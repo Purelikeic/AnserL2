@@ -693,6 +693,40 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "issue the downstream CMO only after the nested Snoop acknowledges" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val c = CompactChiParams()
+    test(new MSHRCtl(c, ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanShared)
+      dut.io.mshrAlloc_s3.bits.task.set.poke(0.U)
+      dut.io.mshrAlloc_s3.bits.task.tag.poke("h10".U)
+      dut.io.mshrAlloc_s3.bits.dirResult.hit.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.way.poke(1.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.SC)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(false.B)
+      // the reverse Snoop is outstanding: no downstream CMO request yet
+      dut.io.chiTXREQTask.valid.expect(false.B)
+      dut.io.cchiSnoopTask.valid.expect(true.B)
+      dut.io.cchiSnoopTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.cchiSnoopTask.valid.expect(false.B)
+      dut.io.chiTXREQTask.valid.expect(false.B)
+      dut.io.snpResp.valid.poke(true.B)
+      dut.io.snpResp.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.snpResp.valid.poke(false.B)
+      // Snoop acknowledged: the CleanShared request may now go out
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.CleanShared)
+    }
+  }
+
   it should "progress mixed transactions independently" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>

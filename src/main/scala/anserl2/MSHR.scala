@@ -76,7 +76,7 @@ object MSHRState {
         dir.meta.state === CacheState.SC)) || isCmo
     val wantsDataBeats = !isSnoop && !isCmo && !isMakeUnique
     val probesClient = dir.hit && dir.meta.client &&
-      (isSnoop || InternalOpcode.isRead(task.opcode) || isMakeUnique)
+      (isSnoop || InternalOpcode.isRead(task.opcode) || isMakeUnique || isCmo)
     val dirtyCmoVictim = isCmo && task.opcode =/= InternalOpcode.MakeInvalid &&
       dir.hit && dir.meta.state === CacheState.UD
 
