@@ -12,49 +12,52 @@ object SECDED {
     c + 1
   }
 
-  private def positions(n: Int): Seq[Int] = {
-    val checks = width(n) - 1
-    (1 to n + checks).filter(x => (x & (x - 1)) != 0)
-  }
-
-  /** Codeword layout: Cat(overallParity, checks, data). Hamming positions
-    * reserved for checks are powers of two; data occupies the other positions. */
+  /** Codeword layout: Cat(overallParity, checks, data). */
   def encode(data: UInt): UInt = {
     val n = data.getWidth
     val c = width(n) - 1
-    val dataPositions = positions(n)
     val checks = Wire(Vec(c, Bool()))
     for (i <- 0 until c) {
-      checks(i) := dataPositions.zipWithIndex.collect {
-        case (position, j) if ((position >> i) & 1) != 0 => data(j)
-      }.reduce(_ ^ _)
+      var acc = false.B
+      for (j <- 0 until n) {
+        if ((((j + 1) >> i) & 1) != 0) acc = acc ^ data(j)
+      }
+      checks(i) := acc
     }
-    Cat(checks.asUInt.xorR ^ data.xorR, checks.asUInt, data)
+    Cat(checks.reduce(_ ^ _) ^ data.xorR, checks.asUInt, data)
   }
 
-  /** Returns corrected data, single-bit-corrected flag, uncorrectable flag. */
+  /** Decode for a known data width (the encode counterpart). Returns
+    * corrected data, single-bit-corrected flag, uncorrectable flag. */
   def decode(codeword: UInt, dataWidth: Int): (UInt, Bool, Bool) = {
     val n = dataWidth
     val c = width(n) - 1
-    val dataPositions = positions(n)
     val data = codeword(n - 1, 0)
     val storedChecks = codeword(n + c - 1, n)
     val storedParity = codeword(n + c)
     val calcChecks = Wire(Vec(c, Bool()))
     for (i <- 0 until c) {
-      calcChecks(i) := dataPositions.zipWithIndex.collect {
-        case (position, j) if ((position >> i) & 1) != 0 => data(j)
-      }.reduce(_ ^ _)
+      var acc = false.B
+      for (j <- 0 until n) {
+        if ((((j + 1) >> i) & 1) != 0) acc = acc ^ data(j)
+      }
+      calcChecks(i) := acc
     }
-    val syndrome = storedChecks ^ calcChecks.asUInt
-    // Check the received word, including its received check bits.
-    val parityBad = storedParity ^ storedChecks.xorR ^ data.xorR
-    val corrected = parityBad && syndrome <= (n + c).U
-    val uncorrectable = syndrome.orR && !parityBad || parityBad && syndrome > (n + c).U
-    val fixed = VecInit(dataPositions.zipWithIndex.map { case (position, j) =>
-      data(j) ^ (corrected && syndrome === position.U)
-    })
-    (fixed.asUInt, corrected, uncorrectable)
+    val calcParity = calcChecks.asUInt.xorR ^ data.xorR
+    val syndrome = storedChecks.asUInt ^ calcChecks.asUInt
+    val parityBad = storedParity =/= calcParity
+    val fixBits = Wire(Vec(n, Bool()))
+    fixBits.zipWithIndex.foreach { case (b, j) => b := data(j) }
+    val corrected = WireDefault(false.B)
+    val uncorrectable = !parityBad && syndrome.orR
+    when (parityBad && syndrome.orR && syndrome <= n.U) {
+      // single data-bit fault at Hamming position syndrome
+      for (j <- 0 until n) {
+        when((j + 1).U === syndrome) { fixBits(j) := !data(j) }
+      }
+      corrected := true.B
+    }
+    (fixBits.asUInt, corrected, uncorrectable)
   }
 }
 
@@ -85,16 +88,14 @@ class SRAM(val depth: Int, val dataWidth: Int, val ecc: Boolean = false) extends
   private val rawWidth = if (ecc) dataWidth + SECDED.width(dataWidth) else dataWidth
   private val memory = RegInit(VecInit(Seq.fill(depth)(0.U(rawWidth.W))))
 
-  private val writeData = if (ecc) SECDED.encode(io.wdata) else io.wdata
-  private val faultMask = UIntToOH(io.flip.bits.bit(Widths.index(rawWidth) - 1, 0), rawWidth)
   when (io.wen) {
     memory(io.waddr) := Mux(io.flip.valid && io.flip.bits.addr === io.waddr,
-      writeData ^ faultMask, writeData)
+      SECDED.encode(io.wdata) ^ (1.U << io.flip.bits.bit),
+      SECDED.encode(io.wdata))
   }
   when (io.flip.valid && !io.wen) {
-    memory(io.flip.bits.addr) := memory(io.flip.bits.addr) ^ faultMask
+    memory(io.flip.bits.addr) := memory(io.flip.bits.addr) ^ (1.U << io.flip.bits.bit)
   }
-  assert(!io.flip.valid || io.flip.bits.bit < rawWidth.U, "SRAM fault bit is out of range")
 
   val rdata_q = RegNext(Mux(io.ren, memory(io.raddr), 0.U), 0.U)
   if (ecc) {
