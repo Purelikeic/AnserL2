@@ -532,6 +532,31 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "retain a one-cycle replay completion until a delayed CompAck fires" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      dut.io.chiTXRSP.ready.poke(false.B)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // refill replay fires
+      driveReplResp(dut, 0, CacheState.I)
+      dut.io.free(0).poke(true.B)
+      dut.io.msInfo(0).bits.willFree.expect(false.B)
+      dut.clock.step()
+      dut.io.free(0).poke(false.B)
+      dut.clock.step(4)
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.msInfo(0).bits.willFree.expect(false.B)
+      dut.io.chiTXRSP.valid.expect(true.B)
+      dut.io.chiTXRSP.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).bits.willFree.expect(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).valid.expect(false.B)
+    }
+  }
+
   it should "not release before the refill replay is scheduled" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>

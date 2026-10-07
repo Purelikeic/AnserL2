@@ -70,7 +70,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     // Documented release rule (MSHR doc 4.8): every schedule and wait bit
     // done, and the MainPipe replay completion latched (Plan 5.1).
     releaseNow(i) := validReg(i) && stateReg(i).willFree &&
-      (replayDoneReg(i) || io.free(i))
+      !victimPendingReg(i) && (replayDoneReg(i) || io.free(i))
   }
   val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || releaseNow(i)))
   val hasAvailable = available.asUInt.orR
@@ -108,6 +108,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     }
   }
   for (i <- 0 until p.mshrCount) {
+    when (validReg(i) && io.free(i) &&
+      !(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)) {
+      replayDoneReg(i) := true.B
+    }
     when (releaseNow(i) && !(io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U)) {
       validReg(i) := false.B
       stateReg(i) := MSHRState.allDone
@@ -329,6 +333,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     stateReg(replId).w_replResp := true.B
     when (io.replResp.bits.meta.state =/= CacheState.I && !victimReleasedReg(replId)) {
       victimPendingReg(replId) := true.B
+      replayDoneReg(replId) := false.B
       stateReg(replId).s_release := false.B
       // A dirty victim waits for CompDBIDResp, a clean one for the Evict Comp.
       stateReg(replId).w_releaseack := false.B
@@ -346,6 +351,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     victimPendingReg(io.victimReleaseDone.bits) := false.B
     when (!InternalOpcode.isCmo(taskReg(io.victimReleaseDone.bits).opcode)) {
       stateReg(io.victimReleaseDone.bits).s_refill := false.B
+      replayDoneReg(io.victimReleaseDone.bits) := false.B
     }
   }
 
