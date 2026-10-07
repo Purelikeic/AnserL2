@@ -57,11 +57,13 @@ class SRAMSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.wdata.poke("h1234".U)
       dut.io.flip.valid.poke(true.B)
       dut.io.flip.bits.addr.poke(7.U)
-      // flip a check bit so the syndrome points outside the data: SECDED
-      // reports uncorrectable
+      // A single check-bit fault is correctable. Inject a second, distinct
+      // data-bit fault to test the double-error pulse.
       dut.io.flip.bits.bit.poke(70.U)
       dut.clock.step()
       dut.io.wen.poke(false.B)
+      dut.io.flip.bits.bit.poke(0.U)
+      dut.clock.step()
       dut.io.flip.valid.poke(false.B)
       dut.io.ren.poke(true.B)
       dut.io.raddr.poke(7.U)
