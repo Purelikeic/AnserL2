@@ -13,6 +13,9 @@ object Elaborate extends App {
   ChiselStage.emitSystemVerilogFile(
     new L2Cache(CompactChiParams(), ChiParams(), CacheParams()),
     targetArgs,
-    firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info")
+    firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info",
+      // Same setting as CoupledL2 TestTop: tolerate legacy Chisel metadata
+      // (including Enum annotations) when using a newer native firtool.
+      "--disable-annotation-unknown")
   )
 }
