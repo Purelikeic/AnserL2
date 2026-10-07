@@ -23,7 +23,8 @@ class MSHRInfo(p: CacheParams) extends Bundle {
   val valid = Bool()
   val set = UInt(p.setBits.W)
   val way = UInt(p.wayBits.W)
-  val tag = UInt(p.tagBits.W)
+  val tag = UInt(p.tagBits.W) // original request tag
+  val metaTag = UInt(p.tagBits.W) // saved directory/victim tag
   val meta = new MetaEntry(p)
   val dirHit = Bool()
   val blockRefill = Bool()

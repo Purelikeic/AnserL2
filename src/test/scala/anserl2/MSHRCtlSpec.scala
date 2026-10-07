@@ -93,6 +93,43 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "keep the request tag separate from the selected victim tag" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      dut.io.chiTXREQTask.ready.poke(false.B)
+      dut.io.mshrTask.ready.poke(false.B)
+      dut.io.msInfo(0).bits.tag.expect(3.U)
+      dut.io.msInfo(0).bits.metaTag.expect(3.U)
+      dut.io.msInfo(0).bits.wReplResp.expect(false.B)
+
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.set.poke(0.U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.UD)
+      dut.io.replResp.bits.retry.poke(false.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.msInfo(0).bits.dirHit.expect(false.B)
+      dut.io.msInfo(0).bits.tag.expect(3.U)
+      dut.io.msInfo(0).bits.metaTag.expect("h55".U)
+      dut.io.msInfo(0).bits.wReplResp.expect(true.B)
+      dut.io.msInfo(0).bits.replaceData.expect(false.B)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      dut.io.msInfo(0).bits.replaceData.expect(true.B)
+      dut.io.msInfo(0).bits.metaTag.expect("h55".U)
+      dut.io.msInfo(0).bits.tag.expect(3.U)
+    }
+  }
+
   it should "write refill beats and schedule a replay after both beats arrive" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>

@@ -498,6 +498,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.set := taskReg(i).set
     io.msInfo(i).bits.way := dirReg(i).way
     io.msInfo(i).bits.tag := taskReg(i).tag
+    io.msInfo(i).bits.metaTag := dirReg(i).tag
     io.msInfo(i).bits.meta := dirReg(i).meta
     io.msInfo(i).bits.dirHit := dirReg(i).hit
     io.msInfo(i).bits.blockRefill := !dirReg(i).hit && stateReg(i).w_replResp
