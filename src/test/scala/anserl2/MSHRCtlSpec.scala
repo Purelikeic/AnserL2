@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def init(dut: MSHRCtl, p: CacheParams): Unit = {
+    dut.io.sliceId.poke(0.U)
     dut.io.mshrAlloc_s3.valid.poke(false.B)
     dut.io.aMergeTask.valid.poke(false.B)
     dut.io.chiRXRSP.valid.poke(false.B)
@@ -20,6 +21,15 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.cchiSnoopTask.ready.poke(true.B)
     dut.io.snpResp.valid.poke(false.B)
     dut.io.snpDataResp.valid.poke(false.B)
+    dut.io.snoopAllocation.valid.poke(false.B)
+    dut.io.nestedwb.valid.poke(false.B)
+    dut.io.nestedwb.bits.cSetDirty.poke(false.B)
+    dut.io.nestedwb.bits.bInvDirty.poke(false.B)
+    dut.io.nestedwb.bits.bToClean.poke(false.B)
+    dut.io.nestedwb.bits.bToShared.poke(false.B)
+    dut.io.nestedwb.bits.bToInvalid.poke(false.B)
+    for (i <- 0 until p.mshrCount) dut.io.nestedSnoopPending(i).poke(false.B)
+    for (i <- 0 until p.wbbReserved) dut.io.wbfInfo(i).valid.poke(false.B)
     for (i <- 0 until p.mshrCount) {
       dut.io.upRespInfo(i).valid.poke(false.B)
     }
@@ -76,6 +86,204 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.replResp.valid.poke(false.B)
   }
 
+  private def expectVictimRequest(dut: MSHRCtl, opcode: UInt): Unit = {
+    dut.io.mshrTask.valid.expect(true.B)
+    dut.io.mshrTask.bits.requestVictim.expect(true.B)
+    dut.io.mshrTask.bits.chiOpcode.expect(opcode)
+    dut.io.chiTXREQTask.valid.expect(false.B)
+  }
+
+  it should "send one MSHR-indexed acquire after a prolonged queue stall" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.chiTXREQTask.ready.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.task.txnID.poke(77.U)
+      allocReadMiss(dut, 0, 0, 3)
+      for (_ <- 0 until 8) {
+        dut.io.chiTXREQTask.valid.expect(true.B)
+        dut.io.chiTXREQTask.bits.txnID.expect(0.U)
+        dut.io.chiTXREQTask.bits.size.expect(6.U)
+        dut.io.chiTXREQTask.bits.off.expect(0.U)
+        dut.io.chiTXREQTask.bits.memAttr.expect(13.U)
+        dut.clock.step()
+      }
+      dut.io.chiTXREQTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.chiTXREQTask.valid.expect(false.B)
+      dut.clock.step(4)
+      dut.io.chiTXREQTask.valid.expect(false.B)
+    }
+  }
+
+  it should "read granted data for a hit upgrade and preserve dirty state" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = true)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.SC)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.chiRXDAT.bits.resp.poke(6.U)
+      feedBeats(dut, 0, 7, 8)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.refill.expect(true.B)
+      dut.io.mshrTask.bits.dirHit.expect(true.B)
+      dut.io.mshrTask.bits.refillDirty.expect(true.B)
+    }
+  }
+
+  it should "back off after three refill retries and resume without losing the request" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, 0, 0, 3)
+      dut.clock.step()
+      feedBeats(dut, 0, 7, 8)
+      for (_ <- 0 until 3) {
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.clock.step()
+        dut.io.replResp.valid.poke(true.B)
+        dut.io.replResp.bits.mshrId.poke(0.U)
+        dut.io.replResp.bits.retry.poke(true.B)
+        dut.clock.step()
+        dut.io.replResp.valid.poke(false.B)
+      }
+      dut.io.mshrTask.valid.expect(false.B)
+      dut.clock.step(19)
+      dut.io.mshrTask.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.tag.expect(3.U)
+    }
+  }
+
+  for (downstream <- Seq(false, true)) {
+    it should s"leave alias ownership unchanged for a non-acquiring probe ($downstream)" in {
+      val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+      test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+        init(dut, p)
+        driveAlloc(dut, 0, 3, hit = true)
+        dut.io.mshrAlloc_s3.bits.task.channel.poke(if (downstream) TaskChannel.Snp else TaskChannel.Req)
+        dut.io.mshrAlloc_s3.bits.task.opcode.poke(if (downstream) InternalOpcode.Snoop else InternalOpcode.ReadOnce)
+        dut.io.mshrAlloc_s3.bits.task.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
+        dut.io.mshrAlloc_s3.bits.task.alias.poke(false.B)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UC)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(true.B)
+        dut.io.mshrAlloc_s3.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.mshrAlloc_s3.valid.poke(false.B)
+        dut.io.msInfo(0).bits.aliasTask.expect(false.B)
+        dut.io.cchiSnoopTask.bits.chiOpcode.expect(CompactChiOpcode.Snp.SnpToShared)
+      }
+    }
+  }
+
+  it should "reissue WriteEvictOrEvict with its original permission and sharing hints" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, 0, 0, 3)
+      feedBeats(dut, 0, 7, 5)
+      dut.clock.step()
+      driveReplResp(dut, 0, CacheState.SC)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteEvictOrEvict)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.RetryAck)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.pCrdType.poke(3.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.PCrdGrant)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteEvictOrEvict)
+      dut.io.chiTXREQTask.bits.allowRetry.expect(false.B)
+      dut.io.chiTXREQTask.bits.pCrdType.expect(3.U)
+      dut.io.chiTXREQTask.bits.expCompData.expect(true.B)
+      dut.io.chiTXREQTask.bits.likelyShared.expect(true.B)
+      dut.io.mshrTask.valid.expect(false.B)
+      dut.io.chiTXREQTask.ready.poke(false.B)
+      dut.clock.step() // expose and retain the credit-authorized reissue
+      dut.io.nestedwb.valid.poke(true.B)
+      dut.io.nestedwb.bits.set.poke(0.U)
+      dut.io.nestedwb.bits.tag.poke(0.U) // victim snapshot tag
+      dut.io.nestedwb.bits.bInvDirty.poke(true.B)
+      dut.clock.step()
+      dut.io.nestedwb.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteEvictOrEvict)
+      dut.io.msInfo(0).bits.wReleaseAck.expect(false.B)
+    }
+  }
+
+  it should "adapt every downstream Snoop row to the correct reverse probe" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      for (row <- SnoopCases.rows; state <- SnoopCases.states.drop(1)) {
+        dut.reset.poke(true.B)
+        dut.clock.step(2)
+        dut.reset.poke(false.B)
+        driveAlloc(dut, 0, 3, hit = true)
+        dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Snp)
+        dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.Snoop)
+        dut.io.mshrAlloc_s3.bits.task.chiOpcode.poke(row.op)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(state)
+        dut.io.mshrAlloc_s3.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.mshrAlloc_s3.valid.poke(false.B)
+        dut.io.cchiSnoopTask.valid.expect(true.B)
+        dut.io.cchiSnoopTask.bits.chiOpcode.expect(SnoopCases.reverseOpcode(row.op.litValue.toInt).U)
+      }
+    }
+  }
+
+  it should "accumulate simultaneous RSP and DAT errors for the same owner" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      for ((datError, rspError, denied, corrupt) <- Seq((2, 0, false, true),
+        (3, 0, true, true), (0, 3, true, false), (2, 3, true, true))) {
+        dut.reset.poke(true.B)
+        dut.clock.step(2)
+        dut.reset.poke(false.B)
+        allocReadMiss(dut, 0, 0, 3)
+        dut.clock.step()
+        dut.io.chiRXDAT.valid.poke(true.B)
+        dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.DataSepResp)
+        dut.io.chiRXDAT.bits.txnID.poke(0.U)
+        dut.io.chiRXDAT.bits.dataID.poke(0.U)
+        dut.io.chiRXDAT.bits.respErr.poke(0.U)
+        dut.clock.step()
+        dut.io.chiRXDAT.bits.dataID.poke(2.U)
+        dut.io.chiRXDAT.bits.respErr.poke(datError.U)
+        dut.io.chiRXRSP.valid.poke(true.B)
+        dut.io.chiRXRSP.bits.txnID.poke(0.U)
+        dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.RespSepData)
+        dut.io.chiRXRSP.bits.respErr.poke(rspError.U)
+        dut.clock.step()
+        dut.io.chiRXDAT.valid.poke(false.B)
+        dut.io.chiRXRSP.valid.poke(false.B)
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.denied.expect(denied.B)
+        dut.io.mshrTask.bits.corrupt.expect(corrupt.B)
+        dut.io.mshrTask.bits.refill.expect((!denied).B)
+      }
+    }
+  }
+
   it should "allocate the lowest free MSHR and broadcast its address" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
@@ -127,6 +335,42 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.msInfo(0).bits.replaceData.expect(true.B)
       dut.io.msInfo(0).bits.metaTag.expect("h55".U)
       dut.io.msInfo(0).bits.tag.expect(3.U)
+    }
+  }
+
+  it should "route nested writeback data by victim tag while excluding CMO misses" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      dut.io.chiTXREQTask.ready.poke(false.B)
+      dut.io.mshrTask.ready.poke(false.B)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      driveReplResp(dut, 0, CacheState.UD)
+      dut.io.nestedwb.valid.poke(true.B)
+      dut.io.nestedwb.bits.set.poke(0.U)
+      dut.io.nestedwb.bits.tag.poke(3.U)
+      dut.io.nestedwb.bits.cSetDirty.poke(true.B)
+      dut.io.nestedwbDataId.valid.expect(false.B)
+      dut.io.nestedwb.bits.tag.poke("h55".U)
+      dut.io.nestedwbDataId.valid.expect(true.B)
+      dut.io.nestedwbDataId.bits.expect(0.U)
+      dut.clock.step()
+      dut.io.nestedwb.valid.poke(false.B)
+      dut.io.msInfo(0).bits.replaceData.expect(true.B)
+      dut.io.msInfo(0).bits.tag.expect(3.U)
+      dut.io.msInfo(0).bits.metaTag.expect("h55".U)
+
+      driveAlloc(dut, 1, 0x66, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UD)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.nestedwb.valid.poke(true.B)
+      dut.io.nestedwb.bits.set.poke(1.U)
+      dut.io.nestedwb.bits.tag.poke("h66".U)
+      dut.io.nestedwbDataId.valid.expect(false.B)
     }
   }
 
@@ -264,10 +508,22 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.replResp.bits.retry.poke(false.B)
       dut.clock.step()
       dut.io.replResp.valid.poke(false.B)
-      dut.io.chiTXREQTask.valid.expect(true.B)
-      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.Evict)
-      dut.io.chiTXREQTask.bits.tag.expect("h55".U)
+      dut.io.mshrTask.valid.expect(false.B) // clean data is still required by WriteEvictOrEvict
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
       dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteEvictOrEvict)
+      dut.io.mshrTask.bits.tag.expect("h55".U)
+      dut.io.mshrTask.bits.expCompData.expect(true.B)
+      dut.io.mshrTask.bits.likelyShared.expect(true.B)
+      dut.clock.step()
+      dut.io.mshrTask.valid.expect(false.B)
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
       dut.io.mshrTask.valid.expect(true.B)
       dut.io.mshrTask.bits.victimReleased.expect(true.B)
     }
@@ -303,8 +559,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.replResp.valid.poke(false.B)
       dut.io.victimDataReady.valid.poke(false.B)
-      dut.io.chiTXREQTask.valid.expect(true.B)
-      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
       dut.clock.step()
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
@@ -346,8 +601,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.victimDataReady.bits.poke(0.U)
       dut.clock.step()
       dut.io.victimDataReady.valid.poke(false.B)
-      dut.io.chiTXREQTask.valid.expect(true.B)
-      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
       dut.clock.step()
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
@@ -373,6 +627,78 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.chiRXRSP.valid.poke(false.B)
       dut.io.mshrTask.valid.expect(true.B)
       dut.io.mshrTask.bits.opcode.expect(InternalOpcode.CleanInvalid)
+    }
+  }
+
+  it should "capture dirty client data before the CMO writeback and release every phase" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = true)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UC)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.clientID.poke(3.U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.cchiSnoopTask.valid.expect(true.B)
+      dut.io.cchiSnoopTask.bits.targetID.expect(3.U)
+      dut.io.chiTXREQTask.valid.expect(false.B)
+      dut.io.snoopAllocation.valid.poke(true.B)
+      dut.io.snoopAllocation.bits.owner.poke(0.U)
+      dut.io.snoopAllocation.bits.dataId.poke(2.U)
+      dut.clock.step()
+      dut.io.snoopAllocation.valid.poke(false.B)
+      dut.io.snpDataResp.valid.poke(true.B)
+      dut.io.snpDataResp.bits.txnID.poke(0.U) // pool controller has translated the ID
+      dut.io.snpDataResp.bits.resp.poke(4.U) // I_PD after SnpToInvalid
+      dut.io.snpDataResp.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.snpDataResp.bits.dataID.poke(1.U)
+      dut.clock.step()
+      dut.io.snpDataResp.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.copySnoopData.expect(true.B)
+      dut.io.mshrTask.bits.writeBackId.expect(2.U)
+      dut.clock.step() // copy accepted into RequestArb
+      dut.io.nestedwb.valid.poke(true.B)
+      dut.io.nestedwb.bits.set.poke(0.U)
+      dut.io.nestedwb.bits.tag.poke(3.U)
+      dut.io.nestedwb.bits.cSetDirty.poke(true.B)
+      dut.io.nestedwbDataId.valid.expect(true.B)
+      dut.io.nestedwbDataId.bits.expect(0.U)
+      dut.clock.step() // MainPipe captured and copied the pool line
+      dut.io.nestedwb.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.bits.releaseVictim.expect(true.B)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(true.B)
+      dut.io.victimReleaseDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(false.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.CleanInvalid)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.opcode.expect(InternalOpcode.CleanInvalid)
+      dut.clock.step()
+      dut.io.free(0).poke(true.B)
+      dut.clock.step()
+      dut.io.free(0).poke(false.B)
+      dut.io.msInfo(0).valid.expect(false.B)
     }
   }
 
@@ -649,9 +975,8 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       // stays allocated even with the latch set
       dut.io.msInfo(0).valid.expect(true.B)
       dut.io.free(0).poke(false.B)
-      dut.io.chiTXREQTask.valid.expect(true.B)
-      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
-      dut.clock.step() // WBF sent
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.clock.step() // first WBF request handed to MainPipe
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
       dut.io.chiRXRSP.bits.txnID.poke(0.U)
@@ -696,8 +1021,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.victimDataReady.bits.poke(0.U)
       dut.clock.step()
       dut.io.victimDataReady.valid.poke(false.B)
-      dut.io.chiTXREQTask.valid.expect(true.B)
-      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
       dut.clock.step()
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
@@ -850,32 +1174,86 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.chiTXRSP.bits.txnID.expect(13.U)
       dut.io.mshrTask.valid.expect(true.B)
       dut.io.mshrTask.bits.opcode.expect(InternalOpcode.MakeUnique)
+      dut.io.mshrTask.bits.refill.expect(true.B)
+      dut.clock.step()
+      driveReplResp(dut, 0, CacheState.I)
+      dut.io.free(0).poke(true.B)
+      dut.clock.step(2)
+      dut.io.count.expect(0.U)
     }
   }
 
-  it should "consume the clean-victim Evict Comp without a CompAck" in {
+  it should "acknowledge the WriteEvictOrEvict Comp before freeing its owner" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       feedBeats(dut, 0, dbID = 7, homeNID = 5)
-      dut.clock.step() // replay fires
+      dut.clock.step() // refill replay and read CompAck fire
       driveReplResp(dut, 0, CacheState.SC)
-      dut.io.chiTXREQTask.valid.expect(true.B)
-      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.Evict)
-      dut.clock.step() // Evict sent
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteEvictOrEvict)
+      dut.clock.step()
+      dut.io.chiTXRSP.ready.poke(false.B)
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.Comp)
       dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(21.U)
       dut.clock.step()
       dut.io.chiRXRSP.valid.poke(false.B)
-      // the Evict completion retires w_releaseack; Evict sends no CompAck
+      dut.io.mshrTask.bits.releaseVictim.expect(false.B)
+      dut.io.free(0).poke(true.B)
+      for (_ <- 0 until 5) {
+        dut.io.chiTXRSP.valid.expect(true.B)
+        dut.io.chiTXRSP.bits.tgtID.expect(9.U)
+        dut.io.chiTXRSP.bits.txnID.expect(21.U)
+        dut.io.msInfo(0).valid.expect(true.B)
+        dut.clock.step()
+      }
+      dut.io.chiTXRSP.ready.poke(true.B)
+      dut.clock.step(2)
+      dut.io.msInfo(0).valid.expect(false.B)
+    }
+  }
+
+  it should "send clean CopyBackWrData on the WriteEvictOrEvict DBID branch" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, 0, 0, 3)
+      feedBeats(dut, 0, 7, 5)
+      dut.clock.step()
+      driveReplResp(dut, 0, CacheState.SC)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteEvictOrEvict)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.mshrTask.bits.releaseVictim.expect(true.B)
+      dut.io.mshrTask.bits.resp.expect(1.U)
+      dut.io.mshrTask.bits.txnID.expect(12.U)
       dut.io.chiTXRSP.valid.expect(false.B)
       dut.io.free(0).poke(true.B)
       dut.clock.step()
+      dut.io.msInfo(0).valid.expect(true.B)
+      dut.io.victimReleaseDone.valid.poke(true.B)
+      dut.io.victimReleaseDone.bits.poke(0.U)
       dut.clock.step()
+      dut.io.victimReleaseDone.valid.poke(false.B)
+      dut.clock.step(2)
       dut.io.msInfo(0).valid.expect(false.B)
-      dut.io.free(0).poke(false.B)
     }
   }
 
@@ -955,7 +1333,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "probe the client with SnpToClean for a client-owned CleanShared" in {
+  it should "probe the client to Shared for CPL2 CleanShared nesting" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
@@ -973,7 +1351,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrAlloc_s3.valid.poke(false.B)
       dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(false.B)
       dut.io.cchiSnoopTask.valid.expect(true.B)
-      dut.io.cchiSnoopTask.bits.chiOpcode.expect(CompactChiOpcode.Snp.SnpToClean)
+      dut.io.cchiSnoopTask.bits.chiOpcode.expect(CompactChiOpcode.Snp.SnpToShared)
     }
   }
 
@@ -1002,9 +1380,8 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.victimDataReady.bits.poke(1.U)
       dut.clock.step()
       dut.io.victimDataReady.valid.poke(false.B)
-      dut.io.chiTXREQTask.valid.expect(true.B)
-      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.WriteBackFull)
-      dut.io.chiTXREQTask.bits.mshrId.expect(1.U)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.io.mshrTask.bits.mshrId.expect(1.U)
       dut.clock.step()
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)

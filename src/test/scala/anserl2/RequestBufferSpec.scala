@@ -33,6 +33,36 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     dut.io.in.bits.wayMask.poke(((1 << p.ways) - 1).U(p.ways.W))
   }
 
+  for ((opcode, granted) <- Seq((InternalOpcode.ReadUnique, false),
+    (InternalOpcode.MakeUnique, false), (InternalOpcode.ReadShared, true))) {
+    it should s"buffer an incompatible or late prefetch merge ${opcode.litValue}/$granted" in {
+      val p = CacheParams(sets = 4, ways = 2, mshrCount = 2)
+      test(new RequestBuffer(p)) { dut =>
+        init(dut, p)
+        driveRead(dut, p)
+        dut.io.in.bits.opcode.poke(opcode)
+        dut.io.in.bits.txnID.poke(77.U)
+        dut.io.in.valid.poke(true.B)
+        dut.io.mshrInfo(0).valid.poke(true.B)
+        dut.io.mshrInfo(0).bits.isPrefetch.poke(true.B)
+        dut.io.mshrInfo(0).bits.wGrantFirst.poke(granted.B)
+        dut.io.mshrInfo(0).bits.set.poke(1.U)
+        dut.io.mshrInfo(0).bits.tag.poke("h123".U)
+        dut.io.aMergeTask.valid.expect(false.B)
+        dut.io.out.valid.expect(false.B)
+        dut.clock.step()
+        dut.io.in.valid.poke(false.B)
+        dut.clock.step(3)
+        dut.io.mshrInfo(0).valid.poke(false.B)
+        dut.clock.step()
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.txnID.expect(77.U)
+        dut.clock.step()
+        dut.io.out.valid.expect(false.B)
+      }
+    }
+  }
+
   it should "flow a conflict-free request directly when the output is ready" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
@@ -57,10 +87,13 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       dut.io.in.ready.expect(true.B)
       dut.clock.step()
       dut.io.in.valid.poke(false.B)
+      for (_ <- 0 until 8) {
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.tag.expect("h123".U)
+        dut.clock.step()
+      }
       dut.io.out.ready.poke(true.B)
-      dut.clock.step()
       dut.io.out.valid.expect(true.B)
-      dut.io.out.bits.tag.expect("h123".U)
       dut.clock.step()
       dut.io.out.valid.expect(false.B)
     }
@@ -78,6 +111,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       dut.io.in.valid.poke(true.B)
       dut.io.in.ready.expect(true.B)
       dut.io.aMergeTask.valid.expect(true.B)
+      dut.io.out.valid.expect(false.B) // merge is the sole consumer of this request
       dut.io.aMergeTask.bits.id.expect(0.U)
       dut.io.hasMergeA.expect(true.B)
     }

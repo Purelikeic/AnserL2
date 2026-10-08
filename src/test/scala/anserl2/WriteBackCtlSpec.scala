@@ -6,95 +6,183 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  it should "allocate an absolute DBID for WriteBackFull" in {
-    val c = CompactChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
+  private val c = CompactChiParams()
+  private val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32,
+    mshrCount = 2, wbbReserved = 2)
+  private def init(dut: WriteBackCtl): Unit = {
+    dut.io.alloc.valid.poke(false.B)
+    dut.io.snoopIn.valid.poke(false.B)
+    dut.io.snoopOut.ready.poke(true.B)
+    dut.io.snoopResp.valid.poke(false.B)
+    dut.io.snoopDataDone.valid.poke(false.B)
+    dut.io.dataResp.valid.poke(false.B)
+    dut.io.drainDone.valid.poke(false.B)
+    dut.io.drainTask.ready.poke(false.B)
+    dut.io.inflightWbf.poke(0.U)
+    dut.io.wbfPending.poke(false.B)
+  }
+  private def allocWbf(dut: WriteBackCtl, txn: Int, expectedId: Int): Unit = {
+    dut.io.alloc.valid.poke(true.B)
+    dut.io.alloc.bits.opcode.poke(InternalOpcode.WriteBackFull)
+    dut.io.alloc.bits.srcID.poke(3.U)
+    dut.io.alloc.bits.txnID.poke(txn.U)
+    dut.io.allocId.expect(expectedId.U)
+    dut.clock.step()
+    dut.io.alloc.valid.poke(false.B)
+  }
+  private def sendData(dut: WriteBackCtl, id: Int, snoop: Boolean): Unit = {
+    dut.io.dataResp.valid.poke(true.B)
+    dut.io.dataResp.bits.opcode.poke(if (snoop) CompactChiOpcode.Dat.SnpRespData
+      else CompactChiOpcode.Dat.CopyBackWrData)
+    dut.io.dataResp.bits.srcID.poke((if (snoop) 0 else 3).U)
+    dut.io.dataResp.bits.txnID.poke(id.U)
+    for (beat <- 0 until 2) {
+      dut.io.dataResp.bits.dataID.poke(beat.U)
+      dut.io.dataResp.bits.data.poke((0x1111 + beat).U)
+      dut.io.writeBack.valid.expect(true.B)
+      dut.io.writeBack.bits.id.expect(id.U)
+      dut.io.writeBack.bits.beatMask.expect((1 << beat).U)
+      dut.clock.step()
+    }
+    dut.io.dataResp.valid.poke(false.B)
+  }
+  it should "retain non-ECC write errors until the drain and clear them on pool reuse" in {
     test(new WriteBackCtl(c, p)) { dut =>
-      dut.io.taskIn.valid.poke(true.B)
-      dut.io.taskIn.bits.opcode.poke(InternalOpcode.WriteBackFull)
-      dut.io.taskIn.bits.srcID.poke(3.U)
-      dut.io.taskIn.bits.txnID.poke(7.U)
-      dut.io.taskOut.ready.poke(true.B)
-      dut.io.drainTask.ready.poke(true.B)
-      dut.io.drainDone.valid.poke(false.B)
-      dut.io.dataResp.valid.poke(false.B)
-      dut.io.taskOut.valid.expect(true.B)
-      dut.io.taskOut.bits.dbID.expect(2.U)
-      dut.clock.step()
-      dut.io.taskIn.valid.poke(false.B)
-
-      dut.io.dataResp.valid.poke(true.B)
-      dut.io.dataResp.bits.opcode.poke(CompactChiOpcode.Dat.CopyBackWrData)
-      dut.io.dataResp.bits.txnID.poke(2.U)
-      dut.io.dataResp.bits.dataID.poke(0.U)
-      dut.io.dataResp.bits.data.poke("h1111".U)
-      dut.io.writeBack.valid.expect(true.B)
-      dut.io.writeBack.bits.id.expect(2.U)
-      dut.io.writeBack.bits.beatMask.expect(1.U)
-      dut.clock.step()
-      dut.io.dataResp.bits.dataID.poke(1.U)
-      dut.io.dataResp.bits.data.poke("h2222".U)
-      dut.io.writeBack.valid.expect(true.B)
-      dut.io.writeBack.bits.beatMask.expect(2.U)
-      dut.clock.step()
-      dut.io.dataResp.valid.poke(false.B)
-      dut.io.drainTask.valid.expect(true.B)
-      dut.io.drainTask.bits.drainWriteBack.expect(true.B)
-      dut.io.drainTask.bits.writeBackId.expect(2.U)
+      init(dut)
+      for (error <- Seq(3, 2, 0)) {
+        allocWbf(dut, 7, 2)
+        dut.io.dataResp.bits.respErr.poke(error.U)
+        sendData(dut, 2, snoop = false)
+        for (_ <- 0 until 5) {
+          dut.io.drainTask.valid.expect(true.B)
+          dut.io.drainTask.bits.denied.expect((error == 3).B)
+          dut.io.drainTask.bits.corrupt.expect((error == 2 || error == 3).B)
+          dut.io.freeCount.expect(1.U)
+          dut.clock.step()
+        }
+        dut.io.drainTask.ready.poke(true.B)
+        dut.clock.step()
+        dut.io.drainTask.ready.poke(false.B)
+        dut.io.drainDone.valid.poke(true.B)
+        dut.io.drainDone.bits.poke(2.U)
+        dut.clock.step()
+        dut.io.drainDone.valid.poke(false.B)
+        dut.io.freeCount.expect(2.U)
+      }
     }
   }
 
-  it should "reuse a released slot for a same-cycle allocation" in {
-    val c = CompactChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
+  it should "reserve an absolute WBF DBID until its completed drain" in {
     test(new WriteBackCtl(c, p)) { dut =>
-      dut.io.taskIn.valid.poke(true.B)
-      dut.io.taskIn.bits.opcode.poke(InternalOpcode.WriteBackFull)
-      dut.io.taskIn.bits.srcID.poke(3.U)
-      dut.io.taskIn.bits.txnID.poke(7.U)
-      dut.io.taskOut.ready.poke(true.B)
-      dut.io.drainTask.ready.poke(true.B)
-      dut.io.drainDone.valid.poke(false.B)
-      dut.io.dataResp.valid.poke(false.B)
-      dut.io.taskOut.bits.dbID.expect(2.U)
-      dut.clock.step()
-      // complete the first writeback: both beats, then the drain
-      dut.io.taskIn.valid.poke(false.B)
-      dut.io.dataResp.valid.poke(true.B)
-      dut.io.dataResp.bits.opcode.poke(CompactChiOpcode.Dat.CopyBackWrData)
-      dut.io.dataResp.bits.txnID.poke(2.U)
-      dut.io.dataResp.bits.dataID.poke(0.U)
-      dut.clock.step()
-      dut.io.dataResp.bits.dataID.poke(1.U)
-      dut.clock.step()
-      dut.io.dataResp.valid.poke(false.B)
+      init(dut)
+      allocWbf(dut, 7, 2)
+      dut.io.freeCount.expect(1.U)
+      sendData(dut, 2, snoop = false)
       dut.io.drainTask.valid.expect(true.B)
-      dut.clock.step() // drain task fires
-      // the drain completes in the same cycle a new WriteBackFull arrives
-      dut.io.dataResp.valid.poke(true.B)
-      dut.io.dataResp.bits.opcode.poke(CompactChiOpcode.Dat.CopyBackWrData)
-      dut.io.dataResp.bits.txnID.poke(2.U)
-      dut.io.dataResp.bits.dataID.poke(0.U)
+      dut.io.drainTask.bits.writeBackId.expect(2.U)
+      dut.clock.step(4)
+      dut.io.drainTask.bits.writeBackId.expect(2.U)
+      dut.io.drainTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.freeCount.expect(1.U)
       dut.io.drainDone.valid.poke(true.B)
       dut.io.drainDone.bits.poke(2.U)
-      dut.io.taskIn.valid.poke(true.B)
-      dut.io.taskIn.bits.opcode.poke(InternalOpcode.WriteBackFull)
-      dut.io.taskIn.bits.srcID.poke(4.U)
-      dut.io.taskIn.bits.txnID.poke(8.U)
-      // allocation wins: the same slot is handed out immediately
-      dut.io.taskOut.valid.expect(true.B)
-      dut.io.taskOut.bits.dbID.expect(2.U)
       dut.clock.step()
       dut.io.drainDone.valid.poke(false.B)
-      dut.io.taskIn.valid.poke(false.B)
-      dut.io.dataResp.valid.poke(false.B)
-      // the old reservation did not clobber the new one
-      dut.io.dataResp.valid.poke(true.B)
-      dut.io.dataResp.bits.txnID.poke(2.U)
-      dut.io.dataResp.bits.dataID.poke(0.U)
-      dut.io.writeBack.valid.expect(true.B)
-      dut.io.writeBack.bits.id.expect(2.U)
+      dut.io.freeCount.expect(2.U)
+    }
+  }
+  it should "reuse every pool slot with allocation winning over release" in {
+    test(new WriteBackCtl(c, p)) { dut =>
+      init(dut)
+      allocWbf(dut, 7, 2)
+      allocWbf(dut, 8, 3)
+      dut.io.freeCount.expect(0.U)
+      for (id <- Seq(3, 2)) {
+        sendData(dut, id, snoop = false)
+        dut.io.drainTask.ready.poke(true.B)
+        dut.io.drainTask.bits.writeBackId.expect(id.U)
+        dut.clock.step()
+        dut.io.drainTask.ready.poke(false.B)
+        dut.io.drainDone.valid.poke(true.B)
+        dut.io.drainDone.bits.poke(id.U)
+        dut.io.alloc.valid.poke(true.B)
+        dut.io.alloc.bits.opcode.poke(InternalOpcode.WriteBackFull)
+        dut.io.alloc.bits.srcID.poke(3.U)
+        dut.io.alloc.bits.txnID.poke((id + 10).U)
+        dut.io.allocId.expect(id.U)
+        dut.clock.step()
+        dut.io.drainDone.valid.poke(false.B)
+        dut.io.alloc.valid.poke(false.B)
+        dut.io.freeCount.expect(0.U)
+        dut.io.drainTask.valid.expect(false.B)
+      }
+    }
+  }
+  it should "keep Snoop data reserved until MainPipe captures it" in {
+    test(new WriteBackCtl(c, p)) { dut =>
+      init(dut)
+      dut.io.snoopIn.valid.poke(true.B)
+      dut.io.snoopIn.bits.snoopTxnID.poke(1.U)
+      dut.io.snoopIn.bits.targetID.poke(0.U)
+      dut.io.snoopIn.bits.chiOpcode.poke(CompactChiOpcode.Snp.SnpToInvalid)
+      dut.io.snoopIn.bits.address.poke("h100".U)
+      dut.io.snoopAlloc.valid.expect(true.B)
+      dut.io.snoopAlloc.bits.owner.expect(1.U)
+      dut.io.snoopAlloc.bits.dataId.expect(2.U)
       dut.clock.step()
+      dut.io.snoopIn.valid.poke(false.B)
+      dut.io.snoopOut.bits.snoopTxnID.expect(2.U)
+      dut.clock.step()
+      sendData(dut, 2, snoop = true)
+      dut.io.freeCount.expect(1.U)
+      dut.io.drainTask.valid.expect(false.B)
+      dut.clock.step(4)
+      dut.io.freeCount.expect(1.U)
+      dut.io.snoopDataDone.valid.poke(true.B)
+      dut.io.snoopDataDone.bits.poke(2.U)
+      allocWbf(dut, 7, 2)
+      dut.io.snoopDataDone.valid.poke(false.B)
+      dut.io.freeCount.expect(1.U)
+      sendData(dut, 2, snoop = false)
+      dut.io.drainTask.valid.expect(true.B)
+    }
+  }
+  it should "allocate unique IDs to simultaneous Snoop and WBF contexts" in {
+    test(new WriteBackCtl(c, p)) { dut =>
+      init(dut)
+      dut.io.snoopIn.valid.poke(true.B)
+      dut.io.snoopIn.bits.snoopTxnID.poke(1.U)
+      dut.io.snoopIn.bits.targetID.poke(0.U)
+      dut.io.alloc.valid.poke(true.B)
+      dut.io.alloc.bits.opcode.poke(InternalOpcode.WriteBackFull)
+      dut.io.alloc.bits.srcID.poke(3.U)
+      dut.io.snoopAlloc.bits.dataId.expect(2.U)
+      dut.io.allocId.expect(3.U)
+      dut.clock.step()
+      dut.io.alloc.valid.poke(false.B)
+      dut.io.snoopIn.valid.poke(false.B)
+      dut.io.freeCount.expect(0.U)
+      dut.io.snoopResp.valid.poke(true.B)
+      dut.io.snoopResp.bits.txnID.poke(2.U)
+      dut.io.snoopResp.bits.srcID.poke(0.U)
+      dut.io.snoopRespToMSHR.valid.expect(true.B)
+      dut.io.snoopRespToMSHR.bits.txnID.expect(1.U)
+      dut.clock.step()
+      dut.io.snoopResp.valid.poke(false.B)
+      dut.io.freeCount.expect(1.U)
+      dut.io.info(1).valid.expect(true.B)
+    }
+  }
+  it should "reserve headroom for accepted and waiting WBF tasks" in {
+    test(new WriteBackCtl(c, p)) { dut =>
+      init(dut)
+      dut.io.snoopIn.valid.poke(true.B)
+      dut.io.inflightWbf.poke(1.U)
+      dut.io.wbfPending.poke(true.B)
+      dut.io.snoopIn.ready.expect(false.B)
+      dut.io.wbfPending.poke(false.B)
+      dut.io.snoopIn.ready.expect(true.B)
     }
   }
 }

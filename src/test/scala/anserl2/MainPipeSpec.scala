@@ -11,6 +11,8 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.dirResp_s3.valid.poke(false.B)
     dut.io.replResp_s3.valid.poke(false.B)
     dut.io.mshrAllocPtr.poke(0.U)
+    dut.io.writeBackAllocId.poke(p.mshrCount.U)
+    dut.io.nestedwbDataValid.poke(false.B)
     dut.io.refillBufResp_s3.valid.poke(false.B)
     for (beat <- 0 until p.beatCount) {
       dut.io.refillBufResp_s3.bits.data(beat).poke(0.U)
@@ -21,6 +23,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
     dut.io.cchiTXRSPTask.ready.poke(true.B)
     dut.io.cchiTXDATTask.ready.poke(true.B)
+    dut.io.chiTXREQTask.ready.poke(true.B)
     dut.io.chiTXRSPTask.ready.poke(true.B)
     dut.io.chiTXDATTask.ready.poke(true.B)
     dut.io.chiDCTTask.ready.poke(true.B)
@@ -36,6 +39,370 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.dirResp_s3.bits.set.poke(1.U)
     dut.io.dirResp_s3.bits.way.poke(1.U)
     dut.io.dirResp_s3.bits.error.poke(false.B)
+  }
+
+  it should "retain dirty responsibility when a local ReadShared gets a clean copy" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.ReadShared, hit = true)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.UD)
+      dut.io.metaWReq.bits.meta.clientState.expect(1.U)
+    }
+  }
+
+  it should "allocate a MakeUnique tag without accessing old target data" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.MakeUnique)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.tag.poke(123.U)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.way.poke(1.U)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.I)
+      dut.io.tagWReq.valid.expect(true.B)
+      dut.io.tagWReq.bits.tag.expect(123.U)
+      dut.io.tagWReq.bits.way.expect(1.U)
+      dut.io.metaWReq.bits.meta.client.expect(true.B)
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+    }
+  }
+
+  it should "install a dirty hit upgrade from granted data" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.dirHit.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refillDirty.poke(true.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.way.poke(1.U)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.SC)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.refillBufResp_s3.bits.data(0).poke(123.U)
+      dut.io.dsReq_s3.bits.wen.expect(true.B)
+      dut.io.dsWdata_s3.data(0).expect(123.U)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.UD)
+      dut.io.cchiTXDATTask.bits.data.data(0).expect(123.U)
+    }
+  }
+
+  it should "retain captured victim data when an older response stalls s5" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.cchiTXRSPTask.ready.poke(false.B)
+      drive(dut, InternalOpcode.Evict, hit = false)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.mshrId.poke(3.U)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.replResp_s3.bits.meta.client.poke(false.B)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.refillBufResp_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.dsRdata_s5.data(0).poke(123.U)
+      dut.io.dsRdata_s5.data(1).poke(456.U)
+      dut.clock.step()
+      dut.io.dsRdata_s5.data(0).poke(999.U)
+      dut.io.dsRdata_s5.data(1).poke(999.U)
+      dut.clock.step(3)
+      dut.io.cchiTXRSPTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.victimWrite.valid.expect(true.B)
+      dut.io.victimWrite.bits.id.expect(3.U)
+      dut.io.victimWrite.bits.data.data(0).expect(123.U)
+      dut.io.victimWrite.bits.data.data(1).expect(456.U)
+    }
+  }
+
+  it should "retain the first victim request through the reserved downstream queue entrance" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.chiTXREQTask.ready.poke(false.B)
+      drive(dut, InternalOpcode.ReadShared, hit = true)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.requestVictim.poke(true.B)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamOpcode.WriteBackFull)
+      dut.io.taskFromArb_s2.bits.txnID.poke(3.U)
+      dut.io.taskFromArb_s2.bits.memAttr.poke(13.U)
+      dut.io.taskFromArb_s2.bits.txTarget.poke((1 << TxTarget.ChiReq).U)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+      dut.io.statusVecToTX(0).bits.needsCompAck.expect(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      for (_ <- 0 until 6) {
+        dut.io.chiTXREQTask.valid.expect(true.B)
+        dut.io.chiTXREQTask.bits.txnID.expect(3.U)
+        dut.io.chiTXREQTask.bits.memAttr.expect(13.U)
+        dut.clock.step()
+      }
+      dut.io.chiTXREQTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.chiTXREQTask.valid.expect(false.B)
+    }
+  }
+
+  it should "preserve the existing client alias on a ReadOnce probe replay" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.ReadOnce, hit = true)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.alias.poke(false.B)
+      dut.io.dirResp_s3.bits.meta.alias.poke(true.B)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.SC)
+      dut.io.dirResp_s3.bits.meta.client.poke(true.B)
+      dut.io.metaWReq.valid.expect(true.B)
+      dut.io.metaWReq.bits.meta.alias.expect(true.B)
+    }
+  }
+
+  it should "source refill data error only from the new refill transaction" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.dirHit.poke(true.B)
+      dut.io.taskFromArb_s2.bits.useMetaSnapshot.poke(true.B)
+      dut.io.taskFromArb_s2.bits.meta.state.poke(CacheState.SC.litValue.U)
+      dut.io.taskFromArb_s2.bits.meta.dataErr.poke(true.B)
+      dut.io.taskFromArb_s2.bits.corrupt.poke(false.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.way.poke(1.U)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.I)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.refillBufResp_s3.bits.data(0).poke("h1111".U)
+      dut.io.refillBufResp_s3.bits.data(1).poke("h2222".U)
+
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.task.corrupt.expect(false.B)
+      dut.io.metaWReq.valid.expect(true.B)
+      dut.io.metaWReq.bits.meta.dataErr.expect(false.B)
+    }
+  }
+
+  it should "replace an old cached error when probe replay uses fresh WBB data" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadOnce)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.useMetaSnapshot.poke(true.B)
+      dut.io.taskFromArb_s2.bits.dirHit.poke(true.B)
+      dut.io.taskFromArb_s2.bits.replaceData.poke(true.B)
+      dut.io.taskFromArb_s2.bits.meta.state.poke(CacheState.SC.litValue.U)
+      dut.io.taskFromArb_s2.bits.meta.dataErr.poke(true.B)
+      dut.io.taskFromArb_s2.bits.corrupt.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.writeBackBufResp_s3.bits.data(0).poke("h3333".U)
+      dut.io.writeBackBufResp_s3.bits.data(1).poke("h4444".U)
+
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.task.corrupt.expect(false.B)
+      dut.io.cchiTXDATTask.bits.data.data(0).expect("h3333".U)
+      dut.io.metaWReq.valid.expect(true.B)
+      dut.io.metaWReq.bits.meta.dataErr.expect(false.B)
+    }
+  }
+
+  it should "commit dirty client metadata on Once and Query probe replays" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      for (opcode <- Seq(DownstreamSnoopOpcode.SnpOnce, DownstreamSnoopOpcode.SnpQuery)) {
+        dut.io.taskFromArb_s2.valid.poke(true.B)
+        dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Snp)
+        dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.Snoop)
+        dut.io.taskFromArb_s2.bits.chiOpcode.poke(opcode)
+        dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+        dut.io.taskFromArb_s2.bits.useMetaSnapshot.poke(true.B)
+        dut.io.taskFromArb_s2.bits.dirHit.poke(true.B)
+        dut.io.taskFromArb_s2.bits.meta.state.poke(CacheState.UD.litValue.U)
+        dut.io.taskFromArb_s2.bits.meta.client.poke(true.B)
+        dut.io.taskFromArb_s2.bits.meta.clientState.poke(2.U)
+        dut.io.taskFromArb_s2.bits.retToSrc.poke(false.B)
+        dut.io.taskFromArb_s2.bits.snpHitRelease.poke(false.B)
+        dut.io.metaWReq.valid.expect(true.B)
+        dut.io.metaWReq.bits.meta.state.expect(CacheState.UD)
+        dut.io.metaWReq.bits.meta.client.expect(true.B)
+        dut.io.metaWReq.bits.meta.clientState.expect(2.U)
+      }
+    }
+  }
+
+  it should "drop NDERR writeback data while completing the reservation drain" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.WriteBackFull)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.drainWriteBack.poke(true.B)
+      dut.io.taskFromArb_s2.bits.writeBackId.poke(16.U)
+      dut.io.taskFromArb_s2.bits.denied.poke(true.B)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.tagWReq.valid.expect(false.B)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.I)
+      dut.io.writeBackDrainDone.valid.expect(true.B)
+      dut.io.writeBackDrainDone.bits.expect(16.U)
+    }
+  }
+
+  it should "route internal Flush for every coherence state without external completions" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      for (state <- Seq(CacheState.I, CacheState.SC, CacheState.UC, CacheState.UD)) {
+        drive(dut, InternalOpcode.CleanInvalid, hit = state != CacheState.I)
+        dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+        dut.io.taskFromArb_s2.bits.cmoAll.poke(true.B)
+        dut.io.taskFromArb_s2.bits.mshrTask.poke(false.B)
+        dut.io.dirResp_s3.bits.meta.state.poke(state)
+        dut.io.dirResp_s3.bits.meta.client.poke(false.B)
+        dut.io.mshrAlloc_s3.valid.expect((state != CacheState.I).B)
+        dut.io.cchiTXRSPTask.valid.expect(false.B)
+        dut.io.cmoLineDone.expect((state == CacheState.I).B)
+        dut.io.dsReq_s3.valid.expect((state == CacheState.UD).B)
+        dut.clock.step()
+        dut.io.taskFromArb_s2.valid.poke(false.B)
+        dut.io.dirResp_s3.valid.poke(false.B)
+        dut.clock.step(4)
+        if (state != CacheState.I) {
+          dut.io.taskFromArb_s2.valid.poke(true.B)
+          dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+          dut.io.taskFromArb_s2.bits.useMetaSnapshot.poke(true.B)
+          dut.io.taskFromArb_s2.bits.dirHit.poke(true.B)
+          dut.io.taskFromArb_s2.bits.meta.state.poke(state.litValue.U)
+          dut.io.cchiTXRSPTask.valid.expect(false.B)
+          dut.io.cmoLineDone.expect(true.B)
+          dut.io.metaWReq.bits.meta.state.expect(CacheState.I)
+          dut.io.mshrDone.valid.expect(true.B)
+          dut.clock.step()
+          dut.io.taskFromArb_s2.valid.poke(false.B)
+          dut.io.taskFromArb_s2.bits.useMetaSnapshot.poke(false.B)
+          dut.clock.step(3)
+        }
+      }
+    }
+  }
+
+  it should "retain every completion when s3 s4 and s5 claim the single port together" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 4)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.cchiTXRSPTask.ready.poke(false.B)
+      dut.io.cchiTXDATTask.ready.poke(false.B)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      val task = dut.io.taskFromArb_s2.bits
+      task.channel.poke(TaskChannel.Req)
+      task.opcode.poke(InternalOpcode.CleanInvalid)
+      task.mshrTask.poke(true.B)
+      task.mshrId.poke(0.U)
+      task.useMetaSnapshot.poke(true.B)
+      task.dirHit.poke(false.B)
+      dut.clock.step() // CMO completion retained in s4
+      task.opcode.poke(InternalOpcode.ReadShared)
+      task.mshrId.poke(1.U)
+      task.refill.poke(true.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.I)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.clock.step() // CMO in s5, data response in s4
+      task.channel.poke(TaskChannel.Snp)
+      task.opcode.poke(InternalOpcode.Snoop)
+      task.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
+      task.mshrId.poke(2.U)
+      task.refill.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.refillBufResp_s3.valid.poke(false.B)
+      dut.io.cchiTXRSPTask.ready.poke(true.B)
+      dut.io.cchiTXDATTask.ready.poke(true.B)
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.chiTXRSPTask.valid.expect(true.B)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.io.mshrDone.bits.expect(0.U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      for (id <- Seq(1, 2)) {
+        dut.io.cchiTXRSPTask.valid.expect(false.B)
+        dut.io.cchiTXDATTask.valid.expect(false.B)
+        dut.io.chiTXRSPTask.valid.expect(false.B)
+        dut.io.mshrDone.valid.expect(true.B)
+        dut.io.mshrDone.bits.expect(id.U)
+        dut.clock.step()
+      }
+      dut.io.mshrDone.valid.expect(false.B)
+      dut.clock.step(3)
+      dut.io.mshrDone.valid.expect(false.B)
+    }
+  }
+
+  it should "retire an s4 completion without waiting for an unrelated stalled s5 response" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 4)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.cchiTXDATTask.ready.poke(false.B)
+      drive(dut, InternalOpcode.ReadOnce, hit = true)
+      dut.clock.step()
+      val task = dut.io.taskFromArb_s2.bits
+      task.opcode.poke(InternalOpcode.CleanInvalid)
+      task.mshrTask.poke(true.B)
+      task.useMetaSnapshot.poke(true.B)
+      task.dirHit.poke(false.B)
+      task.mshrId.poke(0.U)
+      dut.io.cchiTXRSPTask.ready.poke(false.B)
+      dut.clock.step() // old DAT stalled in s5; CMO completion held in s4
+      task.mshrId.poke(1.U)
+      dut.io.cchiTXRSPTask.ready.poke(true.B)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.io.mshrDone.bits.expect(0.U)
+      dut.clock.step() // retired s4 accepts the new held CMO
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.io.mshrDone.bits.expect(1.U)
+      dut.clock.step()
+      dut.io.mshrDone.valid.expect(false.B)
+      dut.io.cchiTXDATTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+    }
   }
 
   it should "allocate an MSHR for a miss" in {
@@ -184,7 +551,8 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.replResp_s3.valid.poke(true.B)
       dut.io.replResp_s3.bits.meta.state.poke(CacheState.SC)
       dut.io.refillBufResp_s3.valid.poke(true.B)
-      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.dsReq_s3.valid.expect(true.B) // WriteEvictOrEvict may request clean data
+      dut.io.dsReq_s3.bits.wen.expect(false.B)
       dut.io.cchiTXDATTask.valid.expect(false.B)
       dut.io.metaWReq.valid.expect(false.B)
       dut.io.mshrDone.valid.expect(false.B)
@@ -261,9 +629,19 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.dirResp_s3.bits.meta.client.poke(false.B)
       dut.io.dsRdata_s5.data(0).poke("h1111".U)
       dut.io.dsRdata_s5.data(1).poke("h2222".U)
+      dut.io.mshrAlloc_s3.valid.expect(true.B) // CPL2 allocates DCT context even without an L1 client
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.useMetaSnapshot.poke(true.B)
+      dut.io.taskFromArb_s2.bits.dirHit.poke(true.B)
+      dut.io.taskFromArb_s2.bits.meta.state.poke(3.U)
+      dut.io.taskFromArb_s2.bits.meta.client.poke(false.B)
+      dut.io.mshrAlloc_s3.valid.expect(false.B)
+      dut.io.dsReq_s3.valid.expect(true.B)
       dut.clock.step()
       dut.io.taskFromArb_s2.valid.poke(false.B)
-      dut.io.dirResp_s3.valid.poke(false.B)
       dut.clock.step()
       dut.io.chiTXDATTask.valid.expect(true.B)
       dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.SnpRespDataFwded)
@@ -294,12 +672,12 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.metaWReq.valid.expect(true.B)
       dut.io.metaWReq.bits.meta.state.expect(CacheState.I)
       dut.io.mshrDone.valid.expect(true.B)
-      // CleanInvalid removes the line, but a replayed CleanShared that
-      // finished its writeback keeps the line shareable
+      // CleanShared retains the original unique permission after cleaning,
+      // as CPL2's compensating Meta write does.
       dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.CleanShared)
       dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UD)
       dut.io.cchiTXRSPTask.bits.opcode.expect(InternalOpcode.CleanShared)
-      dut.io.metaWReq.bits.meta.state.expect(CacheState.SC)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.UC)
     }
   }
 
@@ -427,6 +805,69 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "copy Snoop pool data into its MSHR destination without another response" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.nestedwbDataValid.poke(true.B)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.copySnoopData.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.CleanInvalid)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.tag.poke("h55".U)
+      dut.io.taskFromArb_s2.bits.writeBackId.poke(p.mshrCount.U)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.writeBackBufResp_s3.bits.data(0).poke("haaaa".U)
+      dut.io.writeBackBufResp_s3.bits.data(1).poke("hbbbb".U)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.cchiTXRSPTask.valid.expect(false.B)
+      dut.io.cchiTXDATTask.valid.expect(false.B)
+      dut.io.chiTXDATTask.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+      dut.io.nestedwb.valid.expect(true.B)
+      dut.io.nestedwb.bits.cSetDirty.expect(true.B)
+      dut.io.nestedwb.bits.tag.expect("h55".U)
+      dut.io.nestedwbData.data(0).expect("haaaa".U)
+      dut.io.nestedwbData.data(1).expect("hbbbb".U)
+      dut.io.snoopDataDone.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(false.B)
+      dut.io.nestedwb.valid.expect(false.B)
+      dut.io.snoopDataDone.valid.expect(false.B)
+    }
+  }
+
+  it should "consume a victim snapshot for a nested Snoop without touching DataStorage" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Snp)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.Snoop)
+      dut.io.taskFromArb_s2.bits.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.taskFromArb_s2.bits.snpHitRelease.poke(true.B)
+      dut.io.taskFromArb_s2.bits.snpHitReleaseWithData.poke(true.B)
+      dut.io.taskFromArb_s2.bits.snpHitReleaseMeta.state.poke(3.U)
+      dut.io.taskFromArb_s2.bits.snpHitReleaseMeta.client.poke(false.B)
+      dut.io.taskFromArb_s2.bits.snpHitReleaseToClean.poke(false.B)
+      dut.io.writeBackBufResp_s3.valid.poke(true.B)
+      dut.io.writeBackBufResp_s3.bits.data(0).poke("hcccc".U)
+      dut.io.writeBackBufResp_s3.bits.data(1).poke("hdddd".U)
+      dut.io.dirResp_s3.valid.poke(true.B)
+      dut.io.dirResp_s3.bits.hit.poke(false.B) // live directory is not the saved victim
+      dut.io.mshrAlloc_s3.valid.expect(false.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.chiTXDATTask.valid.expect(true.B)
+      dut.io.chiTXDATTask.bits.data.data(0).expect("hcccc".U)
+      dut.io.chiTXDATTask.bits.data.data(1).expect("hdddd".U)
+      dut.io.nestedwb.bits.bInvDirty.expect(true.B)
+      dut.io.snoopDataDone.valid.expect(false.B) // this is an MSHR-owned slot, not a pool slot
+    }
+  }
+
   it should "hold an upstream response through two not-ready cycles" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
@@ -452,6 +893,63 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.clock.step()
       dut.io.cchiTXRSPTask.valid.expect(false.B)
       fires shouldBe 1
+    }
+  }
+
+  it should "hold an s5 response for eight stalled cycles and fire exactly once" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.cchiTXRSPTask.ready.poke(false.B)
+      drive(dut, InternalOpcode.Evict, hit = false)
+      dut.io.taskFromArb_s2.bits.txnID.poke(17.U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      for (_ <- 0 until 8) {
+        dut.io.cchiTXRSPTask.valid.expect(true.B)
+        dut.io.cchiTXRSPTask.bits.txnID.expect(17.U)
+        dut.clock.step()
+      }
+      dut.io.cchiTXRSPTask.ready.poke(true.B)
+      dut.io.cchiTXRSPTask.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.cchiTXRSPTask.valid.expect(false.B)
+      dut.clock.step(3)
+      dut.io.cchiTXRSPTask.valid.expect(false.B)
+    }
+  }
+
+  it should "capture DataStorage data and error once during an s5 stall" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.cchiTXDATTask.ready.poke(false.B)
+      drive(dut, InternalOpcode.ReadOnce, hit = true)
+      dut.io.taskFromArb_s2.bits.txnID.poke(18.U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.dsRdata_s5.data(0).poke("h1111".U)
+      dut.io.dsRdata_s5.data(1).poke("h2222".U)
+      dut.io.dsError_s5.poke(true.B)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.dsRdata_s5.data(0).poke("hdead".U)
+      dut.io.dsRdata_s5.data(1).poke("hbeef".U)
+      dut.io.dsError_s5.poke(false.B)
+      for (_ <- 0 until 8) {
+        dut.io.cchiTXDATTask.valid.expect(true.B)
+        dut.io.cchiTXDATTask.bits.task.txnID.expect(18.U)
+        dut.io.cchiTXDATTask.bits.task.corrupt.expect(true.B)
+        dut.io.cchiTXDATTask.bits.data.data(0).expect("h1111".U)
+        dut.io.cchiTXDATTask.bits.data.data(1).expect("h2222".U)
+        dut.clock.step()
+      }
+      dut.io.cchiTXDATTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.cchiTXDATTask.valid.expect(false.B)
     }
   }
 
@@ -494,7 +992,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
-  it should "hold Home and DCT together until both queues accept" in {
+  it should "complete Home and DCT exactly once under independent backpressure" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
@@ -519,23 +1017,29 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.writeBackBufResp_s3.valid.poke(true.B)
       dut.io.writeBackBufResp_s3.bits.data(0).poke("h1111".U)
       dut.io.writeBackBufResp_s3.bits.data(1).poke("h2222".U)
-      // DCT queue is not ready: the pair is held, neither half is offered
-      dut.io.chiTXDATTask.valid.expect(false.B)
-      dut.io.chiDCTTask.valid.expect(false.B)
+      // Home can commit while DCT is stalled. Both producers offer stable
+      // valid independently of the other consumer's ready signal.
+      dut.io.chiTXDATTask.valid.expect(true.B)
+      dut.io.chiDCTTask.valid.expect(true.B)
+      dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.SnpRespDataFwded)
       dut.io.statusVecToTX(0).bits.txTarget.expect(
         ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat) | (1 << TxTarget.Dct)).U)
-      dut.io.chiTXDATTask.ready.poke(true.B)
-      dut.clock.step()
+      dut.clock.step() // Home fires once
       dut.io.taskFromArb_s2.valid.poke(false.B)
       dut.io.dirResp_s3.valid.poke(false.B)
       dut.io.writeBackBufResp_s3.valid.poke(false.B)
-      dut.io.chiTXDATTask.valid.expect(false.B)
-      dut.io.chiDCTTask.valid.expect(false.B)
+      for (cycle <- 0 until 8) {
+        dut.io.chiTXDATTask.ready.poke((cycle % 2 == 0).B)
+        dut.io.chiTXDATTask.valid.expect(false.B)
+        dut.io.chiDCTTask.valid.expect(true.B)
+        dut.io.chiDCTTask.bits.task.tgtID.expect(9.U)
+        dut.io.chiDCTTask.bits.task.txnID.expect(10.U)
+        dut.io.chiDCTTask.bits.task.resp.expect(1.U)
+        dut.io.chiDCTTask.bits.data.data(1).expect("h2222".U)
+        dut.io.mshrDone.valid.expect(false.B)
+        dut.clock.step()
+      }
       dut.io.chiDCTTask.ready.poke(true.B)
-      // both fire in the same cycle at s4
-      dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.SnpRespDataFwded)
-      dut.io.chiDCTTask.bits.task.tgtID.expect(9.U)
-      dut.io.chiDCTTask.bits.task.txnID.expect(10.U)
       dut.io.mshrDone.valid.expect(true.B)
       dut.clock.step()
       dut.io.chiTXDATTask.valid.expect(false.B)

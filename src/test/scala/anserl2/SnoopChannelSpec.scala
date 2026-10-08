@@ -60,8 +60,8 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.task.valid.expect(true.B)
       // a live WriteBackFull context owns this exact line: hold the Snoop
       dut.io.wbbInfo(0).valid.poke(true.B)
-      dut.io.wbbInfo(0).bits.set.poke(((lineAddr >> 6) & 0x3).U)
-      dut.io.wbbInfo(0).bits.tag.poke((lineAddr >> 8).U)
+      dut.io.wbbInfo(0).bits.set.poke(p.setOf(lineAddr).U)
+      dut.io.wbbInfo(0).bits.tag.poke(p.tagOf(lineAddr).U)
       dut.io.task.valid.expect(false.B)
       dut.clock.step()
       dut.io.task.valid.expect(false.B)
@@ -69,6 +69,53 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.wbbInfo(0).valid.poke(false.B)
       dut.io.task.valid.expect(true.B)
       dut.io.task.bits.txnID.expect(9.U)
+    }
+  }
+
+  it should "nest against a dirty victim and hold its snapshot under backpressure" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new CHIRXSNP(ChiParams(), p)) { dut =>
+      dut.io.snp.valid.poke(false.B)
+      dut.io.task.ready.poke(false.B)
+      for (i <- 0 until p.mshrCount) dut.io.msInfo(i).valid.poke(false.B)
+      for (i <- 0 until p.wbbReserved) dut.io.wbbInfo(i).valid.poke(false.B)
+      val info = dut.io.msInfo(1)
+      info.valid.poke(true.B)
+      info.bits.set.poke(0.U)
+      info.bits.tag.poke(3.U)
+      info.bits.metaTag.poke("h55".U)
+      info.bits.meta.state.poke(CacheState.UD)
+      info.bits.dirHit.poke(false.B)
+      info.bits.wReplResp.poke(true.B)
+      info.bits.wRsnoopAckLast.poke(true.B)
+      info.bits.wReleaseAck.poke(false.B)
+      info.bits.sCmoResp.poke(true.B)
+      info.bits.replaceData.poke(true.B)
+      info.bits.way.poke(1.U)
+      dut.clock.step()
+      dut.io.snp.valid.poke(true.B)
+      dut.io.snp.bits.addr.poke(((BigInt(0x55) << 10) >> 3).U)
+      dut.io.snp.bits.opcode.poke(DownstreamSnoopOpcode.SnpShared)
+      dut.io.snp.bits.txnID.poke(9.U)
+      dut.clock.step()
+      dut.io.snp.valid.poke(false.B)
+      dut.io.task.valid.expect(true.B)
+      dut.io.task.bits.snpHitRelease.expect(true.B)
+      dut.io.task.bits.snpHitReleaseIdx.expect(1.U)
+      dut.io.task.bits.snpHitReleaseWithData.expect(true.B)
+      dut.io.nestedPending.valid.expect(true.B)
+      dut.clock.step() // snapshot is now held
+      info.bits.meta.state.poke(CacheState.SC)
+      info.bits.replaceData.poke(false.B)
+      for (_ <- 0 until 4) {
+        dut.io.task.valid.expect(true.B)
+        dut.io.task.bits.snpHitReleaseMeta.state.expect(3.U)
+        dut.io.task.bits.snpHitReleaseWithData.expect(true.B)
+        dut.clock.step()
+      }
+      dut.io.task.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.task.valid.expect(false.B)
     }
   }
 

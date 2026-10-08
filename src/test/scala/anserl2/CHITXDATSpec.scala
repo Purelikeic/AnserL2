@@ -6,6 +6,48 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  it should "preserve full DAT opcodes and mask invalid copyback data" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val d = ChiParams()
+    test(new CHITXDAT(d, p)) { dut =>
+      dut.io.l2NodeId.poke(5.U)
+      dut.io.task.valid.poke(false.B)
+      dut.io.dat.ready.poke(true.B)
+      for ((op, resp) <- Seq(
+        (DownstreamDataOpcode.CopyBackWrData, 0),
+        (DownstreamDataOpcode.CopyBackWrData, 7),
+        (DownstreamDataOpcode.CompData, 1),
+        (DownstreamDataOpcode.SnpRespData, 5),
+        (DownstreamDataOpcode.SnpRespDataFwded, 5))) {
+        dut.io.task.valid.poke(true.B)
+        dut.io.task.bits.task.chiOpcode.poke(op)
+        dut.io.task.bits.task.resp.poke(resp.U)
+        dut.io.task.bits.task.fwdState.poke(1.U)
+        dut.io.task.bits.task.off.poke(0.U)
+        dut.io.task.bits.data.data(0).poke("haaaa".U)
+        dut.io.task.bits.data.data(1).poke("hbbbb".U)
+        dut.clock.step()
+        dut.io.task.valid.poke(false.B)
+        dut.io.dat.ready.poke(false.B)
+        for (_ <- 0 until 3) {
+          dut.io.dat.valid.expect(true.B)
+          dut.io.dat.bits.opcode.expect(op)
+          dut.io.dat.bits.fwdState.expect(1.U)
+          dut.io.dat.bits.dataID.expect(0.U)
+          dut.io.dat.bits.byteEnable.expect(
+            (if (op.litValue == DownstreamDataOpcode.CopyBackWrData.litValue && resp == 0)
+              BigInt(0) else (BigInt(1) << 32) - 1).U)
+          dut.clock.step()
+        }
+        dut.io.dat.ready.poke(true.B)
+        dut.clock.step()
+        dut.io.dat.bits.dataID.expect(2.U)
+        dut.io.dat.bits.opcode.expect(op)
+        dut.clock.step()
+        dut.io.dat.valid.expect(false.B)
+      }
+    }
+  }
   it should "serialize downstream data with stable backpressure behavior" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     val d = ChiParams()
@@ -14,7 +56,8 @@ class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.task.valid.poke(true.B)
       dut.io.task.bits.task.tgtID.poke(9.U)
       dut.io.task.bits.task.txnID.poke(4.U)
-      dut.io.task.bits.task.chiOpcode.poke(0.U)
+      dut.io.task.bits.task.chiOpcode.poke(DownstreamDataOpcode.CopyBackWrData)
+      dut.io.task.bits.task.resp.poke(7.U)
       dut.io.task.bits.data.data(0).poke("h1111".U)
       dut.io.task.bits.data.data(1).poke("h2222".U)
       dut.io.dat.ready.poke(false.B)
@@ -23,6 +66,8 @@ class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.dat.valid.expect(true.B)
       dut.io.dat.bits.srcID.expect(5.U)
       dut.io.dat.bits.tgtID.expect(9.U)
+      dut.io.dat.bits.opcode.expect(DownstreamDataOpcode.CopyBackWrData)
+      dut.io.dat.bits.byteEnable.expect(((BigInt(1) << 32) - 1).U)
       dut.io.dat.bits.dataID.expect(0.U)
       dut.io.dat.bits.data.expect("h1111".U)
       dut.clock.step()

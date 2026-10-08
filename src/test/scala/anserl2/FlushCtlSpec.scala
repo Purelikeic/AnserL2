@@ -6,6 +6,35 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class FlushCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  it should "drain a promised line through deassert and restart after reassert" in {
+    val p = CacheParams(sets = 2, ways = 2)
+    test(new FlushCtl(p)) { dut =>
+      dut.io.flush.poke(true.B)
+      dut.io.task.ready.poke(false.B)
+      dut.io.lineDone.poke(false.B)
+      dut.io.snpBlock.poke(false.B)
+      dut.clock.step(2)
+      dut.io.flush.poke(false.B)
+      dut.clock.step(3)
+      dut.io.task.valid.expect(true.B)
+      dut.io.task.bits.set.expect(0.U)
+      dut.io.task.bits.cmoWay.expect(0.U)
+      dut.io.task.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.flush.poke(true.B)
+      dut.clock.step(2)
+      dut.io.task.valid.expect(false.B)
+      dut.io.lineDone.poke(true.B)
+      dut.clock.step()
+      dut.io.lineDone.poke(false.B)
+      dut.clock.step()
+      dut.io.task.valid.expect(true.B)
+      dut.io.task.bits.set.expect(0.U)
+      dut.io.task.bits.cmoWay.expect(0.U)
+      dut.io.done.expect(false.B)
+    }
+  }
+
   it should "scan every set and way exactly once" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new FlushCtl(p)) { dut =>

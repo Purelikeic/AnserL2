@@ -27,6 +27,9 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     dut.io.fromDownTXREQ.poke(false.B)
     dut.io.fromDownTXRSP.poke(false.B)
     dut.io.fromDownTXDAT.poke(false.B)
+    dut.io.fromDownDCT.poke(false.B)
+    dut.io.fromUpResp.poke(false.B)
+    dut.io.replayTxBlock.poke(0.U)
     for (i <- 0 until p.mshrCount) {
       dut.io.msInfo(i).valid.poke(false.B)
     }
@@ -54,9 +57,15 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.evtTask.ready.expect(true.B)
       dut.io.snpTask.ready.expect(false.B)
       dut.io.reqTask.ready.expect(false.B)
-      dut.clock.step()
       dut.io.taskInfo_s1.valid.expect(true.B)
       dut.io.taskInfo_s1.bits.channel.expect(TaskChannel.Evt)
+      dut.clock.step()
+      dut.io.evtTask.valid.poke(false.B)
+      dut.io.snpTask.valid.poke(false.B)
+      dut.io.reqTask.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.taskToPipe_s2.valid.expect(true.B)
+      dut.io.taskToPipe_s2.bits.channel.expect(TaskChannel.Evt)
     }
   }
 
@@ -75,6 +84,131 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.reqTask.bits.wayMask.poke("b11".U)
       dut.io.evtTask.ready.expect(true.B)
       dut.io.reqTask.ready.expect(false.B)
+    }
+  }
+
+  it should "insert MCP2 spacing for demands while admitting light prefetches to different sets" in {
+    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(5)
+      dut.io.reqTask.valid.poke(true.B)
+      dut.io.reqTask.bits.channel.poke(TaskChannel.Req)
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.ReadOnce)
+      dut.io.reqTask.bits.mshrTask.poke(false.B)
+      dut.io.reqTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.reqTask.ready.expect(false.B)
+      dut.clock.step()
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.reqTask.bits.set.poke(1.U)
+      dut.io.reqTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.reqTask.bits.set.poke(2.U)
+      dut.io.reqTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.reqTask.bits.set.poke(3.U)
+      dut.io.reqTask.ready.expect(true.B)
+    }
+  }
+
+  it should "hold same-set admission until the earlier directory snapshot reaches s3" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(3)
+      dut.io.reqTask.valid.poke(true.B)
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.reqTask.bits.set.poke(0.U)
+      dut.io.reqTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.reqTask.ready.expect(false.B)
+      dut.clock.step()
+      dut.io.reqTask.ready.expect(false.B)
+      dut.clock.step()
+      dut.io.reqTask.ready.expect(true.B)
+    }
+  }
+
+  it should "recheck a held ordinary Snoop against newly reserved victim ownership" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(3)
+      dut.io.snpTask.valid.poke(true.B)
+      dut.io.snpTask.bits.set.poke(0.U)
+      dut.io.snpTask.bits.tag.poke(3.U)
+      dut.io.snpTask.bits.channel.poke(TaskChannel.Snp)
+      dut.io.msInfo(0).valid.poke(true.B)
+      dut.io.msInfo(0).bits.set.poke(0.U)
+      dut.io.msInfo(0).bits.tag.poke(4.U)
+      dut.io.msInfo(0).bits.metaTag.poke(3.U)
+      dut.io.msInfo(0).bits.meta.state.poke(CacheState.SC)
+      dut.io.msInfo(0).bits.wReplResp.poke(true.B)
+      dut.io.snpTask.ready.expect(false.B)
+      dut.clock.step(3)
+      dut.io.snpTask.ready.expect(false.B)
+      dut.io.msInfo(0).valid.poke(false.B)
+      dut.io.snpTask.ready.expect(true.B)
+    }
+  }
+
+  it should "snapshot current nested ownership only when the pipeline accepts it" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(3)
+      dut.io.snpTask.valid.poke(true.B)
+      dut.io.snpTask.bits.channel.poke(TaskChannel.Snp)
+      dut.io.snpTask.bits.snpHitRelease.poke(true.B)
+      dut.io.snpTask.bits.snpHitReleaseIdx.poke(0.U)
+      dut.io.snpTask.bits.snpHitReleaseMeta.state.poke(1.U)
+      dut.io.msInfo(0).valid.poke(true.B)
+      dut.io.msInfo(0).bits.meta.state.poke(CacheState.UD)
+      dut.io.msInfo(0).bits.replaceData.poke(true.B)
+      dut.io.msInfo(0).bits.way.poke(1.U)
+      dut.io.snpTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.snpTask.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.taskToPipe_s2.valid.expect(true.B)
+      dut.io.taskToPipe_s2.bits.snpHitReleaseMeta.state.expect(3.U)
+      dut.io.taskToPipe_s2.bits.snpHitReleaseWithData.expect(true.B)
+      dut.io.taskToPipe_s2.bits.way.expect(1.U)
+    }
+  }
+
+  it should "let a response-only event bypass an unrelated blocked data task" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(3)
+      dut.io.evtTask.valid.poke(true.B)
+      dut.io.evtTask.bits.channel.poke(TaskChannel.Evt)
+      dut.io.evtTask.bits.txTarget.poke((1 << TxTarget.CchiRsp).U)
+      dut.io.reqTask.valid.poke(true.B)
+      dut.io.reqTask.bits.channel.poke(TaskChannel.Req)
+      dut.io.reqTask.bits.txTarget.poke((1 << TxTarget.CchiDat).U)
+      dut.io.fromUpTXDAT.poke(true.B)
+      dut.io.evtTask.ready.expect(true.B)
+      dut.io.reqTask.ready.expect(false.B)
+    }
+  }
+
+  it should "bypass an event blocked by its destination before choosing priority" in {
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(3)
+      dut.io.evtTask.valid.poke(true.B)
+      dut.io.evtTask.bits.channel.poke(TaskChannel.Evt)
+      dut.io.evtTask.bits.txTarget.poke((1 << TxTarget.CchiRsp).U)
+      dut.io.reqTask.valid.poke(true.B)
+      dut.io.reqTask.bits.channel.poke(TaskChannel.Req)
+      dut.io.reqTask.bits.txTarget.poke((1 << TxTarget.CchiDat).U)
+      dut.io.fromUpTXRSP.poke(true.B)
+      dut.io.evtTask.ready.expect(false.B)
+      dut.io.reqTask.ready.expect(true.B)
     }
   }
 

@@ -74,12 +74,14 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       sawUpData shouldBe true
     }
   }
-  it should "train the BOP from demand reads only and drop duplicates" in {
+  it should "train the BOP from completed demand reads only" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32,
+      mshrCount = 2, wbbReserved = 2)
     test(new L2Cache(c, d, p)) { dut =>
-      // init
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(8.U)
       dut.io.evt.valid.poke(false.B)
       dut.io.prefetchTask.valid.poke(false.B)
       dut.io.upRsp.ready.poke(true.B)
@@ -87,7 +89,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.upSnp.ready.poke(true.B)
       dut.io.upRspIn.valid.poke(false.B)
       dut.io.upDatIn.valid.poke(false.B)
-      dut.io.downReq.ready.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
       dut.io.downRsp.valid.poke(false.B)
       dut.io.downDat.valid.poke(false.B)
       dut.io.downSnp.valid.poke(false.B)
@@ -97,56 +99,88 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.flush.poke(false.B)
       dut.io.req.valid.poke(false.B)
       dut.clock.step(3)
-
-      def sendRead(addr: BigInt, txn: Int): Unit = {
-        dut.io.req.valid.poke(true.B)
-        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadOnce)
-        dut.io.req.bits.addr.poke(addr.U)
-        dut.io.req.bits.size.poke(5.U)
-        dut.io.req.bits.srcID.poke(2.U)
-        dut.io.req.bits.tgtID.poke(1.U)
-        dut.io.req.bits.txnID.poke(txn.U)
-        dut.io.req.bits.excl.poke(false.B)
-        dut.io.req.bits.wayValid.poke(false.B)
-        dut.clock.step()
-        dut.io.req.valid.poke(false.B)
-        dut.clock.step()
-      }
-
-      // one demand read trains the BOP: a stash-shaped prefetch for the
-      // next line is issued into the selected slice
-      sendRead(BigInt("12340000", 16), 4)
+      val demandAddress = BigInt("12340000", 16)
+      val refills = scala.collection.mutable.Queue.empty[BigInt]
+      var refill: Option[(BigInt, Int)] = None
+      var demandMask = 0
       var sawPrefetch = false
-      var sawAddr = BigInt(0)
-      dut.io.downReq.ready.poke(true.B)
-      for (_ <- 0 until 24 if !sawPrefetch) {
-        dut.clock.step()
-        if (dut.io.downReq.valid.peek().litToBoolean) {
-          val a = dut.io.downReq.bits.addr.peek().litValue
-          // stash requests reach the downstream fetch path
-          if (a != BigInt("12340000", 16)) { sawPrefetch = true; sawAddr = a }
-        }
-      }
-      sawPrefetch shouldBe true
+      var cmoCount = 0
+      var readCount = 0
 
-      // a CleanShared request must not train: reset the observable stride by
-      // sending a CMO with the same stride and verify no further prefetch
-      // beyond the one already issued
-      var prefetchCount = 0
-      dut.io.downReq.ready.poke(true.B)
+      def tick(): Unit = {
+        dut.io.downDat.valid.poke(refill.nonEmpty.B)
+        refill.foreach { case (txn, beat) =>
+          dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+          dut.io.downDat.bits.txnID.poke(txn.U)
+          dut.io.downDat.bits.dataID.poke((beat * 2).U)
+          dut.io.downDat.bits.dbID.poke((txn + 32).U)
+          dut.io.downDat.bits.homeNID.poke(8.U)
+          dut.io.downDat.bits.resp.poke(1.U)
+          dut.io.downDat.bits.respErr.poke(0.U)
+          dut.io.downDat.bits.data.poke((100 + beat).U)
+        }
+        if (dut.io.downReq.valid.peek().litToBoolean && dut.io.downReq.ready.peek().litToBoolean) {
+          val op = dut.io.downReq.bits.opcode.peek().litValue
+          if (op == DownstreamOpcode.ReadNotSharedDirty.litValue) {
+            refills.enqueue(dut.io.downReq.bits.txnID.peek().litValue)
+            readCount += 1
+            sawPrefetch ||= dut.io.downReq.bits.addr.peek().litValue != demandAddress
+          } else if (op == DownstreamOpcode.CleanShared.litValue) cmoCount += 1
+        }
+        if (dut.io.upDat.valid.peek().litToBoolean && dut.io.upDat.ready.peek().litToBoolean) {
+          dut.io.upDat.bits.txnID.expect(4.U)
+          val beat = dut.io.upDat.bits.dataID.peek().litValue.toInt
+          (demandMask & (1 << beat)) shouldBe 0
+          dut.io.upDat.bits.data.expect((100 + beat).U)
+          demandMask |= 1 << beat
+        }
+        val next = refill.map { case (txn, beat) =>
+          if (dut.io.downDat.ready.peek().litToBoolean) {
+            if (beat == 0) Some((txn, 1)) else None
+          } else Some((txn, beat))
+        }.getOrElse(None)
+        dut.clock.step()
+        refill = next
+        if (refill.isEmpty && refills.nonEmpty) refill = Some((refills.dequeue(), 0))
+      }
+
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadOnce)
+      dut.io.req.bits.addr.poke(demandAddress.U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(2.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(4.U)
+      dut.io.req.bits.excl.poke(false.B)
+      dut.io.req.bits.expCompData.poke(true.B)
+      dut.io.req.bits.wayValid.poke(false.B)
+      dut.io.req.ready.expect(true.B)
+      tick()
+      dut.io.req.valid.poke(false.B)
+      var elapsed = 0
+      while ((demandMask != 3 || !sawPrefetch || refill.nonEmpty || refills.nonEmpty) && elapsed < 40) {
+        tick()
+        elapsed += 1
+      }
+      demandMask shouldBe 3
+      sawPrefetch shouldBe true
+      readCount shouldBe 2
+
       dut.io.req.valid.poke(true.B)
       dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.CleanShared)
       dut.io.req.bits.addr.poke(BigInt("12340100", 16).U)
-      dut.io.req.bits.size.poke(5.U)
       dut.io.req.bits.txnID.poke(9.U)
-      dut.clock.step()
-      dut.io.req.valid.poke(false.B)
-      for (_ <- 0 until 20) {
-        dut.clock.step()
-        if (dut.io.downReq.valid.peek().litToBoolean) prefetchCount += 1
+      var accepted = false
+      elapsed = 0
+      while (elapsed < 16 && cmoCount == 0) {
+        val fire = dut.io.req.valid.peek().litToBoolean && dut.io.req.ready.peek().litToBoolean
+        tick()
+        if (fire) { accepted = true; dut.io.req.valid.poke(false.B) }
+        elapsed += 1
       }
-      // only the CMO's own downstream request may appear, no BOP prefetch
-      prefetchCount shouldBe 1
+      accepted shouldBe true
+      cmoCount shouldBe 1
+      readCount shouldBe 2 // the CMO did not train another prefetch
     }
   }
 }
