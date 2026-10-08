@@ -14,8 +14,8 @@ class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
 
   val task = Wire(new TaskBundle(p))
   task := 0.U.asTypeOf(new TaskBundle(p))
-  task.tag := io.evt.bits.addr(c.addrBits - 1, p.lineOffsetBits + p.setBits)
-  task.set := io.evt.bits.addr(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
+  task.tag := CacheAddress.tag(io.evt.bits.addr, p)
+  task.set := CacheAddress.set(io.evt.bits.addr, p)
   task.off := io.evt.bits.addr(5, 0)
   task.channel := TaskChannel.Evt
   task.opcode := Mux(io.evt.bits.opcode === CompactChiOpcode.Evt.WriteBackFull,

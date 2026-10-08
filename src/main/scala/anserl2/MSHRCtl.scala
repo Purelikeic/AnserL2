@@ -12,6 +12,7 @@ import chisel3.util._
   */
 class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
   val io = IO(new Bundle {
+    val sliceId = Input(UInt(p.sliceBits.W))
     val mshrAlloc_s3 = Flipped(Valid(new MSHRRequest(p)))
     val mshrAllocPtr = Output(UInt(p.mshrBits.W))
     val free = Input(Vec(p.mshrCount, Bool()))
@@ -27,6 +28,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val cchiSnoopTask = Decoupled(new CCHISnoopTask(c))
     val snpResp = Input(Valid(new CCHISnoopResp(c)))
     val snpDataResp = Input(Valid(new CCHIDataResp(c)))
+    val snoopAllocation = Input(Valid(new SnoopAllocation(p)))
+    val nestedwb = Input(Valid(new NestedWriteback(p)))
+    val nestedwbDataId = Output(Valid(UInt(p.wbbBits.W)))
+    val nestedSnoopPending = Input(Vec(p.mshrCount, Bool()))
+    val wbfInfo = Input(Vec(p.wbbReserved, Valid(new WBBInfo(p))))
     val upRespInfo = Input(Vec(p.mshrCount, Valid(new UpstreamRespInfo(p))))
     val victimDataReady = Input(Valid(UInt(p.mshrBits.W)))
     val victimReleaseDone = Input(Valid(UInt(p.mshrBits.W)))
@@ -42,15 +48,22 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // Auxiliary context (MSHR doc 5): beat masks, response routing, retry and
   // victim bookkeeping. None of these are progress bits.
   val dataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
+  val refillDirtyReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val snoopDataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
+  val snoopDataIdReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.wbbBits.W))))
   val victimPendingReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val victimReleasedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val victimDataReadyReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val copySnoopSentReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val captureVictimReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val victimTgtReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val victimTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
   val rcompackTgtReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val rcompackTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
   val retryPendingReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val retryVictimReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val victimOpcodeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(DownstreamOpcode.Evict)))
+  val victimLikelySharedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val reissueArmedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val retrySrcReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val retryPCrdReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(4.W))))
@@ -64,13 +77,37 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // Latch of the MainPipe replay completion pulse (Plan 5.1: an MSHR must not
   // release before its MainPipe replay completed).
   val replayDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val retryCountReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(2.W))))
+  val backoffReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(5.W))))
+  val retryWaysReg = RegInit(VecInit(Seq.fill(p.mshrCount)(Fill(p.ways, 1.U(1.W)))))
+  for (i <- 0 until p.mshrCount) {
+    when (validReg(i) && backoffReg(i) =/= 0.U) { backoffReg(i) := backoffReg(i) - 1.U }
+  }
+  val txReqQueue = Module(new Queue(new TaskBundle(p), 1, flow = true))
+  val replayQueue = Module(new Queue(new TaskBundle(p), 1, flow = true))
+  val snoopQueue = Module(new Queue(new CCHISnoopTask(c), 1, flow = true))
+  val compAckQueue = Module(new Queue(new Bundle {
+    val owner = UInt(p.mshrBits.W)
+    val write = Bool()
+    val flit = new CHIRSPFlit(d)
+  }, 1, flow = true))
+  io.chiTXREQTask <> txReqQueue.io.deq
+  io.mshrTask <> replayQueue.io.deq
+  io.cchiSnoopTask <> snoopQueue.io.deq
+  io.chiTXRSP.valid := compAckQueue.io.deq.valid
+  io.chiTXRSP.bits := compAckQueue.io.deq.bits.flit
+  compAckQueue.io.deq.ready := io.chiTXRSP.ready
 
+  val pendingWbf = VecInit((0 until p.mshrCount).map(i => io.wbfInfo.map(w =>
+    w.valid && w.bits.set === taskReg(i).set &&
+      (w.bits.tag === taskReg(i).tag || stateReg(i).w_replResp && w.bits.tag === dirReg(i).tag))
+    .reduce(_ || _)))
   val releaseNow = Wire(Vec(p.mshrCount, Bool()))
   for (i <- 0 until p.mshrCount) {
     // Documented release rule (MSHR doc 4.8): every schedule and wait bit
     // done, and the MainPipe replay completion latched (Plan 5.1).
     releaseNow(i) := validReg(i) && stateReg(i).willFree &&
-      !victimPendingReg(i) && (replayDoneReg(i) || io.free(i))
+      !victimPendingReg(i) && !pendingWbf(i) && !io.nestedSnoopPending(i) && (replayDoneReg(i) || io.free(i))
   }
   val available = VecInit((0 until p.mshrCount).map(i => !validReg(i) || releaseNow(i)))
   val hasAvailable = available.asUInt.orR
@@ -84,26 +121,52 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     taskReg(allocPtr) := allocTask
     dirReg(allocPtr) := allocDir
     stateReg(allocPtr) := MSHRState.allocState(allocTask, allocDir)
+    when (allocTask.denied || allocDir.error) {
+      stateReg(allocPtr).s_acquire := true.B
+      stateReg(allocPtr).s_reissue := true.B
+      stateReg(allocPtr).s_rcompack := true.B
+      stateReg(allocPtr).w_grantfirst := true.B
+      stateReg(allocPtr).w_grantlast := true.B
+      stateReg(allocPtr).w_grant := true.B
+      stateReg(allocPtr).w_replResp := true.B
+      stateReg(allocPtr).s_rsnoop := true.B
+      stateReg(allocPtr).s_psnoop := true.B
+      stateReg(allocPtr).w_rsnoopackfirst := true.B
+      stateReg(allocPtr).w_rsnoopacklast := true.B
+      stateReg(allocPtr).w_psnoopackfirst := true.B
+      stateReg(allocPtr).w_psnoopacklast := true.B
+      stateReg(allocPtr).s_release := true.B
+      stateReg(allocPtr).w_releaseack := true.B
+      stateReg(allocPtr).s_cbwrdata := true.B
+      stateReg(allocPtr).s_cmometaw := true.B
+    }
     dataMaskReg(allocPtr) := 0.U
+    refillDirtyReg(allocPtr) := false.B
     snoopDataMaskReg(allocPtr) := 0.U
     victimPendingReg(allocPtr) := false.B
     victimReleasedReg(allocPtr) := false.B
     victimDataReadyReg(allocPtr) := false.B
+    copySnoopSentReg(allocPtr) := false.B
+    captureVictimReg(allocPtr) := false.B
     victimTgtReg(allocPtr) := 0.U
     victimTxnReg(allocPtr) := 0.U
     rcompackTgtReg(allocPtr) := 0.U
     rcompackTxnReg(allocPtr) := 0.U
     retryPendingReg(allocPtr) := false.B
+    retryVictimReg(allocPtr) := false.B
     reissueArmedReg(allocPtr) := false.B
     mergeReg(allocPtr) := false.B
-    aliasMismatchReg(allocPtr) := allocDir.hit && allocDir.meta.client &&
+    aliasMismatchReg(allocPtr) := allocTask.channel === TaskChannel.Req &&
+      InternalOpcode.needsCompAck(allocTask.opcode) && allocDir.hit && allocDir.meta.client &&
       allocDir.meta.alias =/= allocTask.alias
-    deniedReg(allocPtr) := false.B
-    corruptReg(allocPtr) := false.B
     replayDoneReg(allocPtr) := false.B
-    when (InternalOpcode.isCmo(allocTask.opcode) &&
-      allocTask.opcode =/= InternalOpcode.MakeInvalid &&
-      allocDir.meta.state === CacheState.UD) {
+    retryCountReg(allocPtr) := 0.U
+    backoffReg(allocPtr) := 0.U
+    retryWaysReg(allocPtr) := Fill(p.ways, 1.U(1.W))
+    when (!allocTask.denied && !allocDir.error && allocDir.hit && InternalOpcode.isCmo(allocTask.opcode) &&
+      allocDir.meta.state =/= CacheState.I &&
+      (allocTask.opcode === InternalOpcode.CleanInvalid ||
+        allocTask.opcode === InternalOpcode.CleanShared && allocDir.meta.state === CacheState.UD)) {
       victimPendingReg(allocPtr) := true.B
     }
   }
@@ -128,11 +191,22 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       reissueArmedReg(i) := false.B
       mergeReg(i) := false.B
       aliasMismatchReg(i) := false.B
-      deniedReg(i) := false.B
-      corruptReg(i) := false.B
       replayDoneReg(i) := false.B
     }
   }
+
+  val nestedMatches = VecInit((0 until p.mshrCount).map { i =>
+    val mayReplace = taskReg(i).channel === TaskChannel.Req &&
+      (InternalOpcode.isRead(taskReg(i).opcode) || InternalOpcode.isStash(taskReg(i).opcode) ||
+        taskReg(i).opcode === InternalOpcode.MakeUnique)
+    validReg(i) && dirReg(i).meta.state =/= CacheState.I &&
+      taskReg(i).set === io.nestedwb.bits.set && dirReg(i).tag === io.nestedwb.bits.tag &&
+      stateReg(i).w_replResp && (stateReg(i).s_cmoresp || dirReg(i).hit) &&
+      (mayReplace || dirReg(i).hit)
+  })
+  io.nestedwbDataId.valid := io.nestedwb.valid && io.nestedwb.bits.cSetDirty && nestedMatches.asUInt.orR
+  io.nestedwbDataId.bits := PriorityEncoder(nestedMatches)
+  assert(!io.nestedwbDataId.valid || PopCount(nestedMatches) === 1.U, "multiple nested writeback owners")
 
   when (io.aMergeTask.valid) {
     assert(validReg(io.aMergeTask.bits.id), "prefetch merge targets an invalid MSHR")
@@ -156,8 +230,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (rxDataMatch && rxDataBeatValid) {
     val nextMask = dataMaskReg(rxId) | rxDataBeatMask
     dataMaskReg(rxId) := nextMask
-    deniedReg(rxId) := deniedReg(rxId) || io.chiRXDAT.bits.respErr === CompactChiRespErr.NDERR
-    corruptReg(rxId) := corruptReg(rxId) || io.chiRXDAT.bits.respErr === CompactChiRespErr.DERR
+    refillDirtyReg(rxId) := refillDirtyReg(rxId) || io.chiRXDAT.bits.resp(2)
+    when (io.chiRXDAT.bits.respErr === ChiRespErr.NDERR) { stateReg(rxId).w_replResp := true.B }
     stateReg(rxId).w_grantfirst := true.B
     when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
       stateReg(rxId).w_grantlast := true.B
@@ -176,10 +250,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val rxRspInRange = io.chiRXRSP.bits.txnID < p.mshrCount.U
   val rxRspId = io.chiRXRSP.bits.txnID(p.mshrBits - 1, 0)
   when (io.chiRXRSP.valid && rxRspInRange && validReg(rxRspId)) {
-    deniedReg(rxRspId) := deniedReg(rxRspId) ||
-      io.chiRXRSP.bits.respErr === CompactChiRespErr.NDERR
-    corruptReg(rxRspId) := corruptReg(rxRspId) ||
-      io.chiRXRSP.bits.respErr === CompactChiRespErr.DERR
+    when (io.chiRXRSP.bits.respErr === ChiRespErr.NDERR) { stateReg(rxRspId).w_replResp := true.B }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.RespSepData) {
       // Completion half of a separated response: CompAck routes from RSP.
       stateReg(rxRspId).w_grant := true.B
@@ -187,16 +258,31 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       rcompackTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
     }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.Comp) {
-      when (!stateReg(rxRspId).w_grant) {
-        // Read/CMO completion: no data follows, CompAck routes from RSP.
+      when (stateReg(rxRspId).s_release && !stateReg(rxRspId).w_releaseack) {
+        // Evict precedes the CMO acquire, so it must be distinguished even
+        // while the CMO's w_grant bit is still pending.
+        stateReg(rxRspId).w_releaseack := true.B
+        when (victimOpcodeReg(rxRspId) === DownstreamOpcode.Evict ||
+          victimOpcodeReg(rxRspId) === DownstreamOpcode.WriteEvictOrEvict) {
+          when (victimOpcodeReg(rxRspId) === DownstreamOpcode.WriteEvictOrEvict) {
+            stateReg(rxRspId).s_cbwrdata := true.B
+            stateReg(rxRspId).s_wcompack := false.B
+            victimTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
+            victimTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+          }
+          victimPendingReg(rxRspId) := false.B
+          victimReleasedReg(rxRspId) := true.B
+          when (!InternalOpcode.isCmo(taskReg(rxRspId).opcode)) {
+            stateReg(rxRspId).s_refill := false.B
+            replayDoneReg(rxRspId) := false.B
+          }
+        }
+      }.elsewhen (!stateReg(rxRspId).w_grant) {
         stateReg(rxRspId).w_grantfirst := true.B
         stateReg(rxRspId).w_grantlast := true.B
         stateReg(rxRspId).w_grant := true.B
         rcompackTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
         rcompackTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
-      }.elsewhen (stateReg(rxRspId).s_release && !stateReg(rxRspId).w_releaseack) {
-        // Comp completing a clean-victim Evict: Evict sends no CompAck.
-        stateReg(rxRspId).w_releaseack := true.B
       }
     }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.CompDBIDResp) {
@@ -210,6 +296,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.RetryAck) {
       retryPendingReg(rxRspId) := true.B
+      retryVictimReg(rxRspId) := stateReg(rxRspId).s_release && !stateReg(rxRspId).w_releaseack
       retrySrcReg(rxRspId) := io.chiRXRSP.bits.srcID
       retryPCrdReg(rxRspId) := io.chiRXRSP.bits.pCrdType
     }
@@ -218,35 +305,46 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     "downstream response targets an unallocated MSHR")
   when (io.chiRXRSP.valid && io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.PCrdGrant) {
     for (i <- 0 until p.mshrCount) {
-      when (validReg(i) && retryPendingReg(i) &&
+      when (validReg(i) && retryPendingReg(i) && rxRspId === i.U &&
         retrySrcReg(i) === io.chiRXRSP.bits.srcID &&
         retryPCrdReg(i) === io.chiRXRSP.bits.pCrdType) {
         retryPendingReg(i) := false.B
         reissueArmedReg(i) := true.B
-        stateReg(i).s_acquire := false.B
+        when (retryVictimReg(i)) {
+          stateReg(i).s_release := false.B
+        }.otherwise {
+          stateReg(i).s_acquire := false.B
+        }
         stateReg(i).s_reissue := false.B
       }
     }
   }
 
-  val compAckCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && !stateReg(i).s_rcompack && stateReg(i).w_grant &&
-      stateReg(i).w_grantlast))
+  val compAckCandidates = VecInit((0 until p.mshrCount).map(i => validReg(i) &&
+    ((!stateReg(i).s_rcompack && stateReg(i).w_grant && stateReg(i).w_grantlast) ||
+      (stateReg(i).s_rcompack && !stateReg(i).s_wcompack))))
   val compAckValid = compAckCandidates.asUInt.orR
   val compAckId = PriorityEncoder(compAckCandidates)
-  io.chiTXRSP.valid := compAckValid
-  io.chiTXRSP.bits.txnID := rcompackTxnReg(compAckId)
-  io.chiTXRSP.bits.srcID := 0.U
-  io.chiTXRSP.bits.tgtID := rcompackTgtReg(compAckId)
-  io.chiTXRSP.bits.opcode := DownstreamResponseOpcode.CompAck
-  io.chiTXRSP.bits.dbID := 0.U
-  io.chiTXRSP.bits.respErr := 0.U
-  io.chiTXRSP.bits.resp := 0.U
-  io.chiTXRSP.bits.fwdState := 0.U
-  io.chiTXRSP.bits.pCrdType := 0.U
-  io.chiTXRSP.bits.traceTag := false.B
+  compAckQueue.io.enq.valid := compAckValid && compAckQueue.io.count === 0.U
+  compAckQueue.io.enq.bits.owner := compAckId
+  val isWriteAck = stateReg(compAckId).s_rcompack && !stateReg(compAckId).s_wcompack
+  compAckQueue.io.enq.bits.write := isWriteAck
+  compAckQueue.io.enq.bits.flit.txnID := Mux(isWriteAck, victimTxnReg(compAckId), rcompackTxnReg(compAckId))
+  compAckQueue.io.enq.bits.flit.srcID := 0.U
+  compAckQueue.io.enq.bits.flit.tgtID := Mux(isWriteAck, victimTgtReg(compAckId), rcompackTgtReg(compAckId))
+  compAckQueue.io.enq.bits.flit.opcode := DownstreamResponseOpcode.CompAck
+  compAckQueue.io.enq.bits.flit.dbID := 0.U
+  compAckQueue.io.enq.bits.flit.respErr := 0.U
+  compAckQueue.io.enq.bits.flit.resp := 0.U
+  compAckQueue.io.enq.bits.flit.fwdState := 0.U
+  compAckQueue.io.enq.bits.flit.pCrdType := 0.U
+  compAckQueue.io.enq.bits.flit.traceTag := false.B
   when (io.chiTXRSP.fire) {
-    stateReg(compAckId).s_rcompack := true.B
+    when (compAckQueue.io.deq.bits.write) {
+      stateReg(compAckQueue.io.deq.bits.owner).s_wcompack := true.B
+    }.otherwise {
+      stateReg(compAckQueue.io.deq.bits.owner).s_rcompack := true.B
+    }
   }
 
   // The reverse-Snoop need is decided at allocation (s_rsnoop/s_psnoop): an
@@ -257,42 +355,67 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val snoopValid = snoopCandidates.asUInt.orR
   val snoopId = PriorityEncoder(snoopCandidates)
   val invalidatingSnoop = aliasMismatchReg(snoopId) ||
+    (!dirReg(snoopId).hit && stateReg(snoopId).w_replResp) ||
     taskReg(snoopId).channel === TaskChannel.Req &&
     (taskReg(snoopId).opcode === InternalOpcode.ReadUnique ||
       taskReg(snoopId).opcode === InternalOpcode.MakeUnique ||
       taskReg(snoopId).opcode === InternalOpcode.CleanInvalid ||
-      taskReg(snoopId).opcode === InternalOpcode.MakeInvalid) ||
-    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUnique ||
-    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd ||
-    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpCleanInvalid ||
-    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalid ||
-    taskReg(snoopId).chiOpcode === DownstreamSnoopOpcode.SnpMakeInvalidStash
-  // CleanShared probes the client with SnpToClean: the copy stays shared
-  // but must lose its dirty state (manual Snoop set: SnpToClean).
-  val cleanSharedSnoop = taskReg(snoopId).opcode === InternalOpcode.CleanShared
+      taskReg(snoopId).opcode === InternalOpcode.MakeInvalid)
+  val snoopTag = Mux(!dirReg(snoopId).hit && stateReg(snoopId).w_replResp,
+    dirReg(snoopId).tag, taskReg(snoopId).tag)
   val snoopBlockedByResp = io.upRespInfo.map(info => info.valid &&
-    info.bits.set === taskReg(snoopId).set && info.bits.tag === taskReg(snoopId).tag)
+    info.bits.set === taskReg(snoopId).set && info.bits.tag === snoopTag)
     .reduce(_ || _)
-  io.cchiSnoopTask.valid := snoopValid && !snoopBlockedByResp
-  io.cchiSnoopTask.bits.address := Cat(taskReg(snoopId).tag, taskReg(snoopId).set,
-    0.U(p.lineOffsetBits.W))
-  io.cchiSnoopTask.bits.chiOpcode := Mux(invalidatingSnoop,
-    CompactChiOpcode.Snp.SnpToInvalid,
-    Mux(cleanSharedSnoop, CompactChiOpcode.Snp.SnpToClean,
-      CompactChiOpcode.Snp.SnpToShared))
-  io.cchiSnoopTask.bits.targetID := 0.U
-  io.cchiSnoopTask.bits.snoopTxnID := snoopId
+  snoopQueue.io.enq.valid := snoopValid && !snoopBlockedByResp && !pendingWbf(snoopId) && snoopQueue.io.count === 0.U
+  snoopQueue.io.enq.bits.address := CacheAddress.restore(snoopTag, taskReg(snoopId).set,
+    io.sliceId, 0.U(p.lineOffsetBits.W))
+  val discardTarget = taskReg(snoopId).channel === TaskChannel.Req && dirReg(snoopId).hit &&
+    (taskReg(snoopId).opcode === InternalOpcode.MakeUnique || taskReg(snoopId).opcode === InternalOpcode.MakeInvalid)
+  val requestProbe = Mux(discardTarget, CompactChiOpcode.Snp.SnpMakeInvalid,
+    Mux(invalidatingSnoop, CompactChiOpcode.Snp.SnpToInvalid, CompactChiOpcode.Snp.SnpToShared))
+  snoopQueue.io.enq.bits.chiOpcode := Mux(taskReg(snoopId).channel === TaskChannel.Snp,
+    DownstreamSnoopTable.reverseSnoop(taskReg(snoopId).chiOpcode, dirReg(snoopId).meta.state), requestProbe)
+  snoopQueue.io.enq.bits.targetID := dirReg(snoopId).meta.clientID
+  snoopQueue.io.enq.bits.snoopTxnID := snoopId
   when (io.cchiSnoopTask.fire) {
-    when (taskReg(snoopId).channel === TaskChannel.Snp) {
-      stateReg(snoopId).s_psnoop := true.B
+    val firedId = io.cchiSnoopTask.bits.snoopTxnID(p.mshrBits - 1, 0)
+    when (taskReg(firedId).channel === TaskChannel.Snp) {
+      stateReg(firedId).s_psnoop := true.B
     }.otherwise {
-      stateReg(snoopId).s_rsnoop := true.B
+      stateReg(firedId).s_rsnoop := true.B
     }
   }
 
+  when (io.snoopAllocation.valid) {
+    assert(validReg(io.snoopAllocation.bits.owner), "Snoop allocation has no MSHR owner")
+    snoopDataIdReg(io.snoopAllocation.bits.owner) := io.snoopAllocation.bits.dataId
+  }
   val snpRespInRange = io.snpResp.bits.txnID < p.mshrCount.U
   val snpRespId = io.snpResp.bits.txnID(p.mshrBits - 1, 0)
   when (io.snpResp.valid && snpRespInRange && validReg(snpRespId)) {
+    dirReg(snpRespId).meta.client := io.snpResp.bits.resp(1, 0) =/= 0.U
+    dirReg(snpRespId).meta.clientState := io.snpResp.bits.resp(1, 0)
+    when (victimPendingReg(snpRespId) && !victimDataReadyReg(snpRespId) &&
+      io.snpResp.bits.respErr =/= CompactChiRespErr.NDERR &&
+      (dirReg(snpRespId).meta.state === CacheState.UD || !InternalOpcode.isCmo(taskReg(snpRespId).opcode))) {
+      captureVictimReg(snpRespId) := true.B
+    }
+    when (io.snpResp.bits.respErr === CompactChiRespErr.NDERR) {
+      when (!stateReg(snpRespId).s_acquire) {
+        stateReg(snpRespId).s_acquire := true.B
+        stateReg(snpRespId).s_reissue := true.B
+        stateReg(snpRespId).s_rcompack := true.B
+        stateReg(snpRespId).w_grantfirst := true.B
+        stateReg(snpRespId).w_grantlast := true.B
+        stateReg(snpRespId).w_grant := true.B
+      }
+      when (!stateReg(snpRespId).s_release) {
+        victimPendingReg(snpRespId) := false.B
+        stateReg(snpRespId).s_release := true.B
+        stateReg(snpRespId).w_releaseack := true.B
+        stateReg(snpRespId).s_cbwrdata := true.B
+      }
+    }
     when (taskReg(snpRespId).channel === TaskChannel.Snp) {
       stateReg(snpRespId).w_psnoopackfirst := true.B
       stateReg(snpRespId).w_psnoopacklast := true.B
@@ -308,6 +431,22 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (io.snpDataResp.valid && snpDataInRange && snpDataBeatValid && validReg(snpDataId)) {
     val nextMask = snoopDataMaskReg(snpDataId) | snpDataBeatMask
     snoopDataMaskReg(snpDataId) := nextMask
+    when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
+      dirReg(snpDataId).meta.client := io.snpDataResp.bits.resp(1, 0) =/= 0.U
+      dirReg(snpDataId).meta.clientState := io.snpDataResp.bits.resp(1, 0)
+      dirReg(snpDataId).meta.dataErr := corruptReg(snpDataId) ||
+        io.snpDataResp.bits.respErr === CompactChiRespErr.DERR || io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR
+    }
+    when (io.snpDataResp.bits.resp(2)) {
+      dirReg(snpDataId).meta.state := CacheState.UD
+      when ((InternalOpcode.isCmo(taskReg(snpDataId).opcode) || victimPendingReg(snpDataId)) &&
+        (!victimPendingReg(snpDataId) || !stateReg(snpDataId).s_release)) {
+        victimPendingReg(snpDataId) := true.B
+        stateReg(snpDataId).s_release := false.B
+        stateReg(snpDataId).w_releaseack := false.B
+        stateReg(snpDataId).s_cbwrdata := false.B
+      }
+    }
     when (taskReg(snpDataId).channel === TaskChannel.Snp) {
       stateReg(snpDataId).w_psnoopackfirst := true.B
       when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
@@ -326,18 +465,41 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     "upstream Snoop data targets an unallocated MSHR")
 
   val replId = io.replResp.bits.mshrId
+  when (io.replResp.valid && io.replResp.bits.retry && validReg(replId) && !deniedReg(replId)) {
+    stateReg(replId).s_refill := false.B
+    stateReg(replId).s_retry := false.B
+    stateReg(replId).w_replResp := false.B
+    replayDoneReg(replId) := false.B
+    val remaining = retryWaysReg(replId) & ~UIntToOH(io.replResp.bits.way, p.ways)
+    retryWaysReg(replId) := Mux(remaining.orR, remaining, Fill(p.ways, 1.U(1.W)))
+    when (retryCountReg(replId) === 2.U) {
+      retryCountReg(replId) := 0.U
+      backoffReg(replId) := 20.U
+      retryWaysReg(replId) := Fill(p.ways, 1.U(1.W))
+    }.otherwise { retryCountReg(replId) := retryCountReg(replId) + 1.U }
+  }
   when (io.replResp.valid && !io.replResp.bits.retry && validReg(replId)) {
-    dirReg(replId).way := io.replResp.bits.way
-    dirReg(replId).tag := io.replResp.bits.tag
-    dirReg(replId).meta := io.replResp.bits.meta
     stateReg(replId).w_replResp := true.B
-    when (io.replResp.bits.meta.state =/= CacheState.I && !victimReleasedReg(replId)) {
+    retryCountReg(replId) := 0.U
+    when (!deniedReg(replId) && !io.replResp.bits.error) {
+      dirReg(replId).way := io.replResp.bits.way
+      dirReg(replId).tag := io.replResp.bits.tag
+      dirReg(replId).meta := io.replResp.bits.meta
+    }
+    when (!deniedReg(replId) && !io.replResp.bits.error && !dirReg(replId).hit &&
+      io.replResp.bits.meta.state =/= CacheState.I && !victimReleasedReg(replId)) {
       victimPendingReg(replId) := true.B
       replayDoneReg(replId) := false.B
       stateReg(replId).s_release := false.B
       // A dirty victim waits for CompDBIDResp, a clean one for the Evict Comp.
       stateReg(replId).w_releaseack := false.B
-      when (io.replResp.bits.meta.state === CacheState.UD) {
+      when (io.replResp.bits.meta.client) {
+        stateReg(replId).s_rsnoop := false.B
+        stateReg(replId).w_rsnoopackfirst := false.B
+        stateReg(replId).w_rsnoopacklast := false.B
+        snoopDataMaskReg(replId) := 0.U
+      }
+      when (io.replResp.bits.meta.state === CacheState.UD || !InternalOpcode.isCmo(taskReg(replId).opcode)) {
         stateReg(replId).s_cbwrdata := false.B
       }
     }
@@ -356,20 +518,28 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   }
 
   val victimCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && victimPendingReg(i) && !stateReg(i).s_release &&
-      (dirReg(i).meta.state === CacheState.SC || dirReg(i).meta.state === CacheState.UC ||
-        dirReg(i).meta.state === CacheState.UD && victimDataReadyReg(i)) &&
+    validReg(i) && victimPendingReg(i) && !pendingWbf(i) && !io.nestedSnoopPending(i) && !stateReg(i).s_release &&
+      stateReg(i).w_rsnoopacklast &&
+      (reissueArmedReg(i) && retryVictimReg(i) ||
+        InternalOpcode.isCmo(taskReg(i).opcode) &&
+          (dirReg(i).meta.state === CacheState.SC || dirReg(i).meta.state === CacheState.UC) ||
+        victimDataReadyReg(i)) &&
       stateReg(i).s_rcompack))
-  val victimValid = victimCandidates.asUInt.orR
-  val victimId = PriorityEncoder(victimCandidates)
+  val victimFirstCandidates = VecInit((0 until p.mshrCount).map(i =>
+    victimCandidates(i) && !reissueArmedReg(i)))
+  val victimFirstValid = victimFirstCandidates.asUInt.orR
+  val victimFirstId = PriorityEncoder(victimFirstCandidates)
+  val victimRetryCandidates = VecInit((0 until p.mshrCount).map(i =>
+    victimCandidates(i) && reissueArmedReg(i) && retryVictimReg(i)))
+  val victimValid = victimRetryCandidates.asUInt.orR
+  val victimId = PriorityEncoder(victimRetryCandidates)
   val txReqCandidates = VecInit((0 until p.mshrCount).map(i => {
-    val cmoDirtyBlocked = InternalOpcode.isCmo(taskReg(i).opcode) &&
-      taskReg(i).opcode =/= InternalOpcode.MakeInvalid &&
-      dirReg(i).meta.state === CacheState.UD && !victimReleasedReg(i)
+    val cmoDirtyBlocked = !deniedReg(i) && InternalOpcode.isCmo(taskReg(i).opcode) &&
+      victimPendingReg(i) && !victimReleasedReg(i)
     // MSHR doc 4.2: the downstream CMO request waits for the nested
     // reverse Snoop to be acknowledged.
     val cmoSnoopBlocked = InternalOpcode.isCmo(taskReg(i).opcode) &&
-      !stateReg(i).w_rsnoopacklast
+      (!stateReg(i).w_rsnoopacklast || !stateReg(i).s_cmometaw)
     val needsPermission = (taskReg(i).opcode === InternalOpcode.ReadUnique ||
       taskReg(i).opcode === InternalOpcode.MakeUnique) &&
       dirReg(i).meta.state === CacheState.SC
@@ -379,20 +549,22 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   }))
   val txReqValid = txReqCandidates.asUInt.orR
   val acquireId = PriorityEncoder(txReqCandidates)
-  val victimDirty = victimValid && dirReg(victimId).meta.state === CacheState.UD
   val txReqId = Mux(victimValid, victimId, acquireId)
   val txReqTask = Wire(new TaskBundle(p))
   txReqTask := taskReg(txReqId)
   txReqTask.mshrTask := true.B
   txReqTask.mshrId := txReqId
+  txReqTask.txnID := txReqId
+  txReqTask.size := p.lineOffsetBits.U
+  txReqTask.off := 0.U
   when (victimValid) {
     txReqTask.tag := dirReg(victimId).tag
     txReqTask.way := dirReg(victimId).way
-    txReqTask.expCompData := false.B
-    txReqTask.allowRetry := true.B
-    txReqTask.pCrdType := 0.U
-    txReqTask.chiOpcode := Mux(victimDirty,
-      DownstreamOpcode.WriteBackFull, DownstreamOpcode.Evict)
+    txReqTask.expCompData := victimOpcodeReg(victimId) === DownstreamOpcode.WriteEvictOrEvict
+    txReqTask.likelyShared := victimLikelySharedReg(victimId)
+    txReqTask.allowRetry := false.B
+    txReqTask.pCrdType := retryPCrdReg(victimId)
+    txReqTask.chiOpcode := victimOpcodeReg(victimId)
   }.otherwise {
     val isCmoTx = InternalOpcode.isCmo(taskReg(acquireId).opcode)
     txReqTask.expCompData := !isCmoTx
@@ -407,40 +579,102 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         InternalOpcode.CleanInvalid -> DownstreamOpcode.CleanInvalid,
         InternalOpcode.MakeInvalid -> DownstreamOpcode.MakeInvalid))
   }
-  io.chiTXREQTask.valid := victimValid || txReqValid
-  io.chiTXREQTask.bits := txReqTask
+  txReqTask.memAttr := Cat(Mux(victimValid,
+    txReqTask.chiOpcode =/= DownstreamOpcode.Evict && !InternalOpcode.isCmo(taskReg(victimId).opcode),
+    true.B), true.B, false.B, true.B)
+
+  // A first release is a MainPipe task; only credit-authorized reissues
+  // bypass MainPipe and use the direct MSHR TXREQ entrance (CPL2).
+  val victimRequest = Wire(new TaskBundle(p))
+  victimRequest := taskReg(victimFirstId)
+  victimRequest.mshrTask := true.B
+  victimRequest.mshrId := victimFirstId
+  victimRequest.txnID := victimFirstId
+  victimRequest.tag := dirReg(victimFirstId).tag
+  victimRequest.way := dirReg(victimFirstId).way
+  victimRequest.size := p.lineOffsetBits.U
+  victimRequest.off := 0.U
+  victimRequest.useMetaSnapshot := true.B
+  victimRequest.meta := dirReg(victimFirstId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
+  victimRequest.dirHit := dirReg(victimFirstId).hit
+  victimRequest.refill := false.B
+  victimRequest.replaceData := false.B
+  victimRequest.requestVictim := true.B
+  val firstVictimDirty = dirReg(victimFirstId).meta.state === CacheState.UD
+  val firstWriteEvict = !firstVictimDirty && !InternalOpcode.isCmo(taskReg(victimFirstId).opcode)
+  victimRequest.expCompData := firstWriteEvict
+  victimRequest.likelyShared := firstWriteEvict && dirReg(victimFirstId).meta.state === CacheState.SC
+  victimRequest.allowRetry := true.B
+  victimRequest.pCrdType := 0.U
+  victimRequest.chiOpcode := Mux(firstVictimDirty,
+    Mux(taskReg(victimFirstId).opcode === InternalOpcode.CleanShared,
+      DownstreamOpcode.WriteCleanFull, DownstreamOpcode.WriteBackFull),
+    Mux(firstWriteEvict, DownstreamOpcode.WriteEvictOrEvict, DownstreamOpcode.Evict))
+  victimRequest.memAttr := Cat(!InternalOpcode.isCmo(taskReg(victimFirstId).opcode),
+    true.B, false.B, true.B)
+  victimRequest.txTarget := (1 << TxTarget.ChiReq).U
+
+  txReqQueue.io.enq.valid := (victimValid || txReqValid) && txReqQueue.io.count === 0.U
+  txReqQueue.io.enq.bits := txReqTask
   when (io.chiTXREQTask.fire) {
-    when (victimValid) {
-      stateReg(victimId).s_release := true.B
-      when (!victimDirty) {
-        victimPendingReg(victimId) := false.B
-        victimReleasedReg(victimId) := true.B
-        stateReg(victimId).s_refill := false.B
-      }
+    val firedId = io.chiTXREQTask.bits.mshrId
+    val isVictim = DownstreamOpcode.isRelease(io.chiTXREQTask.bits.chiOpcode)
+    when (isVictim) {
+      stateReg(firedId).s_release := true.B
+      stateReg(firedId).s_reissue := true.B
+      victimOpcodeReg(firedId) := io.chiTXREQTask.bits.chiOpcode
+      reissueArmedReg(firedId) := false.B
     }.otherwise {
-      stateReg(acquireId).s_acquire := true.B
-      stateReg(acquireId).s_reissue := true.B
-      reissueArmedReg(acquireId) := false.B
+      stateReg(firedId).s_acquire := true.B
+      stateReg(firedId).s_reissue := true.B
+      reissueArmedReg(firedId) := false.B
     }
   }
 
+  val copyCandidates = VecInit((0 until p.mshrCount).map(i =>
+    validReg(i) && victimPendingReg(i) && !pendingWbf(i) && !victimDataReadyReg(i) && !copySnoopSentReg(i) &&
+      (snoopDataMaskReg(i) === Fill(p.beatCount, 1.U(1.W)) || captureVictimReg(i))))
+  val copyValid = copyCandidates.asUInt.orR
+  val copyId = PriorityEncoder(copyCandidates)
+  val copyTask = Wire(new TaskBundle(p))
+  copyTask := taskReg(copyId)
+  copyTask.mshrTask := true.B
+  copyTask.mshrId := copyId
+  copyTask.copySnoopData := !captureVictimReg(copyId)
+  copyTask.captureVictim := captureVictimReg(copyId)
+  copyTask.refill := false.B
+  copyTask.replaceData := !captureVictimReg(copyId)
+  copyTask.tag := dirReg(copyId).tag
+  copyTask.way := dirReg(copyId).way
+  copyTask.writeBackId := snoopDataIdReg(copyId)
+  copyTask.denied := deniedReg(copyId)
+  copyTask.corrupt := corruptReg(copyId)
+  copyTask.txTarget := 0.U
+
   val releaseCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && stateReg(i).w_releaseack && !stateReg(i).s_cbwrdata))
+    validReg(i) && !pendingWbf(i) && !io.nestedSnoopPending(i) && stateReg(i).w_releaseack && !stateReg(i).s_cbwrdata))
   val releaseValid = releaseCandidates.asUInt.orR
   val releaseId = PriorityEncoder(releaseCandidates)
   val releaseTask = Wire(new TaskBundle(p))
   releaseTask := taskReg(releaseId)
   releaseTask.mshrTask := true.B
   releaseTask.mshrId := releaseId
+  releaseTask.tag := dirReg(releaseId).tag
   releaseTask.way := dirReg(releaseId).way
   releaseTask.refill := false.B
   releaseTask.replaceData := true.B
   releaseTask.releaseVictim := true.B
+  releaseTask.useMetaSnapshot := true.B
+  releaseTask.meta := dirReg(releaseId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
+  releaseTask.dirHit := dirReg(releaseId).hit
   releaseTask.chiOpcode := DownstreamDataOpcode.CopyBackWrData
   releaseTask.tgtID := victimTgtReg(releaseId)
   releaseTask.txnID := victimTxnReg(releaseId)
   releaseTask.dbID := 0.U
-  releaseTask.resp := 6.U
+  releaseTask.denied := deniedReg(releaseId)
+  releaseTask.corrupt := corruptReg(releaseId) || deniedReg(releaseId) || dirReg(releaseId).meta.dataErr
+  releaseTask.resp := Mux(dirReg(releaseId).meta.state === CacheState.UD, 6.U,
+    dirReg(releaseId).meta.state.asUInt)
   releaseTask.txTarget := (1 << TxTarget.ChiDat).U
 
   val replayTask = Wire(new TaskBundle(p))
@@ -456,8 +690,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       // CPL2 pending_grant_valid: grantlast, grant and the replace-Snoop
       // acknowledgement together (CompData states the grant at the first
       // beat, so grantlast is what protects the data).
-      stateReg(i).w_grantlast && stateReg(i).w_grant && stateReg(i).w_rsnoopacklast)
-    validReg(i) && replayPending && responseReady
+      stateReg(i).w_grantlast && stateReg(i).w_grant && stateReg(i).w_rsnoopacklast &&
+        (!isCmo || stateReg(i).w_releaseack && stateReg(i).s_cbwrdata && !victimPendingReg(i)) &&
+        (taskReg(i).opcode =/= InternalOpcode.MakeUnique || !victimPendingReg(i)))
+    validReg(i) && !pendingWbf(i) && backoffReg(i) === 0.U && replayPending && responseReady
   }))
   val replayValid = replayCandidates.asUInt.orR
   val replayId = PriorityEncoder(replayCandidates)
@@ -465,35 +701,116 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.mshrTask := true.B
   replayTask.mshrId := replayId
   replayTask.way := dirReg(replayId).way
-  replayTask.refill := stateReg(replayId).w_grant && !dirReg(replayId).hit &&
-    taskReg(replayId).opcode =/= InternalOpcode.MakeUnique &&
-    !InternalOpcode.isCmo(taskReg(replayId).opcode)
-  replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W))
+  replayTask.useMetaSnapshot := true.B
+  replayTask.meta := dirReg(replayId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
+  replayTask.dirHit := dirReg(replayId).hit
+  replayTask.refill := stateReg(replayId).w_grant && !deniedReg(replayId) &&
+    !InternalOpcode.isCmo(taskReg(replayId).opcode) &&
+    (!dirReg(replayId).hit || dataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)))
+  replayTask.refillDirty := refillDirtyReg(replayId)
+  replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)) ||
+    dirReg(replayId).hit && victimDataReadyReg(replayId)
+  replayTask.writeBackId := Mux(dirReg(replayId).hit && victimDataReadyReg(replayId) &&
+    snoopDataMaskReg(replayId) =/= Fill(p.beatCount, 1.U(1.W)), replayId, snoopDataIdReg(replayId))
   replayTask.victimReleased := victimReleasedReg(replayId)
   replayTask.denied := deniedReg(replayId)
   replayTask.corrupt := corruptReg(replayId)
-  replayTask.wayMask := Fill(p.ways, 1.U(1.W))
-  io.mshrTask.valid := releaseValid || replayValid
-  io.mshrTask.bits := Mux(releaseValid, releaseTask, replayTask)
+  replayTask.wayMask := retryWaysReg(replayId)
+  val metaCandidates = VecInit((0 until p.mshrCount).map(i => validReg(i) && !stateReg(i).s_cmometaw))
+  val metaValid = metaCandidates.asUInt.orR
+  val metaId = PriorityEncoder(metaCandidates)
+  val metaTask = Wire(new TaskBundle(p))
+  metaTask := taskReg(metaId)
+  metaTask.mshrTask := true.B
+  metaTask.mshrId := metaId
+  metaTask.cmoMetaOnly := true.B
+  metaTask.useMetaSnapshot := true.B
+  metaTask.meta := dirReg(metaId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
+  metaTask.dirHit := dirReg(metaId).hit
+  metaTask.way := dirReg(metaId).way
+  metaTask.txTarget := 0.U
+  replayQueue.io.enq.valid := (copyValid || victimFirstValid || releaseValid || replayValid || metaValid) &&
+    replayQueue.io.count === 0.U
+  replayQueue.io.enq.bits := Mux(copyValid, copyTask,
+    Mux(victimFirstValid, victimRequest,
+      Mux(releaseValid, releaseTask, Mux(replayValid, replayTask, metaTask))))
   when (io.mshrTask.fire) {
-    when (releaseValid) {
-      stateReg(releaseId).s_cbwrdata := true.B
+    val firedTask = io.mshrTask.bits
+    val firedId = firedTask.mshrId
+    when (firedTask.requestVictim) {
+      stateReg(firedId).s_release := true.B
+      stateReg(firedId).s_reissue := true.B
+      victimOpcodeReg(firedId) := firedTask.chiOpcode
+      victimLikelySharedReg(firedId) := firedTask.likelyShared
+    }.elsewhen (firedTask.cmoMetaOnly) {
+      stateReg(firedId).s_cmometaw := true.B
+    }.elsewhen (firedTask.copySnoopData || firedTask.captureVictim) {
+      copySnoopSentReg(firedId) := true.B
+    }.elsewhen (firedTask.releaseVictim) {
+      stateReg(firedId).s_cbwrdata := true.B
     }.otherwise {
-      when (taskReg(replayId).channel === TaskChannel.Snp) {
-        stateReg(replayId).s_snpresp := true.B
-        when (replayTask.chiOpcode === DownstreamSnoopOpcode.SnpSharedFwd ||
-          replayTask.chiOpcode === DownstreamSnoopOpcode.SnpCleanFwd ||
-          replayTask.chiOpcode === DownstreamSnoopOpcode.SnpOnceFwd ||
-          replayTask.chiOpcode === DownstreamSnoopOpcode.SnpNotSharedDirtyFwd ||
-          replayTask.chiOpcode === DownstreamSnoopOpcode.SnpPreferUniqueFwd ||
-          replayTask.chiOpcode === DownstreamSnoopOpcode.SnpUniqueFwd) {
-          stateReg(replayId).s_dct := true.B
+      when (firedTask.channel === TaskChannel.Snp) {
+        stateReg(firedId).s_snpresp := true.B
+        when (DownstreamSnoopTable.isFwded(firedTask.chiOpcode)) {
+          stateReg(firedId).s_dct := true.B
         }
-      }.elsewhen (InternalOpcode.isCmo(taskReg(replayId).opcode)) {
-        stateReg(replayId).s_cmoresp := true.B
-        stateReg(replayId).s_cmometaw := true.B
+      }.elsewhen (InternalOpcode.isCmo(firedTask.opcode)) {
+        stateReg(firedId).s_cmoresp := true.B
+        stateReg(firedId).s_cmometaw := true.B
       }.otherwise {
-        stateReg(replayId).s_refill := true.B
+        stateReg(firedId).s_refill := true.B
+        stateReg(firedId).s_retry := true.B
+      }
+    }
+  }
+
+  for (i <- 0 until p.mshrCount) {
+    when (io.nestedwb.valid && nestedMatches(i)) {
+      when (io.nestedwb.bits.cSetDirty) {
+        dirReg(i).meta.state := CacheState.UD
+        dirReg(i).meta.client := false.B
+        victimDataReadyReg(i) := true.B
+        dirReg(i).meta.dataErr := io.nestedwb.bits.corrupt
+        when (InternalOpcode.isCmo(taskReg(i).opcode) && taskReg(i).opcode =/= InternalOpcode.MakeInvalid &&
+          !victimReleasedReg(i) && !victimPendingReg(i)) {
+          victimPendingReg(i) := true.B
+          stateReg(i).s_release := false.B
+          stateReg(i).w_releaseack := false.B
+          stateReg(i).s_cbwrdata := false.B
+        }
+        when (!dirReg(i).hit) { snoopDataMaskReg(i) := 0.U }
+      }
+      when (io.nestedwb.bits.bInvDirty && taskReg(i).channel === TaskChannel.Req) {
+        dirReg(i).meta.state := CacheState.I
+        dirReg(i).meta.client := false.B
+        val victimExposed = io.chiTXREQTask.valid && io.chiTXREQTask.bits.mshrId === i.U &&
+          DownstreamOpcode.isRelease(io.chiTXREQTask.bits.chiOpcode) ||
+          replayQueue.io.deq.valid && replayQueue.io.deq.bits.requestVictim &&
+            replayQueue.io.deq.bits.mshrId === i.U
+        when (!stateReg(i).s_release && !victimExposed) {
+          victimPendingReg(i) := false.B
+          victimReleasedReg(i) := true.B
+          stateReg(i).s_release := true.B
+          stateReg(i).w_releaseack := true.B
+          stateReg(i).s_cbwrdata := true.B
+          stateReg(i).s_refill := false.B
+          replayDoneReg(i) := false.B
+        }
+      }
+    }
+    val nestedHit = validReg(i) && dirReg(i).hit && taskReg(i).set === io.nestedwb.bits.set &&
+      dirReg(i).tag === io.nestedwb.bits.tag && taskReg(i).channel === TaskChannel.Req
+    when (io.nestedwb.valid && nestedHit) {
+      when (io.nestedwb.bits.bToClean && dirReg(i).meta.state === CacheState.UD) {
+        dirReg(i).meta.state := CacheState.UC
+      }
+      when (io.nestedwb.bits.bToShared) { dirReg(i).meta.state := CacheState.SC }
+      when (io.nestedwb.bits.bToInvalid) {
+        dirReg(i).meta.state := CacheState.I
+        dirReg(i).meta.client := false.B
+        dirReg(i).hit := false.B
+        aliasMismatchReg(i) := false.B
+        stateReg(i).w_replResp := InternalOpcode.isCmo(taskReg(i).opcode) || deniedReg(i)
       }
     }
   }
@@ -522,6 +839,37 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.sCmoMetaW := stateReg(i).s_cmometaw
     io.msInfo(i).bits.replaceData := victimPendingReg(i) && victimDataReadyReg(i)
     io.msInfo(i).bits.releaseToClean := taskReg(i).opcode === InternalOpcode.CleanShared
+  }
+
+  // Error ownership has one update per entry. Independent channel arrivals
+  // are accumulated before allocation/release priority is applied. CPL2's
+  // newest nested writeback replaces the prior data-error base, but cannot
+  // discard other errors received in this same cycle.
+  for (i <- 0 until p.mshrCount) {
+    val dataEvent = rxDataMatch && rxDataBeatValid && rxId === i.U
+    val responseEvent = io.chiRXRSP.valid && rxRspInRange && validReg(i) && rxRspId === i.U
+    val snoopResponseEvent = io.snpResp.valid && snpRespInRange && validReg(i) && snpRespId === i.U
+    val snoopDataEvent = io.snpDataResp.valid && snpDataInRange && snpDataBeatValid && validReg(i) && snpDataId === i.U
+    val nestedDataEvent = io.nestedwb.valid && nestedMatches(i) && io.nestedwb.bits.cSetDirty
+    val replacementError = io.replResp.valid && !io.replResp.bits.retry && replId === i.U &&
+      validReg(i) && io.replResp.bits.error
+    val deniedEvent = dataEvent && io.chiRXDAT.bits.respErr === ChiRespErr.NDERR ||
+      responseEvent && io.chiRXRSP.bits.respErr === ChiRespErr.NDERR ||
+      snoopResponseEvent && io.snpResp.bits.respErr === CompactChiRespErr.NDERR ||
+      snoopDataEvent && io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR ||
+      nestedDataEvent && io.nestedwb.bits.denied || replacementError
+    val corruptEvent = dataEvent &&
+      (io.chiRXDAT.bits.respErr === ChiRespErr.DERR || io.chiRXDAT.bits.respErr === ChiRespErr.NDERR) ||
+      responseEvent && io.chiRXRSP.bits.respErr === ChiRespErr.DERR ||
+      snoopResponseEvent && io.snpResp.bits.respErr === CompactChiRespErr.DERR ||
+      snoopDataEvent &&
+        (io.snpDataResp.bits.respErr === CompactChiRespErr.DERR || io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR)
+    val corruptBase = Mux(nestedDataEvent, io.nestedwb.bits.corrupt, corruptReg(i))
+    val allocating = io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U
+    deniedReg(i) := Mux(allocating, allocTask.denied || allocDir.error,
+      Mux(releaseNow(i), false.B, deniedReg(i) || deniedEvent))
+    corruptReg(i) := Mux(allocating, allocTask.corrupt,
+      Mux(releaseNow(i), false.B, corruptBase || corruptEvent))
   }
 
   val validCount = PopCount(validReg)

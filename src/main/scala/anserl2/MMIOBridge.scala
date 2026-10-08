@@ -24,10 +24,13 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val reqReg = RegInit(0.U.asTypeOf(new CCHIREQ(c, p)))
   val readDatValid = RegInit(false.B)
   val readDatReg = RegInit(0.U.asTypeOf(new CHIDownstreamData(d)))
+  val readCompletion = RegInit(false.B)
+  val readCompletionErr = RegInit(0.U(d.respErrBits.W))
+  val readMask = RegInit(0.U(p.beatCount.W))
   val writeData = RegInit(VecInit(Seq.fill(p.beatCount)(0.U(c.dataBits.W))))
   val writeByteEn = RegInit(VecInit(Seq.fill(p.beatCount)(0.U(c.byteEnableBits.W))))
   val writeMask = RegInit(0.U(p.beatCount.W))
-  val writeCombined = RegInit(false.B)
+  val writeCompletion = RegInit(false.B)
   val writeCompErr = RegInit(0.U(d.respErrBits.W))
   val sendBeat = RegInit(0.U(1.W))
   val writeTgt = RegInit(0.U(d.nodeIdBits.W))
@@ -40,9 +43,17 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpFull
   io.req.ready := state === sIdle && (isRead || isWrite)
   when (io.req.fire) {
+    assert(io.req.bits.size <= 6.U, "MMIO request exceeds the cache-line size")
+    assert(io.req.bits.opcode =/= CompactChiOpcode.Req.WriteNoSnpFull || io.req.bits.size === 6.U,
+      "WriteNoSnpFull must cover a complete cache line")
     reqReg := io.req.bits
     writeMask := 0.U
+    writeCompErr := 0.U
+    writeCompletion := false.B
     readDatValid := false.B
+    readCompletion := false.B
+    readCompletionErr := 0.U
+    readMask := 0.U
     state := Mux(isRead, sSendReq, sWriteDBID)
   }
 
@@ -52,7 +63,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.upRsp.bits.srcID := reqReg.tgtID
   io.upRsp.bits.tgtID := reqReg.srcID
   io.upRsp.bits.opcode := Mux(state === sWriteDBID,
-    CompactChiOpcode.Rsp.CompDBIDResp, CompactChiOpcode.Rsp.Comp)
+    CompactChiOpcode.Rsp.DBIDResp, CompactChiOpcode.Rsp.Comp)
   io.upRsp.bits.respErr := Mux(state === sSendWriteComp, writeCompErr, 0.U)
   io.upRsp.bits.dbID := Mux(state === sWriteDBID, mmioUpDBID, 0.U)
   when (state === sWriteDBID && io.upRsp.fire) {
@@ -65,12 +76,15 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val upDataIdValid = io.upDatIn.bits.dataID < p.beatCount.U
   io.upDatIn.ready := state === sCollectWrite && upDataIdValid
   when (io.upDatIn.fire) {
+    assert(reqReg.opcode =/= CompactChiOpcode.Req.WriteNoSnpFull || io.upDatIn.bits.byteEnable.andR,
+      "WriteNoSnpFull requires every byte enable")
+    assert(!writeMask(io.upDatIn.bits.dataID(0)), "duplicate MMIO write data beat")
     writeData(io.upDatIn.bits.dataID(0)) := io.upDatIn.bits.data
     writeByteEn(io.upDatIn.bits.dataID(0)) := io.upDatIn.bits.byteEnable
     val nextMask = writeMask | UIntToOH(io.upDatIn.bits.dataID, p.beatCount)
     writeMask := nextMask
     when (nextMask === Mux(reqReg.size === 6.U,
-      Fill(p.beatCount, 1.U(1.W)), 1.U)) {
+      Fill(p.beatCount, 1.U(1.W)), UIntToOH(reqReg.addr(5), p.beatCount))) {
       state := sSendReq
     }
   }
@@ -88,6 +102,10 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     DownstreamOpcode.ReadNoSnp)
   io.downReq.bits.size := reqReg.size
   io.downReq.bits.addr := reqReg.addr
+  io.downReq.bits.ns := reqReg.ns
+  io.downReq.bits.order := reqReg.order
+  io.downReq.bits.memAttr := reqReg.memAttr
+  io.downReq.bits.traceTag := reqReg.traceTag
   // No-retry contract: the MMIO bridge owns a reserved downstream TxnID and
   // runs with AllowRetry=0; a RetryAck would be a protocol error (asserted).
   io.downReq.bits.allowRetry := false.B
@@ -95,23 +113,31 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     state := Mux(requestIsWrite, sWaitWriteDBID, sWaitRead)
   }
 
-  io.downRsp.ready := state === sWaitWriteDBID || state === sWaitWriteComp
+  val waitingWriteResponse = state === sWaitWriteDBID || state === sSendWriteData || state === sWaitWriteComp
+  val writeCompletionNow = io.downRsp.fire && waitingWriteResponse &&
+    (io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp ||
+      io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)
+  io.downRsp.ready := waitingWriteResponse || state === sWaitRead
+  when (io.downRsp.fire && state === sWaitRead &&
+    io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData) {
+    readCompletion := true.B
+    readCompletionErr := io.downRsp.bits.respErr
+  }
   when (io.downRsp.fire && state === sWaitWriteDBID &&
     (io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDResp ||
       io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)) {
-    // CompDBIDResp completes the write; DBIDResp still expects a Comp.
-    writeCombined := io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp
+    // DBID controls data routing independently of completion arrival.
     writeTgt := io.downRsp.bits.srcID
     writeTxn := io.downRsp.bits.dbID
-    sendBeat := 0.U
+    sendBeat := Mux(reqReg.size === 6.U, 0.U, reqReg.addr(5))
     state := sSendWriteData
   }
   assert(!(io.downRsp.fire && io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck),
     "MMIO downstream request was retried despite AllowRetry=0")
-  when (io.downRsp.fire && state === sWaitWriteComp &&
-    io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp) {
+  when (writeCompletionNow) {
+    writeCompletion := true.B
     writeCompErr := io.downRsp.bits.respErr
-    state := sSendWriteComp
+    when (state === sWaitWriteComp) { state := sSendWriteComp }
   }
 
   io.downTxDat.valid := state === sSendWriteData
@@ -125,9 +151,9 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downTxDat.bits.byteEnable := writeByteEn(sendBeat)
   when (io.downTxDat.fire) {
     when (reqReg.size =/= 6.U || sendBeat === 1.U) {
-      // The combined CompDBIDResp variant completes without a downstream
-      // Comp; the split DBIDResp+Comp variant waits for it.
-      state := Mux(writeCombined, sSendWriteComp, sWaitWriteComp)
+      // Completion and the final data handshake may arrive in either order,
+      // including the same cycle. Both obligations precede the upstream Comp.
+      state := Mux(writeCompletion || writeCompletionNow, sSendWriteComp, sWaitWriteComp)
     }.otherwise {
       sendBeat := 1.U
     }
@@ -139,19 +165,24 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     readDatReg := io.downDat.bits
   }
 
-  io.upDat.valid := readDatValid
+  io.upDat.valid := readDatValid &&
+    (readDatReg.opcode =/= DownstreamDataOpcode.DataSepResp || readCompletion)
   io.upDat.bits := 0.U.asTypeOf(new CCHITXDATFlit(c))
   io.upDat.bits.txnID := reqReg.txnID
   io.upDat.bits.srcID := reqReg.tgtID
   io.upDat.bits.tgtID := reqReg.srcID
   io.upDat.bits.opcode := CompactChiOpcode.Dat.CompData
-  io.upDat.bits.respErr := readDatReg.respErr
+  io.upDat.bits.respErr := Mux(readDatReg.respErr === ChiRespErr.NDERR || readCompletionErr === ChiRespErr.NDERR,
+    ChiRespErr.NDERR, Mux(readDatReg.respErr === ChiRespErr.DERR || readCompletionErr === ChiRespErr.DERR,
+      ChiRespErr.DERR, readDatReg.respErr))
   io.upDat.bits.resp := readDatReg.resp
   io.upDat.bits.dataID := Mux(readDatReg.dataID === 2.U, 1.U, 0.U)
   io.upDat.bits.data := readDatReg.data
   when (io.upDat.fire) {
     readDatValid := false.B
-    when (reqReg.size =/= 6.U || readDatReg.dataID === 2.U) {
+    val nextReadMask = readMask | Mux(readDatReg.dataID === 2.U, 2.U, 1.U)
+    readMask := nextReadMask
+    when (reqReg.size =/= 6.U || nextReadMask === Fill(p.beatCount, 1.U(1.W))) {
       state := sIdle
     }
   }

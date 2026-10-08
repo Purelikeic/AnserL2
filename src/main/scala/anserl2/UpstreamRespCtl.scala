@@ -13,6 +13,7 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     val compAck = Input(Valid(new CCHICompAck(c)))
     val info = Output(Vec(p.mshrCount, Valid(new UpstreamRespInfo(p))))
     val block = Output(Bool())
+    val freeCount = Output(UInt(Widths.index(p.mshrCount + 1).W))
   })
 
   val validReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -31,25 +32,38 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   def needsAck(opcode: UInt): Bool = opcode === InternalOpcode.ReadShared ||
     opcode === InternalOpcode.ReadUnique || opcode === InternalOpcode.MakeUnique
 
-  val chooseRsp = io.rspIn.valid
-  val chooseDat = !chooseRsp && io.datIn.valid
+  val heldChoice = RegInit(false.B)
+  val heldRsp = RegInit(false.B)
+  val heldDbid = RegInit(0.U(p.mshrBits.W))
+  val chooseRsp = Mux(heldChoice, heldRsp, io.rspIn.valid)
+  val chooseDat = Mux(heldChoice, !heldRsp, !chooseRsp && io.datIn.valid)
   val chooseNeedsAck = Mux(chooseRsp, needsAck(io.rspIn.bits.opcode),
     Mux(chooseDat, needsAck(io.datIn.bits.task.opcode), false.B))
   val canAccept = !chooseNeedsAck || hasFree
   io.block := !hasFree
+  io.freeCount := PopCount(freeMask)
+  val selectedDbid = Mux(heldChoice, heldDbid, allocId)
+  when ((io.rspOut.valid && !io.rspOut.ready) || (io.datOut.valid && !io.datOut.ready)) {
+    heldChoice := true.B
+    heldRsp := chooseRsp
+    heldDbid := selectedDbid
+  }
+  when (io.rspIn.fire || io.datIn.fire) {
+    heldChoice := false.B
+  }
 
   io.rspIn.ready := chooseRsp && canAccept && io.rspOut.ready
-  io.datIn.ready := !chooseRsp && chooseDat && canAccept && io.datOut.ready
+  io.datIn.ready := chooseDat && canAccept && io.datOut.ready
   io.rspOut.valid := chooseRsp && canAccept
-  io.datOut.valid := !chooseRsp && chooseDat && canAccept
+  io.datOut.valid := chooseDat && canAccept
   io.rspOut.bits := io.rspIn.bits
   io.datOut.bits := io.datIn.bits
   val preserveIncomingDbid = io.rspIn.bits.opcode === InternalOpcode.WriteBackFull
   when (chooseNeedsAck) {
     when (chooseRsp) {
-      io.rspOut.bits.dbID := allocId
+      io.rspOut.bits.dbID := selectedDbid
     }.otherwise {
-      io.datOut.bits.task.dbID := allocId
+      io.datOut.bits.task.dbID := selectedDbid
     }
   }.elsewhen (preserveIncomingDbid) {
     // WriteBackCtl owns the WBF DBID. Keep it visible to the requester so
@@ -68,11 +82,11 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     validReg(releaseId) := false.B
   }
   when (allocFire) {
-    validReg(allocId) := true.B
-    srcReg(allocId) := allocSrc
-    txnReg(allocId) := allocTxn
-    setReg(allocId) := Mux(chooseRsp, io.rspIn.bits.set, io.datIn.bits.task.set)
-    tagReg(allocId) := Mux(chooseRsp, io.rspIn.bits.tag, io.datIn.bits.task.tag)
+    validReg(selectedDbid) := true.B
+    srcReg(selectedDbid) := allocSrc
+    txnReg(selectedDbid) := allocTxn
+    setReg(selectedDbid) := Mux(chooseRsp, io.rspIn.bits.set, io.datIn.bits.task.set)
+    tagReg(selectedDbid) := Mux(chooseRsp, io.rspIn.bits.tag, io.datIn.bits.task.tag)
   }
 
   for (i <- 0 until p.mshrCount) {

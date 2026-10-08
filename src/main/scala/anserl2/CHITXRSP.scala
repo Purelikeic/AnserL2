@@ -37,8 +37,8 @@ class CHITXRSP(d: ChiParams, p: CacheParams) extends Module {
   encoded.tgtID := taskReg.srcID
   encoded.opcode := taskReg.chiOpcode(4, 0)
   encoded.dbID := 0.U
-  encoded.respErr := Mux(taskReg.denied, CompactChiRespErr.NDERR,
-    CompactChiRespErr.NoError)
+  encoded.respErr := Mux(taskReg.denied, ChiRespErr.NDERR,
+    ChiRespErr.NoError)
   encoded.resp := taskReg.resp
   encoded.fwdState := taskReg.fwdState
   encoded.pCrdType := 0.U

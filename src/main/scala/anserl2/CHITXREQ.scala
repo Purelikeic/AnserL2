@@ -3,40 +3,59 @@ package anserl2
 import chisel3._
 import chisel3.util._
 
-/** Encodes an internal MSHR request for the downstream CHI TXREQ channel. */
+/** CPL2 TXREQ boundary: reserved MainPipe entrance, then MSHR entrance. */
 class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   require(d.addrBits == p.addrBits)
   require(p.lineOffsetBits == 6, "TXREQ address reconstruction assumes 64-byte lines")
 
   val io = IO(new Bundle {
+    val pipeTask = Flipped(Decoupled(new TaskBundle(p)))
     val task = Flipped(Decoupled(new TaskBundle(p)))
+    val pipeStatusVec = Input(Vec(5, Valid(new PipeStatusWithCCHI(p))))
+    val block = Output(Bool())
     val req = Decoupled(new CHITXREQFlit(d))
+    val sliceId = Input(UInt(p.sliceBits.W))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
+    val homeNodeId = Input(UInt(d.nodeIdBits.W))
   })
 
-  val active = RegInit(false.B)
-  val taskReg = RegInit(0.U.asTypeOf(new TaskBundle(p)))
-  io.task.ready := !active
-  when (io.task.fire) {
-    active := true.B
-    taskReg := io.task.bits
-  }
-  when (io.req.fire) {
-    active := false.B
-  }
+  val queue = Module(new Queue(new TaskBundle(p), p.mshrCount))
+  val s2 = io.pipeStatusVec(1)
+  val returnCredit = s2.valid && !(s2.bits.mshrTask && s2.bits.txTarget(TxTarget.ChiReq))
+  val inflight = PopCount(io.pipeStatusVec.drop(1).map(s =>
+    s.valid && s.bits.mshrTask && s.bits.txTarget(TxTarget.ChiReq))) +&
+    1.U - returnCredit.asUInt +& queue.io.count
+  val noSpace = inflight >= p.mshrCount.U
+  io.block := noSpace
 
-  io.req.valid := active
-  io.req.bits.txnID := taskReg.txnID
+  // MainPipe already owns its queue slot through RequestArb lookahead.
+  // Only the direct MSHR entrance may wait here.
+  io.pipeTask.ready := true.B
+  io.task.ready := !io.pipeTask.valid && !noSpace
+  queue.io.enq.valid := io.pipeTask.valid || io.task.valid && !noSpace
+  queue.io.enq.bits := Mux(io.pipeTask.valid, io.pipeTask.bits, io.task.bits)
+
+  val task = queue.io.deq.bits
+  io.req.valid := queue.io.deq.valid
+  queue.io.deq.ready := io.req.ready
+  io.req.bits := 0.U.asTypeOf(new CHITXREQFlit(d))
+  io.req.bits.txnID := task.txnID
   io.req.bits.srcID := io.l2NodeId
-  io.req.bits.tgtID := taskReg.tgtID
-  io.req.bits.opcode := taskReg.chiOpcode(d.reqOpcodeBits - 1, 0)
-  io.req.bits.size := taskReg.size
-  io.req.bits.addr := Cat(taskReg.tag, taskReg.set, taskReg.off)
-  io.req.bits.ns := false.B
-  io.req.bits.order := 0.U
-  io.req.bits.memAttr := 0.U
-  io.req.bits.expCompAck := taskReg.expCompData
-  io.req.bits.allowRetry := taskReg.allowRetry
-  io.req.bits.pCrdType := taskReg.pCrdType
-  io.req.bits.traceTag := false.B
+  io.req.bits.tgtID := io.homeNodeId
+  io.req.bits.opcode := task.chiOpcode(d.reqOpcodeBits - 1, 0)
+  io.req.bits.size := p.lineOffsetBits.U
+  io.req.bits.addr := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(p.lineOffsetBits.W))
+  io.req.bits.memAttr := task.memAttr
+  io.req.bits.likelyShared := task.likelyShared
+  io.req.bits.expCompAck := task.expCompData
+  io.req.bits.allowRetry := task.allowRetry
+  io.req.bits.pCrdType := task.pCrdType
+
+  assert(inflight <= p.mshrCount.U, "in-flight overflow at TXREQ")
+  assert(!io.pipeTask.valid || queue.io.enq.ready, "MainPipe lost its reserved TXREQ slot")
+  assert(PopCount(Seq(io.pipeTask.fire, io.task.fire)) <= 1.U, "multiple TXREQ winners")
+  assert(!queue.io.enq.fire || io.pipeTask.fire || io.task.fire, "TXREQ enqueue has no source")
+  assert(!io.task.fire || queue.io.enq.fire, "MSHR TXREQ accepted without storage")
+  assert(!io.req.valid || !io.req.bits.allowRetry || io.req.bits.pCrdType === 0.U,
+    "initial TXREQ carries a retry credit type")
 }

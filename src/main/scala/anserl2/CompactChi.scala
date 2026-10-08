@@ -1,6 +1,7 @@
 package anserl2
 
 import chisel3._
+import chisel3.util.log2Ceil
 
 /** Widths taken from Compact CHI 0828 section 9.1 and the CPL2 defaults. */
 final case class CompactChiParams(
@@ -11,7 +12,7 @@ final case class CompactChiParams(
   dbidBits: Int = 8,
   tagAliasBits: Int = 1,
   dataBits: Int = 256,
-  dataIdBits: Int = 2,
+  dataIdBits: Int = 1,
   downReqOpcodeBits: Int = 7,
   reqOpcodeBits: Int = 6,
   evtOpcodeBits: Int = 1,
@@ -28,7 +29,7 @@ final case class CompactChiParams(
 ) {
   require(dataBits == 64 || dataBits == 128 || dataBits == 256 || dataBits == 512)
   require(dataBits % 8 == 0)
-  require(dataIdBits == 2, "Compact CHI DataID uses the 16-byte chunk encoding")
+  require(dataIdBits == log2Ceil(512 / dataBits), "Compact CHI DataID width is log2(512 / Data_Width)")
   val byteEnableBits: Int = dataBits / 8
   val dataBytes: Int = dataBits / 8
   val snoopAddrBits: Int = addrBits - 3
@@ -55,8 +56,15 @@ final case class ChiParams(
 
 object CompactChiRespErr {
   val NoError = 0.U(2.W)
-  val NDERR = 1.U(2.W)
+  val NDERR = 3.U(2.W)
   val DERR = 2.U(2.W)
+}
+
+object ChiRespErr {
+  val NoError = 0.U(2.W)
+  val EXOK = 1.U(2.W)
+  val DERR = 2.U(2.W)
+  val NDERR = 3.U(2.W)
 }
 
 object DownstreamOpcode {
@@ -65,12 +73,17 @@ object DownstreamOpcode {
   val MakeUnique = 0x0c.U(7.W)
   val Evict = 0x0d.U(7.W)
   val WriteBackFull = 0x1b.U(7.W)
+  val WriteCleanFull = 0x17.U(7.W)
+  val WriteEvictOrEvict = 0x42.U(7.W)
   val WriteNoSnpPtl = 0x1c.U(7.W)
   val WriteNoSnpFull = 0x1d.U(7.W)
   val ReadNotSharedDirty = 0x26.U(7.W)
   val MakeInvalid = 0x0f.U(7.W)
   val CleanShared = 0x10.U(7.W)
   val CleanInvalid = 0x11.U(7.W)
+
+  def isRelease(opcode: UInt): Bool = opcode === Evict || opcode === WriteBackFull ||
+    opcode === WriteCleanFull || opcode === WriteEvictOrEvict
 }
 
 object DownstreamResponseOpcode {
@@ -275,6 +288,7 @@ class CHITXREQFlit(d: ChiParams) extends Bundle {
   val ns = Bool()
   val order = UInt(2.W)
   val memAttr = UInt(4.W)
+  val likelyShared = Bool()
   val expCompAck = Bool()
   val allowRetry = Bool()
   val pCrdType = UInt(4.W)

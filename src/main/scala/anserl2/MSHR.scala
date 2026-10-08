@@ -71,14 +71,16 @@ object MSHRState {
     val isSnoop = task.channel === TaskChannel.Snp
     val isCmo = InternalOpcode.isCmo(task.opcode)
     val isMakeUnique = task.opcode === InternalOpcode.MakeUnique
-    val wantsDownstreamReq = !isSnoop && (!dir.hit ||
+    val wantsDownstreamReq = !task.cmoAll && (!isSnoop && (!dir.hit ||
       ((task.opcode === InternalOpcode.ReadUnique || isMakeUnique) &&
-        dir.meta.state === CacheState.SC)) || isCmo
+        dir.meta.state === CacheState.SC)) || isCmo)
     val wantsDataBeats = !isSnoop && !isCmo && !isMakeUnique
     val probesClient = dir.hit && dir.meta.client &&
       (isSnoop || InternalOpcode.isRead(task.opcode) || isMakeUnique || isCmo)
     val dirtyCmoVictim = isCmo && task.opcode =/= InternalOpcode.MakeInvalid &&
       dir.hit && dir.meta.state === CacheState.UD
+    val cmoRelease = isCmo && dir.hit && dir.meta.state =/= CacheState.I &&
+      (task.opcode === InternalOpcode.CleanInvalid || dirtyCmoVictim)
 
     s.s_acquire := !wantsDownstreamReq
     s.s_reissue := !wantsDownstreamReq
@@ -86,7 +88,7 @@ object MSHRState {
     s.s_snpresp := !isSnoop
     s.s_dct := !(isSnoop && isFwdedSnoop(task.chiOpcode))
     s.s_cmoresp := !isCmo
-    s.s_cmometaw := !isCmo
+    s.s_cmometaw := task.opcode =/= InternalOpcode.CleanShared || !dir.hit
     s.s_rsnoop := !(probesClient && !isSnoop)
     s.s_psnoop := !(probesClient && isSnoop)
     s.w_rsnoopackfirst := !(probesClient && !isSnoop)
@@ -100,8 +102,8 @@ object MSHRState {
     // CompAck; CMO requests and victim writebacks run with ExpCompAck=0.
     s.s_rcompack := !(wantsDownstreamReq && !isCmo)
     s.w_replResp := isSnoop || isCmo || dir.hit
-    s.s_release := !dirtyCmoVictim
-    s.w_releaseack := !dirtyCmoVictim
+    s.s_release := !cmoRelease
+    s.w_releaseack := !cmoRelease
     s.s_cbwrdata := !dirtyCmoVictim
     s
   }

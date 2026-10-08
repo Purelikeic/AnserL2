@@ -49,14 +49,21 @@ class L2Cache(
   // may additionally be dropped when it duplicates a live MSHR (a local
   // prefetch requires no external completion).
   val pftOut = Wire(Decoupled(new PrefetchReq(p)))
-  val pftFromBOP = pftOut.valid && !io.prefetchTask.valid
-  val pftSet = pftOut.bits.address(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
-  val pftTag = pftOut.bits.address(p.addrBits - 1, p.lineOffsetBits + p.setBits)
+  val pftArb = Module(new StableArbiter(new PrefetchReq(p), 2))
+  pftArb.io.in(0) <> io.prefetchTask
+  pftArb.io.in(1) <> bop.io.out
+  pftOut.valid := pftArb.io.out.valid
+  pftOut.bits := pftArb.io.out.bits
+  val pftFromBOP = pftOut.valid && pftArb.io.chosen === 1.U
+  val pftSet = CacheAddress.set(pftOut.bits.address, p)
+  val pftTag = CacheAddress.tag(pftOut.bits.address, p)
   val pftConflicts = Wire(Vec(sliceCount, Bool()))
   mmio.io.l2NodeId := io.l2NodeId
   mmio.io.homeNodeId := io.homeNodeId
-  for (slice <- slices) {
+  for ((slice, i) <- slices.zipWithIndex) {
+    slice.io.sliceId := i.U
     slice.io.l2NodeId := io.l2NodeId
+    slice.io.homeNodeId := io.homeNodeId
     slice.io.vaddr := io.vaddr
     slice.io.flush := io.flush
   }
@@ -71,31 +78,36 @@ class L2Cache(
   val reqIsDemandRead = io.req.bits.opcode === CompactChiOpcode.Req.ReadOnce ||
     io.req.bits.opcode === CompactChiOpcode.Req.ReadShared ||
     io.req.bits.opcode === CompactChiOpcode.Req.ReadUnique
+  val reqOffered = RegInit(false.B)
+  when (io.req.valid && !io.req.ready && !io.flush) { reqOffered := true.B }
+  when (io.req.fire) { reqOffered := false.B }
+  val admitReq = reqIsMMIO || !io.flush || reqOffered
+  val pftOffered = RegInit(false.B)
+  when (pftOut.valid && !pftOut.ready && !io.flush) { pftOffered := true.B }
+  when (pftArb.io.out.fire) { pftOffered := false.B }
+  val admitPft = !io.flush || pftOffered
   val evtSel = io.evt.bits.addr(7, 6)
   val pftSel = pftOut.bits.address(7, 6)
-  val dropLocalPft = pftFromBOP && pftConflicts(pftSel)
+  val dropLocalPft = pftFromBOP && !pftOffered && pftConflicts(pftSel)
   bop.io.train.valid := io.req.fire && reqIsDemandRead
   bop.io.train.bits := io.req.bits.addr
-  pftOut.valid := io.prefetchTask.valid || bop.io.out.valid
-  pftOut.bits := Mux(io.prefetchTask.valid, io.prefetchTask.bits, bop.io.out.bits)
-  io.prefetchTask.ready := pftOut.ready
-  bop.io.out.ready := pftOut.ready && !io.prefetchTask.valid || dropLocalPft
+  pftArb.io.out.ready := pftOut.ready || dropLocalPft
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     conflict := slice.io.msInfo.map(m => m.valid &&
       m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ ||_)
-    slice.io.req.valid := io.req.valid && !reqIsMMIO && reqSel === i.U
+    slice.io.req.valid := io.req.valid && !reqIsMMIO && admitReq && reqSel === i.U
     slice.io.req.bits := io.req.bits
     slice.io.evt.valid := io.evt.valid && evtSel === i.U
     slice.io.evt.bits := io.evt.bits
-    slice.io.prefetchTask.valid := pftOut.valid && pftSel === i.U && !dropLocalPft
+    slice.io.prefetchTask.valid := pftOut.valid && admitPft && pftSel === i.U && !dropLocalPft
     slice.io.prefetchTask.bits := pftOut.bits
   }
   mmio.io.req.valid := io.req.valid && reqIsMMIO
   mmio.io.req.bits := io.req.bits
-  io.req.ready := Mux(reqIsMMIO, mmio.io.req.ready,
+  io.req.ready := admitReq && Mux(reqIsMMIO, mmio.io.req.ready,
     Mux1H(UIntToOH(reqSel, sliceCount), slices.map(_.io.req.ready)))
   io.evt.ready := Mux1H(UIntToOH(evtSel, sliceCount), slices.map(_.io.evt.ready))
-  pftOut.ready := Mux1H(UIntToOH(pftSel, sliceCount),
+  pftOut.ready := admitPft && Mux1H(UIntToOH(pftSel, sliceCount),
     slices.map(_.io.prefetchTask.ready))
 
   def upstreamEncoded(local: UInt, slice: Int): UInt = {
@@ -107,12 +119,12 @@ class L2Cache(
       slice.U(sliceBits.W), local(downstreamLocalBits - 1, 0))
   }
 
-  val upRspArb = Module(new Arbiter(new CCHITXRSPFlit(c), sliceCount + 1))
-  val upDatArb = Module(new Arbiter(new CCHITXDATFlit(c), sliceCount + 1))
-  val upSnpArb = Module(new Arbiter(new CCHISNPFlit(c), sliceCount))
-  val downReqArb = Module(new Arbiter(new CHITXREQFlit(d), sliceCount + 1))
-  val downRspArb = Module(new Arbiter(new CHIRSPFlit(d), sliceCount))
-  val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), sliceCount + 1))
+  val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), sliceCount + 1))
+  val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), sliceCount + 1))
+  val upSnpArb = Module(new StableArbiter(new CCHISNPFlit(c), sliceCount))
+  val downReqArb = Module(new StableArbiter(new CHITXREQFlit(d), sliceCount + 1))
+  val downRspArb = Module(new StableArbiter(new CHIRSPFlit(d), sliceCount))
+  val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), sliceCount + 1))
 
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     upRspArb.io.in(i).valid := slice.io.upRsp.valid
@@ -174,21 +186,33 @@ class L2Cache(
   val downRspMMIO = io.downRsp.bits.txnID(d.txnIdBits - 1)
   val downDatMMIO = io.downDat.bits.txnID(d.txnIdBits - 1)
   val isPCrdGrant = io.downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
+  val credits = Module(new RetryOwnerCtl(d, p))
+  credits.io.retry.valid := io.downRsp.fire && !downRspMMIO &&
+    io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck
+  credits.io.retry.bits := io.downRsp.bits
+  credits.io.grant.valid := io.downRsp.valid && isPCrdGrant
+  credits.io.grant.bits := io.downRsp.bits
+  val creditSlice = credits.io.routed.bits.owner(downstreamLocalBits + sliceBits - 1, downstreamLocalBits)
+  val dispatchCredit = credits.io.routed.valid && !(io.downRsp.valid && !isPCrdGrant)
+  credits.io.routed.ready := !(io.downRsp.valid && !isPCrdGrant) &&
+    Mux1H(UIntToOH(creditSlice, sliceCount), slices.map(_.io.downRsp.ready))
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
-    slice.io.downRsp.valid := io.downRsp.valid && !downRspMMIO &&
-      (isPCrdGrant || downRspSlice === i.U)
-    slice.io.downRsp.bits := io.downRsp.bits
-    slice.io.downRsp.bits.txnID := io.downRsp.bits.txnID(downstreamLocalBits - 1, 0)
+    slice.io.downRsp.valid := (io.downRsp.valid && !downRspMMIO && !isPCrdGrant && downRspSlice === i.U) ||
+      (dispatchCredit && creditSlice === i.U)
+    slice.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.grant, io.downRsp.bits)
+    slice.io.downRsp.bits.txnID := Mux(dispatchCredit,
+      credits.io.routed.bits.owner(downstreamLocalBits - 1, 0),
+      io.downRsp.bits.txnID(downstreamLocalBits - 1, 0))
     slice.io.downDat.valid := io.downDat.valid && !downDatMMIO && downDatSlice === i.U
     slice.io.downDat.bits := io.downDat.bits
     slice.io.downDat.bits.txnID := io.downDat.bits.txnID(downstreamLocalBits - 1, 0)
   }
-  mmio.io.downRsp.valid := io.downRsp.valid && downRspMMIO
+  mmio.io.downRsp.valid := io.downRsp.valid && downRspMMIO && !isPCrdGrant
   mmio.io.downRsp.bits := io.downRsp.bits
   mmio.io.downDat.valid := io.downDat.valid && downDatMMIO
   mmio.io.downDat.bits := io.downDat.bits
-  io.downRsp.ready := Mux(downRspMMIO, mmio.io.downRsp.ready,
-    Mux(isPCrdGrant, slices.map(_.io.downRsp.ready).reduce(_ && _),
+  io.downRsp.ready := Mux(isPCrdGrant, credits.io.grant.ready,
+    Mux(downRspMMIO, mmio.io.downRsp.ready,
       Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready))))
   io.downDat.ready := Mux(downDatMMIO, mmio.io.downDat.ready,
     Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)))

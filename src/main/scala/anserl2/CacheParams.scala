@@ -1,6 +1,7 @@
 package anserl2
 
-import chisel3.util.log2Ceil
+import chisel3._
+import chisel3.util.{Cat, log2Ceil}
 
 final case class CacheParams(
   sets: Int = 128,
@@ -21,7 +22,8 @@ final case class CacheParams(
   val lineOffsetBits: Int = log2Ceil(lineBytes)
   val beatBits: Int = log2Ceil(beatBytes)
   val beatCount: Int = lineBytes / beatBytes
-  val tagBits: Int = addrBits - lineOffsetBits - setBits
+  val sliceBits: Int = 2
+  val tagBits: Int = addrBits - lineOffsetBits - sliceBits - setBits
   val mshrBits: Int = math.max(1, log2Ceil(mshrCount))
   val wbbEntries: Int = mshrCount + wbbReserved
   val wbbBits: Int = math.max(1, log2Ceil(math.max(1, wbbEntries)))
@@ -29,10 +31,20 @@ final case class CacheParams(
   val lineBits: Int = lineBytes * 8
   val setMask: BigInt = BigInt(sets - 1)
 
-  require(addrBits > lineOffsetBits + setBits, "address width is too small")
+  require(addrBits > lineOffsetBits + sliceBits + setBits, "address width is too small")
 
-  def setOf(address: BigInt): Int = ((address >> lineOffsetBits) & setMask).toInt
-  def tagOf(address: BigInt): BigInt = address >> (lineOffsetBits + setBits)
+  def setOf(address: BigInt): Int = ((address >> (lineOffsetBits + sliceBits)) & setMask).toInt
+  def tagOf(address: BigInt): BigInt = address >> (lineOffsetBits + sliceBits + setBits)
+}
+
+object CacheAddress {
+  def set(address: UInt, p: CacheParams): UInt =
+    if (p.setBits == 0) 0.U else address(p.lineOffsetBits + p.sliceBits + p.setBits - 1,
+      p.lineOffsetBits + p.sliceBits)
+  def tag(address: UInt, p: CacheParams): UInt =
+    address(p.addrBits - 1, p.lineOffsetBits + p.sliceBits + p.setBits)
+  def restore(tag: UInt, set: UInt, sliceId: UInt, offset: UInt): UInt =
+    Cat(tag, set, sliceId, offset)
 }
 
 object Widths {

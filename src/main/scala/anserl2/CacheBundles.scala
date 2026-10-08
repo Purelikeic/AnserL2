@@ -10,6 +10,8 @@ object CacheState extends ChiselEnum {
 class MetaEntry(p: CacheParams) extends Bundle {
   val state = CacheState()
   val client = Bool()
+  val clientState = UInt(2.W)
+  val clientID = UInt(ProtocolWidths.nodeId.W)
   val alias = Bool()
   val prefetch = Bool()
   val prefetchSrc = UInt(2.W)
@@ -17,6 +19,22 @@ class MetaEntry(p: CacheParams) extends Bundle {
   val tagErr = Bool()
   val dataErr = Bool()
 
+}
+
+/** Bit-identical metadata snapshot for task queues. A plain state encoding
+  * avoids legacy Chisel Enum annotations on Mem ports; live state remains
+  * strongly typed in Directory/MSHRCtl. */
+class MetaSnapshot(p: CacheParams) extends Bundle {
+  val state = UInt(2.W)
+  val client = Bool()
+  val clientState = UInt(2.W)
+  val clientID = UInt(ProtocolWidths.nodeId.W)
+  val alias = Bool()
+  val prefetch = Bool()
+  val prefetchSrc = UInt(2.W)
+  val accessed = Bool()
+  val tagErr = Bool()
+  val dataErr = Bool()
 }
 
 class MSHRInfo(p: CacheParams) extends Bundle {
@@ -43,6 +61,18 @@ class MSHRInfo(p: CacheParams) extends Bundle {
   val releaseToClean = Bool()
 }
 
+class NestedWriteback(p: CacheParams) extends Bundle {
+  val set = UInt(p.setBits.W)
+  val tag = UInt(p.tagBits.W)
+  val cSetDirty = Bool()
+  val bInvDirty = Bool()
+  val bToClean = Bool()
+  val bToShared = Bool()
+  val bToInvalid = Bool()
+  val denied = Bool()
+  val corrupt = Bool()
+}
+
 class DirRead(p: CacheParams) extends Bundle {
   val tag = UInt(p.tagBits.W)
   val set = UInt(p.setBits.W)
@@ -52,6 +82,8 @@ class DirRead(p: CacheParams) extends Bundle {
   val cmoAll = Bool()
   val cmoWay = UInt(p.wayBits.W)
   val refillPrefetch = Bool()
+  val channel = UInt(2.W)
+  val opcode = UInt(4.W)
 
 }
 

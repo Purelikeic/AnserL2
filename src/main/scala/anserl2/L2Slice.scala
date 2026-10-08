@@ -14,7 +14,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
+    val sliceId = Input(UInt(p.sliceBits.W))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
+    val homeNodeId = Input(UInt(d.nodeIdBits.W))
     val upRsp = Decoupled(new CCHITXRSPFlit(c))
     val upDat = Decoupled(new CCHITXDATFlit(c))
     val upSnp = Decoupled(new CCHISNPFlit(c))
@@ -59,7 +61,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val downTxRsp = Module(new CHITXRSP(d, p))
   val downTxDat = Module(new CHITXDAT(d, p))
   val dctTxDat = Module(new CHITXDAT(d, p))
-  val downDatArb = Module(new Arbiter(new CHITXDATFlit(d), 2))
+  val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), 2))
   val taskQueueDepth = math.max(4, p.mshrCount)
   val cchiRspQueue = Module(new Queue(new TaskBundle(p), taskQueueDepth))
   val cchiDatQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
@@ -67,8 +69,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val chiDatQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
   val dctQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
   val flushCtl = Module(new FlushCtl(p))
-  val reqEntranceArb = Module(new Arbiter(new TaskBundle(p), 2))
-  val mshrTaskArb = Module(new Arbiter(new TaskBundle(p), 2))
+  val reqEntranceArb = Module(new StableArbiter(new TaskBundle(p), 2))
+  val mshrTaskArb = Module(new StableArbiter(new TaskBundle(p), 2))
   val mshrFree_q = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   mshrFree_q := VecInit(Seq.fill(p.mshrCount)(false.B))
   when (mainPipe.io.mshrDone.valid) {
@@ -85,7 +87,14 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   reqEntranceArb.io.in(0) <> reqBuffer.io.out
   reqEntranceArb.io.in(1) <> flushCtl.io.task
   requestArb.io.reqTask <> reqEntranceArb.io.out
-  flushCtl.io.flush := io.flush
+  val flushStarted = RegInit(false.B)
+  val drained = mshrCtl.io.count === 0.U && reqBuffer.io.empty && !rxreq.io.task.valid && !rxevt.io.task.valid &&
+    !requestArb.io.replayStatus.valid && !requestArb.io.pending_s2.valid &&
+    !requestArb.io.taskToPipe_s2.valid && !mainPipe.io.statusVecToTX.map(_.valid).reduce(_ || _) &&
+    !writeBackCtl.io.info.map(_.valid).reduce(_ || _) && !upstreamRespCtl.io.info.map(_.valid).reduce(_ || _)
+  when (!io.flush) { flushStarted := false.B }
+    .elsewhen (!flushStarted && drained) { flushStarted := true.B }
+  flushCtl.io.flush := io.flush && flushStarted
   flushCtl.io.lineDone := mainPipe.io.cmoLineDone
   // Hold Flush tasks while any downstream Snoop task sits in s2-s5. Only
   // registered stage indicators feed this so the hold does not close a
@@ -103,6 +112,16 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mshrTaskArb.io.in(1) <> writeBackCtl.io.drainTask
   requestArb.io.mshrTask <> mshrTaskArb.io.out
   requestArb.io.fromMSHRCtl := mshrCtl.io.block
+  // Reserve MSHRs for ordinary tasks already accepted into s2/s3. Their
+  // directory outcomes are not known at admission, so count the worst case.
+  val pendingAllocations = PopCount(Seq(
+    requestArb.io.statusVec(1).valid && !requestArb.io.statusVec(1).bits.mshrTask &&
+      requestArb.io.statusVec(1).bits.channel =/= TaskChannel.Evt,
+    requestArb.io.taskToPipe_s2.valid && !requestArb.io.taskToPipe_s2.bits.mshrTask &&
+      requestArb.io.taskToPipe_s2.bits.channel =/= TaskChannel.Evt))
+  val allocatedAndPending = mshrCtl.io.count +& pendingAllocations
+  requestArb.io.fromMSHRCtl.blockREQ := allocatedAndPending >= (p.mshrCount - 1).U
+  requestArb.io.fromMSHRCtl.blockSNP := allocatedAndPending >= p.mshrCount.U
   // Transmit task admission accounting: every task already in the pipe
   // (s2/s3 by declared target, s4/s5 by pending target) plus the tasks
   // already queued reserve a slot in their target queue, so an in-flight
@@ -120,23 +139,25 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val s3Task = requestArb.io.taskToPipe_s2
     val s4Status = mainPipe.io.statusVecToTX(1)
     val s5Status = mainPipe.io.statusVecToTX(2)
-    val pipeTasks = Seq(s2Status.valid && s2Status.bits.txTarget(target),
+    val replay = requestArb.io.replayStatus
+    val pipeTasks = Seq(replay.valid && replay.bits.txTarget(target),
+      s2Status.valid && s2Status.bits.txTarget(target),
       s3Task.valid && s3Task.bits.txTarget(target),
       s4Status.valid && s4Status.bits.txTarget(target),
       s5Status.valid && s5Status.bits.txTarget(target))
     txQueueCount(target) +& PopCount(pipeTasks)
   }
   def txNearFull(target: Int): Bool = txInflight(target) >= taskQueueDepth.U
-  def txNearFullMshr(target: Int): Bool = txInflight(target) >= (taskQueueDepth - 2).U
+  def txDemandFull(target: Int): Bool = txInflight(target) >= (taskQueueDepth - 2).U
   requestArb.io.fromMainPipe := 0.U.asTypeOf(new BlockInfo)
-  requestArb.io.fromMainPipe.blockREQ := txNearFull(TxTarget.CchiRsp) ||
-    txNearFull(TxTarget.CchiDat)
-  requestArb.io.fromMainPipe.blockSNP := txNearFull(TxTarget.ChiRsp) ||
-    txNearFull(TxTarget.ChiDat) || txNearFull(TxTarget.Dct)
-  requestArb.io.fromMainPipe.blockEVT := txNearFull(TxTarget.CchiRsp)
-  requestArb.io.fromMainPipe.blockMSHR := txNearFullMshr(TxTarget.CchiRsp) ||
-    txNearFullMshr(TxTarget.CchiDat) || txNearFullMshr(TxTarget.ChiRsp) ||
-    txNearFullMshr(TxTarget.ChiDat) || txNearFullMshr(TxTarget.Dct)
+  requestArb.io.fromMainPipe.blockCmo := flushCtl.io.snpBlock
+  val pendingResponseContexts = PopCount(Seq(
+    requestArb.io.replayStatus.valid && InternalOpcode.needsCompAck(requestArb.io.replayStatus.bits.opcode) &&
+      (requestArb.io.replayStatus.bits.txTarget(TxTarget.CchiRsp) ||
+        requestArb.io.replayStatus.bits.txTarget(TxTarget.CchiDat)),
+    requestArb.io.statusVecToTX(1).valid && requestArb.io.statusVecToTX(1).bits.needsCompAck) ++
+    mainPipe.io.statusVecToTX.map(s => s.valid && s.bits.needsCompAck))
+  requestArb.io.fromUpResp := upstreamRespCtl.io.freeCount <= pendingResponseContexts
   when (mainPipe.io.statusVecToTX(2).valid) {
     val s5Target = mainPipe.io.statusVecToTX(2).bits.txTarget
     assert(!s5Target(TxTarget.CchiRsp) || cchiRspQueue.io.enq.ready,
@@ -149,12 +170,19 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       (!s5Target(TxTarget.Dct) || dctQueue.io.enq.ready))),
       "s5 task lost its downstream data/DCT queue slot")
   }
-  requestArb.io.fromUpTXRSP := txNearFull(TxTarget.CchiRsp)
-  requestArb.io.fromUpTXDAT := txNearFull(TxTarget.CchiDat)
-  requestArb.io.fromDownTXREQ := !txReq.io.task.ready
-  requestArb.io.fromDownTXRSP := txNearFull(TxTarget.ChiRsp)
-  requestArb.io.fromDownTXDAT := txNearFull(TxTarget.ChiDat) ||
-    txNearFull(TxTarget.Dct)
+  requestArb.io.fromUpTXRSP := txDemandFull(TxTarget.CchiRsp)
+  requestArb.io.fromUpTXDAT := txDemandFull(TxTarget.CchiDat)
+  requestArb.io.fromDownTXREQ := txReq.io.block
+  requestArb.io.fromDownTXRSP := txDemandFull(TxTarget.ChiRsp)
+  requestArb.io.fromDownTXDAT := txDemandFull(TxTarget.ChiDat)
+  requestArb.io.fromDownDCT := txDemandFull(TxTarget.Dct)
+  val replayTxBlock = Wire(Vec(TxTarget.width, Bool()))
+  replayTxBlock.foreach(_ := false.B)
+  for (target <- Seq(TxTarget.CchiRsp, TxTarget.CchiDat, TxTarget.ChiRsp, TxTarget.ChiDat, TxTarget.Dct)) {
+    replayTxBlock(target) := txNearFull(target)
+  }
+  replayTxBlock(TxTarget.ChiReq) := txReq.io.block
+  requestArb.io.replayTxBlock := replayTxBlock.asUInt
   requestArb.io.msInfo := mshrCtl.io.msInfo
 
   reqBuffer.io.mshrInfo := mshrCtl.io.msInfo
@@ -170,6 +198,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   mshrCtl.io.free := mshrFree_q
   mshrCtl.io.upRespInfo := upstreamRespCtl.io.info
+  mshrCtl.io.wbfInfo := writeBackCtl.io.info
   mshrCtl.io.replResp := directory.io.replResp
   mshrCtl.io.victimDataReady := mainPipe.io.victimDataReady
   mshrCtl.io.victimReleaseDone := mainPipe.io.victimReleaseDone
@@ -187,21 +216,28 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   dataStorage.io.req := mainPipe.io.dsReq_s3
   dataStorage.io.wdata := mainPipe.io.dsWdata_s3
 
-  cchiRspQueue.io.enq <> mainPipe.io.cchiTXRSPTask
-  cchiDatQueue.io.enq <> mainPipe.io.cchiTXDATTask
+  upstreamRespCtl.io.rspIn <> mainPipe.io.cchiTXRSPTask
+  upstreamRespCtl.io.datIn <> mainPipe.io.cchiTXDATTask
+  cchiRspQueue.io.enq <> upstreamRespCtl.io.rspOut
+  cchiDatQueue.io.enq <> upstreamRespCtl.io.datOut
   chiRspQueue.io.enq <> mainPipe.io.chiTXRSPTask
   chiDatQueue.io.enq <> mainPipe.io.chiTXDATTask
   dctQueue.io.enq <> mainPipe.io.chiDCTTask
 
-  txRsp.io.task <> upstreamRespCtl.io.rspOut
+  txRsp.io.task <> cchiRspQueue.io.deq
   txRsp.io.l2NodeId := io.l2NodeId
-  upstreamRespCtl.io.rspIn <> writeBackCtl.io.taskOut
-  writeBackCtl.io.taskIn <> cchiRspQueue.io.deq
+  writeBackCtl.io.alloc := mainPipe.io.writeBackAlloc
+  mainPipe.io.writeBackAllocId := writeBackCtl.io.allocId
   writeBackCtl.io.dataResp := upRxDat.io.dataResp
   writeBackCtl.io.drainDone := mainPipe.io.writeBackDrainDone
-  txDat.io.task <> upstreamRespCtl.io.datOut
+  writeBackCtl.io.snoopDataDone := mainPipe.io.snoopDataDone
+  writeBackCtl.io.inflightWbf := PopCount(Seq(
+    requestArb.io.statusVec(1).valid && requestArb.io.statusVec(1).bits.writeBackFull,
+    requestArb.io.taskToPipe_s2.valid && requestArb.io.taskToPipe_s2.bits.writeBackFull))
+  writeBackCtl.io.wbfPending := requestArb.io.wbfPending
+  requestArb.io.fromMSHRCtl.blockEVT := writeBackCtl.io.freeCount <= writeBackCtl.io.inflightWbf
+  txDat.io.task <> cchiDatQueue.io.deq
   txDat.io.l2NodeId := io.l2NodeId
-  upstreamRespCtl.io.datIn <> cchiDatQueue.io.deq
   io.upRsp <> txRsp.io.rsp
   io.upDat <> txDat.io.dat
 
@@ -210,34 +246,44 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mshrCtl.io.chiRXRSP := rxRsp.io.resp
   mshrCtl.io.chiRXDAT := rxDat.io.data
   txReq.io.task <> mshrCtl.io.chiTXREQTask
+  txReq.io.pipeTask <> mainPipe.io.chiTXREQTask
+  for (i <- 0 until 2) txReq.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
+  for (i <- 0 until 3) txReq.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
+  txReq.io.sliceId := io.sliceId
+  mshrCtl.io.sliceId := io.sliceId
   txReq.io.l2NodeId := io.l2NodeId
+  txReq.io.homeNodeId := io.homeNodeId
   io.downReq <> txReq.io.req
   refillBuffer.io.w := mshrCtl.io.refillWrite
   refillBuffer.io.read := requestArb.io.refillBufRead_s2
   writeBackBuffer.io.read := requestArb.io.writeBackBufRead_s2
-  writeBackBuffer.io.wRxDat := {
-    val rxDat = Wire(Valid(new WBBWrite(p)))
-    val isSnpRespData = upRxDat.io.dataResp.valid &&
-      upRxDat.io.dataResp.bits.opcode === CompactChiOpcode.Dat.SnpRespData
-    rxDat.valid := Mux(isSnpRespData, upRxDat.io.writeBack.valid,
-      writeBackCtl.io.writeBack.valid)
-    rxDat.bits := Mux(isSnpRespData, upRxDat.io.writeBack.bits,
-      writeBackCtl.io.writeBack.bits)
-    rxDat
-  }
+  writeBackBuffer.io.wRxDat := writeBackCtl.io.writeBack
   writeBackBuffer.io.wVictim := mainPipe.io.victimWrite
-  writeBackBuffer.io.wNested.valid := false.B
-  writeBackBuffer.io.wNested.bits := 0.U.asTypeOf(new WBBWrite(p))
+  writeBackBuffer.io.wNested.valid := mshrCtl.io.nestedwbDataId.valid
+  writeBackBuffer.io.wNested.bits.id := mshrCtl.io.nestedwbDataId.bits
+  writeBackBuffer.io.wNested.bits.data := mainPipe.io.nestedwbData
+  writeBackBuffer.io.wNested.bits.beatMask := Fill(p.beatCount, 1.U(1.W))
+  mshrCtl.io.nestedwb := mainPipe.io.nestedwb
+  mainPipe.io.nestedwbDataValid := mshrCtl.io.nestedwbDataId.valid
+  for (i <- 0 until p.mshrCount) {
+    val pending = Seq(requestArb.io.pending_s2, requestArb.io.taskToPipe_s2)
+      .map(t => t.valid && t.bits.snpHitRelease && t.bits.snpHitReleaseIdx === i.U)
+    mshrCtl.io.nestedSnoopPending(i) :=
+      (rxSnp.io.nestedPending.valid && rxSnp.io.nestedPending.bits === i.U) || pending.reduce(_ || _)
+  }
 
-  txSnp.io.task <> mshrCtl.io.cchiSnoopTask
+  writeBackCtl.io.snoopIn <> mshrCtl.io.cchiSnoopTask
+  txSnp.io.task <> writeBackCtl.io.snoopOut
+  mshrCtl.io.snoopAllocation := writeBackCtl.io.snoopAlloc
   txSnp.io.l2NodeId := io.l2NodeId(c.downstreamNodeIdBits - 1, 0)
   io.upSnp <> txSnp.io.snp
   upRxRsp.io.rsp <> io.upRspIn
   upRxDat.io.dat <> io.upDatIn
-  mshrCtl.io.snpResp.valid := upRxRsp.io.snpResp.valid
-  mshrCtl.io.snpResp.bits := upRxRsp.io.snpResp.bits
+  writeBackCtl.io.snoopResp.valid := upRxRsp.io.snpResp.valid
+  writeBackCtl.io.snoopResp.bits := upRxRsp.io.snpResp.bits
+  mshrCtl.io.snpResp := writeBackCtl.io.snoopRespToMSHR
   upRxRsp.io.snpResp.ready := true.B
-  mshrCtl.io.snpDataResp := upRxDat.io.dataResp
+  mshrCtl.io.snpDataResp := writeBackCtl.io.snoopDataToMSHR
   upstreamRespCtl.io.compAck.valid := upRxRsp.io.compAck.valid
   upstreamRespCtl.io.compAck.bits := upRxRsp.io.compAck.bits
   upRxRsp.io.compAck.ready := true.B

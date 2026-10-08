@@ -27,6 +27,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     val hasHitPfInMSHR = Output(Valid(UInt(2.W)))
     val hasPfLateInMSHR = Output(Valid(UInt(2.W)))
     val hasMergeA = Output(Bool())
+    val empty = Output(Bool())
   })
 
   val entriesReg = RegInit(VecInit(Seq.fill(entries)(0.U.asTypeOf(new ReqEntry(p)))))
@@ -46,9 +47,8 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
       info.bits.set === io.in.bits.set && info.bits.tag === io.in.bits.tag
     mergeCandidates(i) := sameAddress(i) && info.bits.isPrefetch &&
       !info.bits.blockRefill && !info.bits.mergeA &&
-      (io.in.bits.opcode === InternalOpcode.ReadShared ||
-        io.in.bits.opcode === InternalOpcode.ReadUnique ||
-        io.in.bits.opcode === InternalOpcode.MakeUnique)
+      (io.in.bits.opcode === InternalOpcode.ReadShared) &&
+      !info.bits.wGrantFirst
     duplicateCandidates(i) := sameAddress(i) && info.bits.isPrefetch && io.in.bits.fromL2pft
   }
 
@@ -66,9 +66,10 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   val blockedByPipe = io.mainPipeBlock.asUInt.orR
 
   val full = entriesReg.map(_.valid).reduce(_ && _)
+  io.empty := !chosenValid && !entriesReg.map(_.valid).reduce(_ || _)
   val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
   val hasFreeEntry = freeMask.orR
-  val canFlow = io.in.valid && !chosenValid && !full && !addressConflict &&
+  val canFlow = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit &&
     !blockedByPipe && !noFreeWay
   val doFlow = canFlow && io.out.ready
 
@@ -84,7 +85,8 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     val entry = entriesReg(i)
     val entryMshrConflict = io.mshrInfo.map(info =>
       info.valid && !info.bits.willFree && info.bits.set === entry.task.set &&
-        info.bits.tag === entry.task.tag).reduce(_ || _)
+        (info.bits.tag === entry.task.tag || info.bits.wReplResp &&
+          info.bits.meta.state =/= CacheState.I && info.bits.metaTag === entry.task.tag)).reduce(_ || _)
     val entrySetBlocked = io.mainPipeBlock.asUInt.orR ||
       (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set)
     selectedEntryValid(i) := entry.valid && entry.waitMP === 0.U &&
@@ -99,9 +101,14 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     newEntry.valid := true.B
     newEntry.task := io.in.bits
     entriesReg(PriorityEncoder(freeMask)) := newEntry
+    when (canFlow) {
+      chosenValid := true.B
+      chosenId := PriorityEncoder(freeMask)
+      chosenTask := io.in.bits
+    }
   }
 
-  when (selectedEntryFire) {
+  when (selectedEntryFire && !(enqueue && canFlow)) {
     chosenValid := true.B
     chosenId := selectedEntry
     chosenTask := entriesReg(selectedEntry).task

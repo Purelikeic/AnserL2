@@ -1,0 +1,71 @@
+package anserl2
+
+import chisel3._
+import chisel3.util._
+
+class RoutedCredit(d: ChiParams, ownerBits: Int) extends Bundle {
+  val owner = UInt(ownerBits.W)
+  val grant = new CHIDownstreamResp(d)
+}
+
+/** Associative retry/credit ownership. An unmatched early grant must not
+  * prevent other issuers' matching credits from making forward progress. */
+class RetryOwnerCtl(d: ChiParams, p: CacheParams) extends Module {
+  private val ownerBits = p.mshrBits + p.sliceBits
+  private val entries = 1 << ownerBits
+  val io = IO(new Bundle {
+    val retry = Input(Valid(new CHIDownstreamResp(d)))
+    val grant = Flipped(Decoupled(new CHIDownstreamResp(d)))
+    val routed = Decoupled(new RoutedCredit(d, ownerBits))
+  })
+  val valid = RegInit(VecInit(Seq.fill(entries)(false.B)))
+  val source = RegInit(VecInit(Seq.fill(entries)(0.U(d.nodeIdBits.W))))
+  val kind = RegInit(VecInit(Seq.fill(entries)(0.U(4.W))))
+  val creditValid = RegInit(VecInit(Seq.fill(entries)(false.B)))
+  val credits = Reg(Vec(entries, new CHIDownstreamResp(d)))
+  val ownerMatches = (0 until entries).map(g => VecInit((0 until entries).map(i =>
+    valid(i) && source(i) === credits(g).srcID && kind(i) === credits(g).pCrdType)))
+  val candidates = VecInit((0 until entries).map(g => creditValid(g) && ownerMatches(g).asUInt.orR))
+  val held = RegInit(false.B)
+  val heldOwner = RegInit(0.U(ownerBits.W))
+  val heldCredit = RegInit(0.U(ownerBits.W))
+  val selectedCredit = Mux(held, heldCredit, PriorityEncoder(candidates))
+  val candidateOwner = VecInit(ownerMatches.map(m => PriorityEncoder(m)))
+  val owner = Mux(held, heldOwner, candidateOwner(selectedCredit))
+  io.routed.valid := held || candidates.asUInt.orR
+  io.routed.bits.owner := owner
+  io.routed.bits.grant := credits(selectedCredit)
+  io.routed.bits.grant.txnID := owner
+
+  val freeCredits = VecInit((0 until entries).map(g => !creditValid(g) ||
+    io.routed.fire && selectedCredit === g.U))
+  val creditAlloc = PriorityEncoder(freeCredits)
+  io.grant.ready := freeCredits.asUInt.orR
+  when (io.routed.valid && !io.routed.ready) {
+    held := true.B
+    heldOwner := owner
+    heldCredit := selectedCredit
+  }
+  when (io.routed.fire) {
+    valid(owner) := false.B
+    creditValid(selectedCredit) := false.B
+    held := false.B
+  }
+  when (io.grant.fire) {
+    creditValid(creditAlloc) := true.B
+    credits(creditAlloc) := io.grant.bits
+  }
+  when (io.retry.valid) {
+    val id = io.retry.bits.txnID(ownerBits - 1, 0)
+    assert(io.retry.bits.txnID < entries.U &&
+      io.retry.bits.txnID(p.mshrBits - 1, 0) < p.mshrCount.U, "RetryAck owner is not cacheable")
+    assert(!valid(id) || io.routed.fire && owner === id, "duplicate RetryAck context")
+    valid(id) := true.B
+    source(id) := io.retry.bits.srcID
+    kind(id) := io.retry.bits.pCrdType
+  }
+  when (io.grant.valid) {
+    assert(io.grant.bits.opcode === DownstreamResponseOpcode.PCrdGrant, "non-credit response in credit pool")
+  }
+  assert(!held || creditValid(heldCredit) && valid(heldOwner), "held credit lost its reservation")
+}

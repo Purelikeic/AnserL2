@@ -21,6 +21,8 @@ object InternalOpcode {
     opcode === CleanInvalid || opcode === MakeInvalid
   def isRead(opcode: UInt): Bool = opcode === ReadOnce ||
     opcode === ReadShared || opcode === ReadUnique
+  def needsCompAck(opcode: UInt): Bool = opcode === ReadShared ||
+    opcode === ReadUnique || opcode === MakeUnique
   def isStash(opcode: UInt): Bool = opcode === StashShared || opcode === StashUnique
 }
 
@@ -76,11 +78,26 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val cmoAll = Bool()
   val cmoWay = UInt(p.wayBits.W)
   val refill = Bool()
+  val refillDirty = Bool()
   val refillPrefetch = Bool()
   val drainWriteBack = Bool()
+  val copySnoopData = Bool()
+  val cmoMetaOnly = Bool()
+  val captureVictim = Bool()
   val replaceData = Bool()
+  val useMetaSnapshot = Bool()
+  val meta = new MetaSnapshot(p)
+  val dirHit = Bool()
+  val snpHitRelease = Bool()
+  val snpHitReleaseIdx = UInt(p.mshrBits.W)
+  val snpHitReleaseMeta = new MetaSnapshot(p)
+  val snpHitReleaseToClean = Bool()
+  val snpHitReleaseWithData = Bool()
   val victimReleased = Bool()
   val releaseVictim = Bool()
+  val requestVictim = Bool()
+  val memAttr = UInt(4.W)
+  val likelyShared = Bool()
   val writeBackId = UInt(p.wbbBits.W)
   val txTarget = UInt(TxTarget.width.W)
   val chiOpcode = UInt(8.W)
@@ -126,6 +143,7 @@ class PipeStatusWithCCHI(p: CacheParams) extends Bundle {
   val channel = UInt(2.W)
   val mshrTask = Bool()
   val txTarget = UInt(TxTarget.width.W)
+  val needsCompAck = Bool()
   val writeBackFull = Bool()
   val pftResp = Bool()
 }

@@ -29,6 +29,11 @@ class RequestArb(p: CacheParams) extends Module {
     val fromDownTXREQ = Input(Bool())
     val fromDownTXRSP = Input(Bool())
     val fromDownTXDAT = Input(Bool())
+    val fromDownDCT = Input(Bool())
+    val replayTxBlock = Input(UInt(TxTarget.width.W))
+    val fromUpResp = Input(Bool())
+    val replayStatus = Output(Valid(new TaskBundle(p)))
+    val pending_s2 = Output(Valid(new TaskBundle(p)))
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
 
     val status_s1 = Output(new PipeEntranceStatus(p))
@@ -51,31 +56,71 @@ class RequestArb(p: CacheParams) extends Module {
 
   val replayValid = RegInit(false.B)
   val replayTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  val task_s2 = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  val task_s2_valid = RegInit(false.B)
+  val taskPipe_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  val taskPipe_valid = RegInit(false.B)
 
-  val baseReady = resetFinish && io.dirRead_s1.ready
+  val dsMcp2Stall = RegInit(false.B)
+  val baseReady = resetFinish && io.dirRead_s1.ready && !dsMcp2Stall
+  def txBlocked(task: TaskBundle, replay: Boolean = false): Bool = {
+    val contexts = io.fromUpResp && InternalOpcode.needsCompAck(task.opcode) &&
+      (task.txTarget(TxTarget.CchiRsp) || task.txTarget(TxTarget.CchiDat))
+    val destinations = if (replay) (task.txTarget & io.replayTxBlock).orR else
+      (task.txTarget(TxTarget.CchiRsp) && io.fromUpTXRSP) ||
+        (task.txTarget(TxTarget.CchiDat) && io.fromUpTXDAT) ||
+        (task.txTarget(TxTarget.ChiReq) && io.fromDownTXREQ) ||
+        (task.txTarget(TxTarget.ChiRsp) && io.fromDownTXRSP) ||
+        (task.txTarget(TxTarget.ChiDat) && io.fromDownTXDAT) ||
+        (task.txTarget(TxTarget.Dct) && io.fromDownDCT)
+    contexts || destinations
+  }
   val mshrFire = io.mshrTask.valid && io.mshrTask.ready
   val replaySelected = replayValid
-  val evtSelected = !replaySelected && io.evtTask.valid &&
-    !io.fromMSHRCtl.blockEVT && !io.fromMainPipe.blockEVT
-  val snpSelected = !replaySelected && !evtSelected && io.snpTask.valid &&
-    !io.fromMSHRCtl.blockSNP && !io.fromMainPipe.blockSNP
+  def pendingSet(task: TaskBundle): Bool =
+    task_s2_valid && task_s2.set === task.set || taskPipe_valid && taskPipe_q.set === task.set
+  val evtSelected = !replaySelected && io.evtTask.valid && !pendingSet(io.evtTask.bits) && !txBlocked(io.evtTask.bits) &&
+    !(io.evtTask.bits.writeBackFull && io.fromMSHRCtl.blockEVT) && !io.fromMainPipe.blockEVT
+  val snpOwnerConflict = !io.snpTask.bits.snpHitRelease && io.msInfo.map(s =>
+    s.valid && !s.bits.willFree && s.bits.set === io.snpTask.bits.set &&
+      (s.bits.tag === io.snpTask.bits.tag && s.bits.wGrantFirst ||
+        s.bits.wReplResp && s.bits.meta.state =/= CacheState.I && s.bits.metaTag === io.snpTask.bits.tag))
+    .reduce(_ || _)
+  val snpSelected = !replaySelected && !evtSelected && io.snpTask.valid && !pendingSet(io.snpTask.bits) &&
+    !snpOwnerConflict && !txBlocked(io.snpTask.bits) &&
+    !(io.fromMSHRCtl.blockSNP && !io.snpTask.bits.snpHitRelease) && !io.fromMainPipe.blockSNP
+  val reqConflict = io.msInfo.map(s => s.valid && !s.bits.willFree &&
+    s.bits.set === io.reqTask.bits.set &&
+    (io.reqTask.bits.cmoAll || s.bits.tag === io.reqTask.bits.tag ||
+      s.bits.wReplResp && s.bits.meta.state =/= CacheState.I && s.bits.metaTag === io.reqTask.bits.tag)).reduce(_ || _) ||
+    task_s2_valid && task_s2.set === io.reqTask.bits.set ||
+    taskPipe_valid && taskPipe_q.set === io.reqTask.bits.set
   val reqSelected = !replaySelected && !evtSelected && !snpSelected &&
-    io.reqTask.valid && !io.fromMSHRCtl.blockREQ && !io.fromMainPipe.blockREQ
+    io.reqTask.valid && !reqConflict && !txBlocked(io.reqTask.bits) &&
+    !(io.reqTask.bits.cmoAll && io.fromMainPipe.blockCmo) &&
+    !io.fromMSHRCtl.blockREQ && !io.fromMainPipe.blockREQ
   val selectedValid = replaySelected || evtSelected || snpSelected || reqSelected
   val selectedTask = Wire(new TaskBundle(p))
   selectedTask := Mux(replaySelected, replayTask,
     Mux(evtSelected, io.evtTask.bits,
       Mux(snpSelected, io.snpTask.bits, io.reqTask.bits)))
-  val txBlockedForSelected =
-    (selectedTask.txTarget(TxTarget.CchiRsp) && io.fromUpTXRSP) ||
-      (selectedTask.txTarget(TxTarget.CchiDat) && io.fromUpTXDAT) ||
-      (selectedTask.txTarget(TxTarget.ChiReq) && io.fromDownTXREQ) ||
-      (selectedTask.txTarget(TxTarget.ChiRsp) && io.fromDownTXRSP) ||
-      (selectedTask.txTarget(TxTarget.ChiDat) && io.fromDownTXDAT)
-  val entranceReady = baseReady && !txBlockedForSelected
+  when (snpSelected && io.snpTask.bits.snpHitRelease) {
+    val owner = io.msInfo(io.snpTask.bits.snpHitReleaseIdx)
+    // Ingress holds the owner identity; accept the current ownership snapshot
+    // only at this pipeline boundary. Earlier nested operations may update it.
+    selectedTask.snpHitReleaseMeta := owner.bits.meta.asUInt.asTypeOf(new MetaSnapshot(p))
+    selectedTask.snpHitReleaseWithData := owner.bits.replaceData
+    selectedTask.snpHitReleaseToClean := owner.bits.releaseToClean
+    selectedTask.way := owner.bits.way
+    assert(owner.valid, "nested Snoop lost its reserved MSHR owner")
+  }
+  val entranceReady = baseReady && (replaySelected || !txBlocked(selectedTask))
   val selectedFire = entranceReady && selectedValid && !mshrFire
+  val lightPrefetch = !selectedTask.mshrTask && selectedTask.channel === TaskChannel.Req &&
+    (selectedTask.fromL2pft || InternalOpcode.isStash(selectedTask.opcode))
+  dsMcp2Stall := selectedFire && !lightPrefetch
 
-  io.mshrTask.ready := resetFinish && !replayValid &&
+  io.mshrTask.ready := resetFinish && !replayValid && !txBlocked(io.mshrTask.bits, replay = true) &&
     !io.fromMSHRCtl.blockMSHR && !io.fromMainPipe.blockMSHR
   io.evtTask.ready := selectedFire && !mshrFire && evtSelected
   io.snpTask.ready := selectedFire && !mshrFire && snpSelected
@@ -90,7 +135,9 @@ class RequestArb(p: CacheParams) extends Module {
   io.dirRead_s1.bits.mshrId := selectedTask.mshrId
   io.dirRead_s1.bits.cmoAll := selectedTask.cmoAll
   io.dirRead_s1.bits.cmoWay := selectedTask.cmoWay
-  io.dirRead_s1.bits.refillPrefetch := selectedTask.refillPrefetch
+  io.dirRead_s1.bits.refillPrefetch := selectedTask.refill && selectedTask.fromL2pft
+  io.dirRead_s1.bits.channel := selectedTask.channel
+  io.dirRead_s1.bits.opcode := selectedTask.opcode
 
   when (mshrFire) {
     replayValid := true.B
@@ -99,10 +146,6 @@ class RequestArb(p: CacheParams) extends Module {
     replayValid := false.B
   }
 
-  val task_s2 = RegInit(0.U.asTypeOf(new TaskBundle(p)))
-  val task_s2_valid = RegInit(false.B)
-  val taskPipe_q = RegInit(0.U.asTypeOf(new TaskBundle(p)))
-  val taskPipe_valid = RegInit(false.B)
   task_s2_valid := selectedFire
   taskPipe_valid := task_s2_valid
   when (task_s2_valid) {
@@ -112,18 +155,23 @@ class RequestArb(p: CacheParams) extends Module {
     task_s2 := selectedTask
   }
 
+  io.pending_s2.valid := task_s2_valid
+  io.pending_s2.bits := task_s2
   io.taskInfo_s1.valid := selectedFire
   io.taskInfo_s1.bits := selectedTask
   io.taskToPipe_s2.valid := taskPipe_valid
   io.taskToPipe_s2.bits := taskPipe_q
 
   io.refillBufRead_s2.valid := task_s2_valid && task_s2.mshrTask && task_s2.refill &&
-    !task_s2.drainWriteBack
+    !task_s2.drainWriteBack && task_s2.opcode =/= InternalOpcode.MakeUnique
   io.refillBufRead_s2.bits.id := task_s2.mshrId
-  io.writeBackBufRead_s2.valid := task_s2_valid && task_s2.mshrTask &&
-    (task_s2.drainWriteBack || task_s2.replaceData)
-  io.writeBackBufRead_s2.bits.id := Mux(task_s2.drainWriteBack,
-    task_s2.writeBackId, task_s2.mshrId)
+  io.writeBackBufRead_s2.valid := task_s2_valid &&
+    (task_s2.mshrTask && (task_s2.drainWriteBack || task_s2.replaceData) ||
+      task_s2.snpHitRelease && task_s2.snpHitReleaseWithData)
+  io.writeBackBufRead_s2.bits.id := Mux(task_s2.snpHitRelease,
+    task_s2.snpHitReleaseIdx,
+    Mux(task_s2.drainWriteBack || task_s2.replaceData && !task_s2.releaseVictim,
+      task_s2.writeBackId, task_s2.mshrId))
 
   io.s1Entrance.valid := selectedFire &&
     (selectedTask.channel =/= TaskChannel.Req || selectedTask.mshrTask && selectedTask.refill)
@@ -156,8 +204,12 @@ class RequestArb(p: CacheParams) extends Module {
     io.statusVecToTX(i).bits.channel := io.statusVec(i).bits.channel
     io.statusVecToTX(i).bits.mshrTask := io.statusVec(i).bits.mshrTask
     io.statusVecToTX(i).bits.txTarget := (if (i == 0) selectedTask.txTarget else task_s2.txTarget)
+    io.statusVecToTX(i).bits.needsCompAck := InternalOpcode.needsCompAck(
+      if (i == 0) selectedTask.opcode else task_s2.opcode)
     io.statusVecToTX(i).bits.writeBackFull := io.statusVec(i).bits.writeBackFull
     io.statusVecToTX(i).bits.pftResp := io.statusVec(i).bits.pftResp
   }
+  io.replayStatus.valid := replayValid
+  io.replayStatus.bits := replayTask
   io.wbfPending := io.evtTask.valid && io.evtTask.bits.opcode === InternalOpcode.WriteBackFull
 }

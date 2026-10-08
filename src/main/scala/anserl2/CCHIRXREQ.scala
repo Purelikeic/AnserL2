@@ -16,8 +16,8 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
 
   val reqTask = Wire(new TaskBundle(p))
   reqTask := 0.U.asTypeOf(new TaskBundle(p))
-  reqTask.tag := io.req.bits.addr(c.addrBits - 1, p.lineOffsetBits + p.setBits)
-  reqTask.set := io.req.bits.addr(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
+  reqTask.tag := CacheAddress.tag(io.req.bits.addr, p)
+  reqTask.set := CacheAddress.set(io.req.bits.addr, p)
   reqTask.off := io.req.bits.addr(5, 0)
   reqTask.channel := TaskChannel.Req
   reqTask.opcode := MuxLookup(io.req.bits.opcode, InternalOpcode.ReadOnce)(Seq(
@@ -57,8 +57,8 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
 
   val pftTask = Wire(new TaskBundle(p))
   pftTask := 0.U.asTypeOf(new TaskBundle(p))
-  pftTask.tag := io.prefetchTask.bits.address(c.addrBits - 1, p.lineOffsetBits + p.setBits)
-  pftTask.set := io.prefetchTask.bits.address(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
+  pftTask.tag := CacheAddress.tag(io.prefetchTask.bits.address, p)
+  pftTask.set := CacheAddress.set(io.prefetchTask.bits.address, p)
   pftTask.off := io.prefetchTask.bits.address(5, 0)
   pftTask.channel := TaskChannel.Req
   pftTask.opcode := Mux(io.prefetchTask.bits.unique, InternalOpcode.StashUnique, InternalOpcode.StashShared)
@@ -78,8 +78,12 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   assert(!io.req.valid || reqSupported, "unsupported Compact CHI RXREQ opcode")
   assert(!io.req.valid || !io.req.bits.excl, "exclusive Compact CHI RXREQ is unsupported")
 
-  io.task.valid := io.req.valid || io.prefetchTask.valid
-  io.task.bits := Mux(io.req.valid, reqTask, pftTask)
-  io.req.ready := io.task.ready
-  io.prefetchTask.ready := io.task.ready && !io.req.valid
+  val ingress = Module(new StableArbiter(new TaskBundle(p), 2))
+  ingress.io.in(0).valid := io.req.valid
+  ingress.io.in(0).bits := reqTask
+  ingress.io.in(1).valid := io.prefetchTask.valid
+  ingress.io.in(1).bits := pftTask
+  io.task <> ingress.io.out
+  io.req.ready := ingress.io.in(0).ready
+  io.prefetchTask.ready := ingress.io.in(1).ready
 }

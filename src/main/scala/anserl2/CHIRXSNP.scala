@@ -12,21 +12,42 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
     val task = Decoupled(new TaskBundle(p))
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
     val wbbInfo = Input(Vec(p.wbbReserved, Valid(new WBBInfo(p))))
+    val nestedPending = Output(Valid(UInt(p.mshrBits.W)))
   })
 
   val queue = Module(new Queue(new CHISNPFlit(d), 2, flow = false))
   queue.io.enq <> io.snp
 
   val fullAddress = Cat(queue.io.deq.bits.addr, 0.U(3.W))
-  val tag = fullAddress(d.addrBits - 1, p.lineOffsetBits + p.setBits)
-  val set = fullAddress(p.lineOffsetBits + p.setBits - 1, p.lineOffsetBits)
-  val conflict = io.msInfo.map(info => info.valid && !info.bits.willFree &&
-    info.bits.set === set && info.bits.tag === tag).reduce(_ || _) ||
-    // A line owned by a pending upstream WriteBackFull is undrained: the
-    // WriteBackBuffer holds the latest copy, so hold the Snoop until the
-    // drain lands it in DataStorage.
-    io.wbbInfo.map(info => info.valid &&
-      info.bits.set === set && info.bits.tag === tag).reduce(_ || _)
+  val tag = CacheAddress.tag(fullAddress, p)
+  val set = CacheAddress.set(fullAddress, p)
+  val previousRepl = RegNext(VecInit(io.msInfo.map(s => s.valid && s.bits.wReplResp)),
+    VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val reqBlock = io.msInfo.map(s => s.valid && !s.bits.willFree &&
+    s.bits.set === set && s.bits.tag === tag &&
+    (s.bits.wGrantFirst || s.bits.aliasTask && !s.bits.wRsnoopAckLast) &&
+    (s.bits.blockRefill || s.bits.wReleaseAck)).reduce(_ || _)
+  val cmoBlock = io.msInfo.map(s => s.valid && !s.bits.willFree && s.bits.dirHit &&
+    s.bits.meta.state =/= CacheState.I && !s.bits.sCmoResp &&
+    (!s.bits.sRelease || !s.bits.wRsnoopAckLast || !s.bits.sCmoMetaW)).reduce(_ || _)
+  val replaceBlock = io.msInfo.zipWithIndex.map { case (s, i) =>
+    s.valid && !s.bits.willFree && s.bits.set === set && s.bits.metaTag === tag &&
+      !s.bits.dirHit && s.bits.meta.state =/= CacheState.I && s.bits.sCmoResp &&
+      s.bits.wReplResp && (!s.bits.wRsnoopAckLast || s.bits.wReleaseAck || !previousRepl(i) ||
+        s.bits.meta.state === CacheState.UD && !s.bits.replaceData)
+  }.reduce(_ || _)
+  val nestMask = VecInit(io.msInfo.zipWithIndex.map { case (s, i) =>
+    s.valid && s.bits.set === set && s.bits.metaTag === tag &&
+      (!s.bits.dirHit || !s.bits.sCmoResp) && s.bits.meta.state =/= CacheState.I &&
+      previousRepl(i) && s.bits.wRsnoopAckLast && !s.bits.wReleaseAck &&
+      (s.bits.meta.state =/= CacheState.UD || s.bits.replaceData)
+  })
+  val nestId = PriorityEncoder(nestMask)
+  val nestInfo = io.msInfo(nestId).bits
+  val wbfBlock = io.wbbInfo.map(s => s.valid && s.bits.set === set &&
+    s.bits.tag === tag).reduce(_ || _)
+  val conflict = reqBlock || cmoBlock || replaceBlock || wbfBlock
+  assert(!queue.io.deq.valid || PopCount(nestMask) <= 1.U, "multiple nested Snoop owners")
 
   val task = Wire(new TaskBundle(p))
   task := 0.U.asTypeOf(new TaskBundle(p))
@@ -43,6 +64,12 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
   task.fwdTxnID := queue.io.deq.bits.fwdTxnID
   task.retToSrc := queue.io.deq.bits.retToSrc
   task.wayMask := Fill(p.ways, 1.U(1.W))
+  task.snpHitRelease := nestMask.asUInt.orR
+  task.snpHitReleaseIdx := nestId
+  task.snpHitReleaseMeta := nestInfo.meta.asUInt.asTypeOf(new MetaSnapshot(p))
+  task.snpHitReleaseToClean := nestInfo.releaseToClean
+  task.snpHitReleaseWithData := nestInfo.replaceData
+  task.way := nestInfo.way
   val fwdSnoop = queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpSharedFwd ||
     queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpCleanFwd ||
     queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpOnceFwd ||
@@ -65,7 +92,23 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
       DownstreamSnoopOpcode.SnpMakeInvalidStash, DownstreamSnoopOpcode.SnpQuery)
     .map(queue.io.deq.bits.opcode === _).reduce(_ || _)
   assert(!(queue.io.deq.valid && !supportedSnoop), "unsupported downstream Snoop opcode")
-  io.task.valid := queue.io.deq.valid && !conflict
-  io.task.bits := task
-  queue.io.deq.ready := io.task.ready && !conflict
+  val held = RegInit(false.B)
+  val heldTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  io.task.valid := held || queue.io.deq.valid && !conflict
+  io.task.bits := Mux(held, heldTask, task)
+  when (io.task.valid && !io.task.ready && !held) {
+    held := true.B
+    heldTask := task
+  }
+  when (io.task.fire) { held := false.B }
+  queue.io.deq.ready := io.task.fire
+  // Lock from the raw nesting window, independent of willFree. Feeding the
+  // release lookahead back into this reservation would create a cycle.
+  // A CMO blocked before release must still be allowed to issue its WBF.
+  val cmoBeforeRelease = io.msInfo.map(s => s.valid && s.bits.dirHit &&
+    s.bits.meta.state =/= CacheState.I && !s.bits.sCmoResp &&
+    (!s.bits.sRelease || !s.bits.wRsnoopAckLast || !s.bits.sCmoMetaW)).reduce(_ || _)
+  io.nestedPending.valid := Mux(held, heldTask.snpHitRelease,
+    queue.io.deq.valid && nestMask.asUInt.orR && !cmoBeforeRelease && !wbfBlock)
+  io.nestedPending.bits := Mux(held, heldTask.snpHitReleaseIdx, nestId)
 }
