@@ -3,7 +3,7 @@ PYTHON ?= python3
 BUILD_DIR ?= $(CURDIR)/build
 SEEDS ?= 42 7 12345 17 9999
 
-.PHONY: compile unit test verilog lint global-test init
+.PHONY: compile unit test verilog lint global-test init tester-foundation
 
 compile:
 	$(MILL) anserL2.compile
@@ -25,6 +25,10 @@ lint: verilog
 # This runner requires passing unit evidence for the same RTL source digest.
 global-test:
 	$(PYTHON) src/test/run-external.py $(SEEDS)
+
+# Shared host components are verified separately from DUT alignment acceptance.
+tester-foundation:
+	$(PYTHON) src/test/run-tester-foundation.py
 
 init:
 	git submodule update --init
