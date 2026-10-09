@@ -1,6 +1,7 @@
 package anserl2
 
 import chisel3._
+import anserl2.utils.DRRIP
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 

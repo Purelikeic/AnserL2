@@ -2,6 +2,7 @@ package anserl2
 
 import chisel3._
 import chisel3.util._
+import anserl2.utils.{DRRIP, OriginTracking, ReplacementRequest, ReplacementWay}
 
 /**
   * Directory storage and the fixed s1/s2/s3 read contract.
@@ -30,7 +31,7 @@ class Directory(p: CacheParams) extends Module {
     VecInit(Seq.fill(p.ways)(2.U(2.W)))
   )))
   val origin = RegInit(VecInit(Seq.fill(p.sets)(VecInit(Seq.fill(p.ways)(false.B)))))
-  val psel = RegInit(512.U(10.W))
+  val dueling = Module(new DRRIP(p.setBits))
   val replacerWen = Wire(Bool())
 
   val writeBusy = io.metaWReq.valid || io.tagWReq.valid || replacerWen
@@ -70,10 +71,7 @@ class Directory(p: CacheParams) extends Module {
     }.reduce(_ || _)
   }
 
-  val allowedMask = read_s2.wayMask & ~occupied.asUInt
-  val invalidMask = VecInit((0 until p.ways).map { way =>
-    !occupied(way) && read_s2.wayMask(way) && metas_s2(way).state === CacheState.I
-  }).asUInt
+  val invalidMask = VecInit(metas_s2.map(_.state === CacheState.I)).asUInt
   val hitMask = VecInit((0 until p.ways).map { way =>
     read_s2.tag === tags_s2(way) && metas_s2(way).state =/= CacheState.I
   }).asUInt
@@ -81,18 +79,8 @@ class Directory(p: CacheParams) extends Module {
   val hasHit = Mux(read_s2.cmoAll, !occupied(read_s2.cmoWay) &&
     metas_s2(read_s2.cmoWay).state =/= CacheState.I, hitMask.orR)
   val hitWay = Mux(read_s2.cmoAll, read_s2.cmoWay, PriorityEncoder(hitMask))
-  val hasFree = allowedMask.orR
-  val invalidAllowed = invalidMask & allowedMask
-  val eligibleRrpv = VecInit((0 until p.ways).map { way =>
-    Mux(allowedMask(way), rrpv_s2(way), 0.U)
-  })
-  val maxRrpv = eligibleRrpv.reduce((a, b) => Mux(a >= b, a, b))
-  val maxRrpvMask = VecInit((0 until p.ways).map { way =>
-    allowedMask(way) && rrpv_s2(way) === maxRrpv
-  }).asUInt
-  val rripCandidate = PriorityEncoder(maxRrpvMask)
-  val candidate = Mux(invalidAllowed.orR, PriorityEncoder(invalidAllowed),
-    Mux(hasFree, rripCandidate, 0.U))
+  val (hasFree, candidate) = ReplacementWay.select(rrpv_s2, read_s2.wayMask,
+    occupied.asUInt, invalidMask)
   val ownerHasWay = read_s2.refill && io.msInfo(read_s2.mshrId).valid &&
     io.msInfo(read_s2.mshrId).bits.wReplResp
   val ownerInfo = io.msInfo(read_s2.mshrId).bits
@@ -144,17 +132,15 @@ class Directory(p: CacheParams) extends Module {
   val isPrefetch = request_s3.refill && request_s3.refillPrefetch ||
     !request_s3.refill && acquiringHit && InternalOpcode.isStash(request_s3.opcode) ||
     releaseHit && chosenMeta.prefetch
-  val reqType = Cat(origin_s3(chosenWay), releaseHit, isPrefetch, request_s3.refill)
-  val (leaderSrrip, leaderBrrip) = DRRIP.leaders(request_s3.set, p.setBits)
-  val useBrrip = !leaderSrrip && (leaderBrrip || psel(9))
+  // Compact Req read/Stash and Evt release substitute CPL2 A Acquire/Hint and C Release.
+  // Keep ReadOnce's existing non-persistent qualification outside promotion.
+  val reqType = ReplacementRequest(origin_s3(chosenWay), releaseHit, isPrefetch, request_s3.refill)
+  dueling.io.set := request_s3.set
+  dueling.io.refillMiss := resultValid && request_s3.refill && freshReplacement_s3 && !response_s3.hit
   val nextRrpv = DRRIP.next(rrpv_s3, chosenWay, response_s3.hit,
-    chosenMeta.state === CacheState.I, useBrrip, reqType)
+    chosenMeta.state === CacheState.I, dueling.io.bimodal, reqType)
   when (replacerWen) {
     rrpv(request_s3.set) := nextRrpv
-    origin(request_s3.set)(chosenWay) := response_s3.hit
-  }
-  when (resultValid && request_s3.refill && freshReplacement_s3 && !response_s3.hit) {
-    when (leaderSrrip && psel =/= 1023.U) { psel := psel + 1.U }
-      .elsewhen (leaderBrrip && psel =/= 0.U) { psel := psel - 1.U }
+    origin(request_s3.set)(chosenWay) := OriginTracking.next(origin_s3, chosenWay, response_s3.hit)(chosenWay)
   }
 }
