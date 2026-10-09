@@ -1227,6 +1227,90 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "retain each clean victim through stalled E.b Comp and CompDBIDResp branches" in {
+    // CPL2 MSHR Comp drops copyback and requires CompAck; CompDBIDResp
+    // authorizes clean CopyBackWrData and keeps ownership through its final beat.
+    val rows = Seq((CacheState.SC, true, 1), (CacheState.UC, true, 2),
+      (CacheState.SC, false, 1), (CacheState.UC, false, 2))
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    for ((state, compOnly, copybackResp) <- rows) {
+      test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+        init(dut, p)
+        allocReadMiss(dut, 0, 0, 99)
+        feedBeats(dut, 0, 7, 5)
+        dut.clock.step()
+        dut.io.replResp.bits.tag.poke(17.U)
+        dut.io.replResp.bits.way.poke(1.U)
+        driveReplResp(dut, 0, state)
+        dut.io.mshrTask.ready.poke(false.B)
+        dut.io.victimDataReady.valid.poke(true.B)
+        dut.io.victimDataReady.bits.poke(0.U)
+        dut.clock.step()
+        dut.io.victimDataReady.valid.poke(false.B)
+        for (_ <- 0 until 4) {
+          expectVictimRequest(dut, DownstreamOpcode.WriteEvictOrEvict)
+          dut.io.mshrTask.bits.tag.expect(17.U)
+          dut.io.mshrTask.bits.way.expect(1.U)
+          dut.io.mshrTask.bits.expCompData.expect(true.B)
+          dut.io.mshrTask.bits.likelyShared.expect((state == CacheState.SC).B)
+          dut.io.mshrTask.bits.memAttr.expect(13.U)
+          dut.io.msInfo(0).valid.expect(true.B)
+          dut.clock.step()
+        }
+        dut.io.mshrTask.ready.poke(true.B)
+        dut.clock.step()
+        dut.io.mshrTask.ready.poke(false.B)
+        dut.clock.step(3)
+        dut.io.mshrTask.valid.expect(false.B) // no CopyBackWrData before a DBID
+        dut.io.msInfo(0).valid.expect(true.B)
+        dut.io.chiTXRSP.ready.poke(false.B)
+        dut.io.chiRXRSP.valid.poke(true.B)
+        dut.io.chiRXRSP.bits.opcode.poke(if (compOnly) DownstreamResponseOpcode.Comp
+          else DownstreamResponseOpcode.CompDBIDResp)
+        dut.io.chiRXRSP.bits.txnID.poke(0.U)
+        dut.io.chiRXRSP.bits.srcID.poke(9.U)
+        dut.io.chiRXRSP.bits.dbID.poke(21.U)
+        dut.io.chiRXRSP.bits.traceTag.poke(true.B)
+        dut.clock.step()
+        dut.io.chiRXRSP.valid.poke(false.B)
+        dut.io.free(0).poke(true.B)
+        for (_ <- 0 until 4) {
+          dut.io.msInfo(0).valid.expect(true.B)
+          if (compOnly) {
+            dut.io.chiTXRSP.valid.expect(true.B)
+            dut.io.chiTXRSP.bits.opcode.expect(DownstreamResponseOpcode.CompAck)
+            dut.io.chiTXRSP.bits.tgtID.expect(9.U)
+            dut.io.chiTXRSP.bits.txnID.expect(21.U)
+            dut.io.chiTXRSP.bits.traceTag.expect(true.B)
+            if (dut.io.mshrTask.valid.peek().litToBoolean)
+              dut.io.mshrTask.bits.releaseVictim.expect(false.B)
+          } else {
+            dut.io.chiTXRSP.valid.expect(false.B)
+            dut.io.mshrTask.valid.expect(true.B)
+            dut.io.mshrTask.bits.releaseVictim.expect(true.B)
+            dut.io.mshrTask.bits.resp.expect(copybackResp.U) // SC=1, UC=2; neither passes dirty
+            dut.io.mshrTask.bits.tgtID.expect(9.U)
+            dut.io.mshrTask.bits.txnID.expect(21.U)
+            dut.io.mshrTask.bits.traceTag.expect(true.B)
+          }
+          dut.clock.step()
+        }
+        dut.io.mshrTask.ready.poke(true.B)
+        if (compOnly) dut.io.chiTXRSP.ready.poke(true.B)
+        dut.clock.step()
+        if (!compOnly) {
+          dut.io.msInfo(0).valid.expect(true.B)
+          dut.io.victimReleaseDone.valid.poke(true.B)
+          dut.io.victimReleaseDone.bits.poke(0.U)
+          dut.clock.step()
+          dut.io.victimReleaseDone.valid.poke(false.B)
+        }
+        dut.clock.step(2)
+        dut.io.msInfo(0).valid.expect(false.B)
+      }
+    }
+  }
+
   it should "acknowledge the WriteEvictOrEvict Comp before freeing its owner" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>

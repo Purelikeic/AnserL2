@@ -511,7 +511,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       victimPendingReg(replId) := true.B
       replayDoneReg(replId) := false.B
       stateReg(replId).s_release := false.B
-      // A dirty victim waits for CompDBIDResp, a clean one for the Evict Comp.
+      // CPL2 E.b clean release has Comp or CompDBIDResp branches; dirty release
+      // waits for CompDBIDResp before CopyBackWrData.
       stateReg(replId).w_releaseack := false.B
       when (io.replResp.bits.meta.client) {
         stateReg(replId).s_rsnoop := false.B
@@ -620,16 +621,15 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   victimRequest.refill := false.B
   victimRequest.replaceData := false.B
   victimRequest.requestVictim := true.B
-  val firstVictimDirty = dirReg(victimFirstId).meta.state === CacheState.UD
-  val firstWriteEvict = !firstVictimDirty && !InternalOpcode.isCmo(taskReg(victimFirstId).opcode)
+  // CPL2 policy uses the reserved victim snapshot; scheduling/obligations stay here.
+  val firstVictimOpcode = VictimWriteback.opcode(dirReg(victimFirstId).meta.state,
+    taskReg(victimFirstId).opcode)
+  val firstWriteEvict = firstVictimOpcode === DownstreamOpcode.WriteEvictOrEvict
   victimRequest.expCompData := firstWriteEvict
   victimRequest.likelyShared := firstWriteEvict && dirReg(victimFirstId).meta.state === CacheState.SC
   victimRequest.allowRetry := true.B
   victimRequest.pCrdType := 0.U
-  victimRequest.chiOpcode := Mux(firstVictimDirty,
-    Mux(taskReg(victimFirstId).opcode === InternalOpcode.CleanShared,
-      DownstreamOpcode.WriteCleanFull, DownstreamOpcode.WriteBackFull),
-    Mux(firstWriteEvict, DownstreamOpcode.WriteEvictOrEvict, DownstreamOpcode.Evict))
+  victimRequest.chiOpcode := firstVictimOpcode
   victimRequest.memAttr := Cat(!InternalOpcode.isCmo(taskReg(victimFirstId).opcode),
     true.B, false.B, true.B)
   victimRequest.txTarget := (1 << TxTarget.ChiReq).U
