@@ -11,9 +11,22 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
 TESTER = ROOT / "l2-test"
-mode = sys.argv[1] if sys.argv[1:2] in (["--random-read"], ["--lower-snoop"]) else None
+
+
+def runner_hash():
+    digest = hashlib.sha256()
+    for path in (Path(__file__).resolve(), ROOT / "src/test/run-units.py",
+                 ROOT / "src/test/run-tester-foundation.py", ROOT / "Makefile"):
+        digest.update(str(path.relative_to(ROOT)).encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+mode = sys.argv[1] if sys.argv[1:2] in (["--random-read"], ["--lower-snoop"], ["--victim"]) else None
 randomized = mode == "--random-read"
 lower_profile = mode == "--lower-snoop"
+victim_profile = mode == "--victim"
 arguments = sys.argv[2:] if mode else sys.argv[1:]
 seeds = arguments or ["42", "7", "12345", "17", "9999"]
 for seed in seeds:
@@ -31,8 +44,10 @@ with (BUILD / "verification.lock").open("a") as lock:
     if (accepted.get("state") != "passed" or accepted.get("sourceDigest") != source or
             accepted.get("testerDigest") != tester or accepted.get("gateDigest") != gate):
         raise SystemExit("Shared tester foundation evidence is missing/stale; run make tester-foundation first.")
-    profile = "random-read" if randomized else "lower-snoop" if lower_profile else "deterministic-read"
+    profile = "victim" if victim_profile else "random-read" if randomized else "lower-snoop" if lower_profile else "deterministic-read"
+    runner_digest = runner_hash()
     state = {"state": "running", "scope": scopes[profile], "profile": profile,
+             "runnerDigest": runner_digest,
              "sourceDigest": source, "testerDigest": tester, "results": []}
     evidence_path = BUILD / (profile + "-acceptance.json")
     evidence_path.write_text(json.dumps(state, indent=2))
@@ -55,30 +70,38 @@ with (BUILD / "verification.lock").open("a") as lock:
         state["rtlArtifactDigest"] = hashlib.sha256((BUILD / "L2Cache.sv").read_bytes()).hexdigest()
         for seed in seeds:
             log = BUILD / f"{profile}-seed-{seed}.log"
-            output = BUILD / ("compactchi-" + (profile if randomized or lower_profile else "native"))
+            output = BUILD / ("compactchi-" + (profile if randomized or lower_profile or victim_profile else "native"))
             with log.open("w") as stream:
                 run = subprocess.run([str(BUILD / "compactchi-native-obj/VL2Cache"), seed, str(output), profile],
                                      cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
                 check_code = None
+                mutation_code = None
                 if run.returncode == 0:
                     check = subprocess.run([sys.executable, str(TESTER / "main/CompactCHI/check-dut-trace.py"),
                                             str(output / seed), *([profile] if mode else [])], cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
                     check_code = check.returncode
+                    if victim_profile and check_code == 0:
+                        mutations = subprocess.run([sys.executable, str(TESTER / "main/CompactCHI/check-victim-events.py"),
+                                                    str(output / seed)], cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+                        mutation_code = mutations.returncode
             row = {"seed": int(seed), "exitCode": run.returncode, "traceCheckExitCode": check_code,
                    "log": str(log), "canonicalTrace": str(output / seed / "canonical.jsonl"),
                    "waveform": str(output / seed / "waveform.vcd")}
+            if victim_profile:
+                row["victimCheckerMutationExitCode"] = mutation_code
             if run.returncode == 0 and check_code == 0:
                 row["traceEvidence"] = json.loads((output / seed / "trace-evidence.json").read_text())
             state["results"].append(row)
             print(log.read_text().strip())
-            if run.returncode or check_code:
+            if run.returncode or check_code or victim_profile and mutation_code != 0:
                 failed = True
                 break
     state["sourceUnchanged"] = source_digest() == source
     state["testerUnchanged"] = foundation["tester_digest"]() == tester
     state["foundationGateUnchanged"] = foundation["gate_digest"]() == gate
+    state["runnerUnchanged"] = runner_hash() == runner_digest
     passed = (not failed and len(state["results"]) == len(seeds) and state["sourceUnchanged"] and
-              state["testerUnchanged"] and state["foundationGateUnchanged"])
+              state["testerUnchanged"] and state["foundationGateUnchanged"] and state["runnerUnchanged"])
     state["state"] = "passed" if passed else "failed"
     evidence_path.write_text(json.dumps(state, indent=2))
     raise SystemExit(0 if passed else 1)
