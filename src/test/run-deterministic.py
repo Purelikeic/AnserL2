@@ -11,8 +11,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
 TESTER = ROOT / "l2-test"
-randomized = sys.argv[1:2] == ["--random-read"]
-arguments = sys.argv[2:] if randomized else sys.argv[1:]
+mode = sys.argv[1] if sys.argv[1:2] in (["--random-read"], ["--lower-snoop"]) else None
+randomized = mode == "--random-read"
+lower_profile = mode == "--lower-snoop"
+arguments = sys.argv[2:] if mode else sys.argv[1:]
 seeds = arguments or ["42", "7", "12345", "17", "9999"]
 for seed in seeds:
     if not 0 < int(seed) <= 0xffffffff:
@@ -28,10 +30,10 @@ with (BUILD / "verification.lock").open("a") as lock:
     if (accepted.get("state") != "passed" or accepted.get("sourceDigest") != source or
             accepted.get("testerDigest") != tester or accepted.get("gateDigest") != gate):
         raise SystemExit("Shared tester foundation evidence is missing/stale; run make tester-foundation first.")
-    profile = "random-read" if randomized else "deterministic-read"
+    profile = "random-read" if randomized else "lower-snoop" if lower_profile else "deterministic-read"
     state = {"state": "running", "scope": "limited normal read/upgrade DUT profile", "profile": profile,
              "sourceDigest": source, "testerDigest": tester, "results": []}
-    evidence_path = BUILD / ("random-read-acceptance.json" if randomized else "deterministic-acceptance.json")
+    evidence_path = BUILD / (profile + "-acceptance.json")
     evidence_path.write_text(json.dumps(state, indent=2))
     commands = [
         ["mill", "anserL2.runMain", "anserl2.Elaborate", "--target-dir", str(BUILD)],
@@ -52,14 +54,14 @@ with (BUILD / "verification.lock").open("a") as lock:
         state["rtlArtifactDigest"] = hashlib.sha256((BUILD / "L2Cache.sv").read_bytes()).hexdigest()
         for seed in seeds:
             log = BUILD / f"{profile}-seed-{seed}.log"
-            output = BUILD / ("compactchi-random-read" if randomized else "compactchi-native")
+            output = BUILD / ("compactchi-" + (profile if randomized or lower_profile else "native"))
             with log.open("w") as stream:
                 run = subprocess.run([str(BUILD / "compactchi-native-obj/VL2Cache"), seed, str(output), profile],
                                      cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
                 check_code = None
                 if run.returncode == 0:
                     check = subprocess.run([sys.executable, str(TESTER / "main/CompactCHI/check-dut-trace.py"),
-                                            str(output / seed), *([profile] if randomized else [])], cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+                                            str(output / seed), *([profile] if mode else [])], cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
                     check_code = check.returncode
             row = {"seed": int(seed), "exitCode": run.returncode, "traceCheckExitCode": check_code,
                    "log": str(log), "canonicalTrace": str(output / seed / "canonical.jsonl"),

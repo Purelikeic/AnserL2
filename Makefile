@@ -3,7 +3,7 @@ PYTHON ?= python3
 BUILD_DIR ?= $(CURDIR)/build
 SEEDS ?= 42 7 12345 17 9999
 
-.PHONY: compile unit test verilog lint global-test init tester-foundation deterministic-test random-read-test
+.PHONY: compile unit test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test
 
 compile:
 	$(MILL) anserL2.compile
@@ -37,6 +37,9 @@ deterministic-test:
 # Limited legal four-identity read profile, separate from final global acceptance.
 random-read-test:
 	$(PYTHON) src/test/run-deterministic.py --random-read $(SEEDS)
+
+lower-snoop-test:
+	$(PYTHON) src/test/run-deterministic.py --lower-snoop $(SEEDS)
 
 init:
 	git submodule update --init
