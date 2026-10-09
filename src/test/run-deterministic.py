@@ -20,6 +20,7 @@ for seed in seeds:
     if not 0 < int(seed) <= 0xffffffff:
         raise ValueError("seeds must be nonzero 32-bit integers")
 foundation = runpy.run_path(str(ROOT / "src/test/run-tester-foundation.py"))
+scopes = runpy.run_path(str(TESTER / "main/CompactCHI/profile_scopes.py"))["SCOPES"]
 source_digest = runpy.run_path(str(ROOT / "src/test/run-units.py"))["source_digest"]
 BUILD.mkdir(exist_ok=True)
 with (BUILD / "verification.lock").open("a") as lock:
@@ -31,7 +32,7 @@ with (BUILD / "verification.lock").open("a") as lock:
             accepted.get("testerDigest") != tester or accepted.get("gateDigest") != gate):
         raise SystemExit("Shared tester foundation evidence is missing/stale; run make tester-foundation first.")
     profile = "random-read" if randomized else "lower-snoop" if lower_profile else "deterministic-read"
-    state = {"state": "running", "scope": "limited normal read/upgrade DUT profile", "profile": profile,
+    state = {"state": "running", "scope": scopes[profile], "profile": profile,
              "sourceDigest": source, "testerDigest": tester, "results": []}
     evidence_path = BUILD / (profile + "-acceptance.json")
     evidence_path.write_text(json.dumps(state, indent=2))

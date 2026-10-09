@@ -22,7 +22,7 @@ verilog:
 lint: verilog
 	verilator --lint-only --assert --top-module L2Cache -Wno-fatal $(BUILD_DIR)/L2Cache.sv
 
-# This runner requires passing unit evidence for the same RTL source digest.
+# Disabled until a full architectural DUT profile and checker are implemented.
 global-test:
 	$(PYTHON) src/test/run-external.py $(SEEDS)
 
