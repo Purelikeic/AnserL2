@@ -2,8 +2,10 @@ MILL ?= mill
 PYTHON ?= python3
 BUILD_DIR ?= $(CURDIR)/build
 SEEDS ?= 42 7 12345 17 9999
+TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/tltest.ini
+export TLTEST_INI
 
-.PHONY: compile unit test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test
+.PHONY: compile unit test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test
 
 compile:
 	$(MILL) anserL2.compile
@@ -44,6 +46,13 @@ lower-snoop-test:
 # Limited replacement profile with independent victim vectors and Home memory checks.
 victim-test:
 	$(PYTHON) src/test/run-deterministic.py --victim $(SEEDS)
+
+# Same configuration/node action pipeline, including release/CMO/MMIO.
+node-actions-test:
+	$(PYTHON) src/test/run-deterministic.py --node-actions $(SEEDS)
+
+configured-node-test:
+	$(PYTHON) src/test/run-deterministic.py --configured $(SEEDS)
 
 init:
 	git submodule update --init

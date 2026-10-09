@@ -14,7 +14,7 @@ BUILD = ROOT / "build"
 TARGETS = ["compactchi-memory-test", "compactchi-home-memory-test",
            "compactchi-config-test", "compactchi-board-test", "compactchi-sequencer-test",
            "compactchi-trace-test", "compactchi-requester-test", "compactchi-eb-home-test",
-           "compactchi-lower-snoop-test", "compactchi-victim-test"]
+           "compactchi-lower-snoop-test", "compactchi-victim-test", "compactchi-node-test", "compactchi-node-fuzzer-test"]
 
 
 def tester_digest():
