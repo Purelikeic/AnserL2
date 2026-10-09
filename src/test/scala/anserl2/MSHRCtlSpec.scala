@@ -24,6 +24,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.snoopAllocation.valid.poke(false.B)
     dut.io.nestedwb.valid.poke(false.B)
     dut.io.nestedwb.bits.cSetDirty.poke(false.B)
+    dut.io.nestedwb.bits.cRetainClient.poke(false.B)
     dut.io.nestedwb.bits.bInvDirty.poke(false.B)
     dut.io.nestedwb.bits.bToClean.poke(false.B)
     dut.io.nestedwb.bits.bToShared.poke(false.B)
@@ -1464,6 +1465,43 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrTask.bits.mshrTask.expect(true.B)
       // the dirty data the old alias returned stays in the WBB context
       dut.io.mshrTask.bits.replaceData.expect(false.B)
+    }
+  }
+
+  it should "retain the returned CleanShared client when Snoop data is copied" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 7, hit = true)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanShared)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UC)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.clientState.poke(2.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.clientID.poke(3.U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.snpDataResp.valid.poke(true.B)
+      dut.io.snpDataResp.bits.txnID.poke(0.U)
+      dut.io.snpDataResp.bits.resp.poke(5.U) // SC + PassDirty, retains the client.
+      for (beat <- 0 until 2) {
+        dut.io.snpDataResp.bits.dataID.poke(beat.U)
+        dut.clock.step()
+      }
+      dut.io.snpDataResp.valid.poke(false.B)
+      dut.io.nestedwb.valid.poke(true.B)
+      dut.io.nestedwb.bits.set.poke(0.U)
+      dut.io.nestedwb.bits.tag.poke(7.U)
+      dut.io.nestedwb.bits.cSetDirty.poke(true.B)
+      dut.io.nestedwb.bits.cRetainClient.poke(true.B)
+      dut.clock.step()
+      dut.io.msInfo(0).bits.meta.client.expect(true.B)
+      dut.io.msInfo(0).bits.meta.clientState.expect(1.U)
+      dut.io.msInfo(0).bits.meta.clientID.expect(3.U)
+      dut.io.nestedwb.bits.cRetainClient.poke(false.B) // A true invalidating ReleaseData still clears it.
+      dut.clock.step()
+      dut.io.msInfo(0).bits.meta.client.expect(false.B)
     }
   }
 

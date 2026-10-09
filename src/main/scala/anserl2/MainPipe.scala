@@ -461,6 +461,9 @@ class MainPipe(p: CacheParams) extends Module {
   io.nestedwb.bits.set := task.set
   io.nestedwb.bits.tag := task.tag
   io.nestedwb.bits.cSetDirty := isDrain || isCopySnoop
+  // CPL2 c_set_dirty describes invalidating ReleaseData, while Compact
+  // Snoop data copy may retain SC/UC. Preserve the MSHR's received client state.
+  io.nestedwb.bits.cRetainClient := isCopySnoop
   io.nestedwb.bits.bInvDirty := isSnoop && task.snpHitRelease && !task.snpHitReleaseToClean &&
     task.chiOpcode =/= DownstreamSnoopOpcode.SnpQuery &&
     task.chiOpcode =/= DownstreamSnoopOpcode.SnpStashShared &&

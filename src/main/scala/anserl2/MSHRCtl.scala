@@ -789,7 +789,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     when (io.nestedwb.valid && nestedMatches(i)) {
       when (io.nestedwb.bits.cSetDirty) {
         dirReg(i).meta.state := CacheState.UD
-        dirReg(i).meta.client := false.B
+        when (!io.nestedwb.bits.cRetainClient) { dirReg(i).meta.client := false.B }
         victimDataReadyReg(i) := true.B
         dirReg(i).meta.dataErr := io.nestedwb.bits.corrupt
         when (InternalOpcode.isCmo(taskReg(i).opcode) && taskReg(i).opcode =/= InternalOpcode.MakeInvalid &&

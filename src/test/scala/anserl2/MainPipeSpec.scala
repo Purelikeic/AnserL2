@@ -892,6 +892,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.mshrDone.valid.expect(false.B)
       dut.io.nestedwb.valid.expect(true.B)
       dut.io.nestedwb.bits.cSetDirty.expect(true.B)
+      dut.io.nestedwb.bits.cRetainClient.expect(true.B)
       dut.io.nestedwb.bits.tag.expect("h55".U)
       dut.io.nestedwbData.data(0).expect("haaaa".U)
       dut.io.nestedwbData.data(1).expect("hbbbb".U)

@@ -65,6 +65,7 @@ class NestedWriteback(p: CacheParams) extends Bundle {
   val set = UInt(p.setBits.W)
   val tag = UInt(p.tagBits.W)
   val cSetDirty = Bool()
+  val cRetainClient = Bool() // Snoop data copy preserves the independently received client state.
   val bInvDirty = Bool()
   val bToClean = Bool()
   val bToShared = Bool()
