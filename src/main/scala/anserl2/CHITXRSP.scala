@@ -42,7 +42,7 @@ class CHITXRSP(d: ChiParams, p: CacheParams) extends Module {
   encoded.resp := taskReg.resp
   encoded.fwdState := taskReg.fwdState
   encoded.pCrdType := 0.U
-  encoded.traceTag := false.B
+  encoded.traceTag := taskReg.traceTag
 
   io.rsp.valid := active
   io.rsp.bits := Mux(rawActive, rawReg, encoded)

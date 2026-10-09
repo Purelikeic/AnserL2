@@ -39,5 +39,5 @@ class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
   io.rsp.bits.respErr := rspErr
   io.rsp.bits.resp := taskReg.resp
   io.rsp.bits.cBusy := 0.U
-  io.rsp.bits.traceTag := false.B
+  io.rsp.bits.traceTag := taskReg.upstreamTraceTag
 }

@@ -54,5 +54,5 @@ class CCHITXDAT(c: CompactChiParams, p: CacheParams) extends Module {
   io.dat.bits.cBusy := 0.U
   io.dat.bits.dataID := currentDataId
   io.dat.bits.data := taskReg.data.data(currentLane)
-  io.dat.bits.traceTag := false.B
+  io.dat.bits.traceTag := taskReg.task.upstreamTraceTag
 }

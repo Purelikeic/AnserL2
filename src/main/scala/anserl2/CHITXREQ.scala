@@ -50,6 +50,7 @@ class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   io.req.bits.expCompAck := task.expCompData
   io.req.bits.allowRetry := task.allowRetry
   io.req.bits.pCrdType := task.pCrdType
+  io.req.bits.traceTag := task.traceTag
 
   assert(inflight <= p.mshrCount.U, "in-flight overflow at TXREQ")
   assert(!io.pipeTask.valid || queue.io.enq.ready, "MainPipe lost its reserved TXREQ slot")

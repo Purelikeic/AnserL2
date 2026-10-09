@@ -19,5 +19,5 @@ class CCHITXSNP(c: CompactChiParams) extends Module {
   io.snp.bits.opcode := io.task.bits.chiOpcode
   io.snp.bits.addr := io.task.bits.address(c.addrBits - 1, 3)
   io.snp.bits.ns := false.B
-  io.snp.bits.traceTag := false.B
+  io.snp.bits.traceTag := io.task.bits.traceTag
 }

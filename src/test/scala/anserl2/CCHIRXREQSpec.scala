@@ -27,6 +27,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.req.bits.tgtID.poke("h34".U)
       dut.io.req.bits.txnID.poke("h56".U)
       dut.io.req.bits.expCompData.poke(true.B)
+      dut.io.req.bits.traceTag.poke(true.B)
       dut.io.req.bits.tagAlias.poke(1.U)
       dut.io.task.valid.expect(true.B)
       dut.io.req.ready.expect(true.B)
@@ -35,6 +36,8 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.task.bits.tgtID.expect("h34".U)
       dut.io.task.bits.txnID.expect("h56".U)
       dut.io.task.bits.expCompData.expect(true.B)
+      dut.io.task.bits.upstreamTraceTag.expect(true.B)
+      dut.io.task.bits.traceTag.expect(true.B)
       dut.io.task.bits.alias.expect(true.B)
       dut.io.task.bits.txTarget.expect(3.U)
     }

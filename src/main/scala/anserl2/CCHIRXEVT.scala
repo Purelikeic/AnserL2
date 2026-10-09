@@ -23,6 +23,8 @@ class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
   task.srcID := io.evt.bits.srcID
   task.tgtID := io.evt.bits.tgtID
   task.txnID := io.evt.bits.txnID
+  task.upstreamTraceTag := io.evt.bits.traceTag
+  task.traceTag := io.evt.bits.traceTag
   task.wayMask := Mux(io.evt.bits.wayValid,
     UIntToOH(io.evt.bits.way, p.ways), Fill(p.ways, 1.U(1.W)))
   task.txTarget := (1 << TxTarget.CchiRsp).U(TxTarget.width.W)

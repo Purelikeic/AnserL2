@@ -101,6 +101,9 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val writeBackId = UInt(p.wbbBits.W)
   val txTarget = UInt(TxTarget.width.W)
   val chiOpcode = UInt(8.W)
+  // Original Compact requester metadata is independent of lower completion tags.
+  val upstreamTraceTag = Bool()
+  val traceTag = Bool()
   val allowRetry = Bool()
   val pCrdType = UInt(4.W)
   val fwdNID = UInt(ProtocolWidths.nodeId.W)
@@ -177,6 +180,7 @@ class CCHISnoopTask(c: CompactChiParams) extends Bundle {
   val chiOpcode = UInt(c.snpOpcodeBits.W)
   val targetID = UInt(c.upstreamNodeIdBits.W)
   val snoopTxnID = UInt(c.dbidBits.W)
+  val traceTag = Bool()
 }
 
 class MSHRRequest(p: CacheParams) extends Bundle {

@@ -59,6 +59,7 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
   task.size := 6.U
   task.srcID := queue.io.deq.bits.srcID
   task.txnID := queue.io.deq.bits.txnID
+  task.traceTag := queue.io.deq.bits.traceTag
   task.chiOpcode := queue.io.deq.bits.opcode
   task.fwdNID := queue.io.deq.bits.fwdNID
   task.fwdTxnID := queue.io.deq.bits.fwdTxnID

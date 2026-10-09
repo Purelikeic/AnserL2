@@ -35,6 +35,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val sendBeat = RegInit(0.U(1.W))
   val writeTgt = RegInit(0.U(d.nodeIdBits.W))
   val writeTxn = RegInit(0.U(d.dbidBits.W))
+  val writeTraceTag = RegInit(false.B)
   val mmioDownTxn = (BigInt(1) << (d.txnIdBits - 1)).U(d.txnIdBits.W)
   val mmioUpDBID = (BigInt(1) << (c.dbidBits - 1)).U(c.dbidBits.W)
 
@@ -66,6 +67,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     CompactChiOpcode.Rsp.DBIDResp, CompactChiOpcode.Rsp.Comp)
   io.upRsp.bits.respErr := Mux(state === sSendWriteComp, writeCompErr, 0.U)
   io.upRsp.bits.dbID := Mux(state === sWriteDBID, mmioUpDBID, 0.U)
+  io.upRsp.bits.traceTag := reqReg.traceTag
   when (state === sWriteDBID && io.upRsp.fire) {
     state := sCollectWrite
   }
@@ -129,6 +131,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     // DBID controls data routing independently of completion arrival.
     writeTgt := io.downRsp.bits.srcID
     writeTxn := io.downRsp.bits.dbID
+    writeTraceTag := io.downRsp.bits.traceTag
     sendBeat := Mux(reqReg.size === 6.U, 0.U, reqReg.addr(5))
     state := sSendWriteData
   }
@@ -149,6 +152,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downTxDat.bits.dataID := Mux(sendBeat === 0.U, 0.U, 2.U)
   io.downTxDat.bits.data := writeData(sendBeat)
   io.downTxDat.bits.byteEnable := writeByteEn(sendBeat)
+  io.downTxDat.bits.traceTag := writeTraceTag
   when (io.downTxDat.fire) {
     when (reqReg.size =/= 6.U || sendBeat === 1.U) {
       // Completion and the final data handshake may arrive in either order,
@@ -178,6 +182,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.upDat.bits.resp := readDatReg.resp
   io.upDat.bits.dataID := Mux(readDatReg.dataID === 2.U, 1.U, 0.U)
   io.upDat.bits.data := readDatReg.data
+  io.upDat.bits.traceTag := reqReg.traceTag
   when (io.upDat.fire) {
     readDatValid := false.B
     val nextReadMask = readMask | Mux(readDatReg.dataID === 2.U, 2.U, 1.U)

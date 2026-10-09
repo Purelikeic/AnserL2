@@ -60,6 +60,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val victimTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
   val rcompackTgtReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val rcompackTxnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.dbidBits.W))))
+  // CPL2 lower contexts: CompData accumulates read TraceTag; separated/Comp
+  // completion replaces it. Victim Comp and CompDBIDResp own distinct tags.
+  val readAckTraceReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val victimAckTraceReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val copybackTraceReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val retryPendingReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val retryVictimReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val victimOpcodeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(DownstreamOpcode.Evict)))
@@ -152,6 +157,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     victimTxnReg(allocPtr) := 0.U
     rcompackTgtReg(allocPtr) := 0.U
     rcompackTxnReg(allocPtr) := 0.U
+    readAckTraceReg(allocPtr) := allocTask.traceTag
+    victimAckTraceReg(allocPtr) := false.B
+    copybackTraceReg(allocPtr) := false.B
     retryPendingReg(allocPtr) := false.B
     retryVictimReg(allocPtr) := false.B
     reissueArmedReg(allocPtr) := false.B
@@ -211,6 +219,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (io.aMergeTask.valid) {
     assert(validReg(io.aMergeTask.bits.id), "prefetch merge targets an invalid MSHR")
     taskReg(io.aMergeTask.bits.id) := io.aMergeTask.bits.task
+    // CPL2 keeps its original lower request while storing merged grant fields
+    // separately. Our replacement task keeps the demand identity/upstream tag,
+    // but cannot rewrite the acquisition/retry/CompAck producer metadata.
+    taskReg(io.aMergeTask.bits.id).traceTag := taskReg(io.aMergeTask.bits.id).traceTag
     mergeReg(io.aMergeTask.bits.id) := true.B
   }
 
@@ -242,6 +254,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       // CompAck routes from the DAT flit: TgtID=HomeNID, TxnID=DBID.
       rcompackTgtReg(rxId) := io.chiRXDAT.bits.homeNID
       rcompackTxnReg(rxId) := io.chiRXDAT.bits.dbID
+      readAckTraceReg(rxId) := readAckTraceReg(rxId) || io.chiRXDAT.bits.traceTag
     }
   }
   assert(!(io.chiRXDAT.valid && rxDataInRange && !validReg(rxId)),
@@ -256,6 +269,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       stateReg(rxRspId).w_grant := true.B
       rcompackTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
       rcompackTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+      readAckTraceReg(rxRspId) := io.chiRXRSP.bits.traceTag
     }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.Comp) {
       when (stateReg(rxRspId).s_release && !stateReg(rxRspId).w_releaseack) {
@@ -269,6 +283,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
             stateReg(rxRspId).s_wcompack := false.B
             victimTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
             victimTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+            victimAckTraceReg(rxRspId) := io.chiRXRSP.bits.traceTag
           }
           victimPendingReg(rxRspId) := false.B
           victimReleasedReg(rxRspId) := true.B
@@ -283,6 +298,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         stateReg(rxRspId).w_grant := true.B
         rcompackTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
         rcompackTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+        readAckTraceReg(rxRspId) := io.chiRXRSP.bits.traceTag
       }
     }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.CompDBIDResp) {
@@ -292,6 +308,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         stateReg(rxRspId).w_releaseack := true.B
         victimTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
         victimTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
+        copybackTraceReg(rxRspId) := io.chiRXRSP.bits.traceTag
       }
     }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.RetryAck) {
@@ -338,7 +355,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   compAckQueue.io.enq.bits.flit.resp := 0.U
   compAckQueue.io.enq.bits.flit.fwdState := 0.U
   compAckQueue.io.enq.bits.flit.pCrdType := 0.U
-  compAckQueue.io.enq.bits.flit.traceTag := false.B
+  compAckQueue.io.enq.bits.flit.traceTag := Mux(isWriteAck,
+    victimAckTraceReg(compAckId), readAckTraceReg(compAckId))
   when (io.chiTXRSP.fire) {
     when (compAckQueue.io.deq.bits.write) {
       stateReg(compAckQueue.io.deq.bits.owner).s_wcompack := true.B
@@ -377,6 +395,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     DownstreamSnoopTable.reverseSnoop(taskReg(snoopId).chiOpcode, dirReg(snoopId).meta.state), requestProbe)
   snoopQueue.io.enq.bits.targetID := dirReg(snoopId).meta.clientID
   snoopQueue.io.enq.bits.snoopTxnID := snoopId
+  snoopQueue.io.enq.bits.traceTag := Mux(taskReg(snoopId).channel === TaskChannel.Snp,
+    taskReg(snoopId).traceTag, taskReg(snoopId).upstreamTraceTag)
   when (io.cchiSnoopTask.fire) {
     val firedId = io.cchiSnoopTask.bits.snoopTxnID(p.mshrBits - 1, 0)
     when (taskReg(firedId).channel === TaskChannel.Snp) {
@@ -668,6 +688,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   releaseTask.meta := dirReg(releaseId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
   releaseTask.dirHit := dirReg(releaseId).hit
   releaseTask.chiOpcode := DownstreamDataOpcode.CopyBackWrData
+  releaseTask.traceTag := copybackTraceReg(releaseId)
   releaseTask.tgtID := victimTgtReg(releaseId)
   releaseTask.txnID := victimTxnReg(releaseId)
   releaseTask.dbID := 0.U

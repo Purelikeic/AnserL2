@@ -35,6 +35,8 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   reqTask.srcID := io.req.bits.srcID
   reqTask.tgtID := io.req.bits.tgtID
   reqTask.txnID := io.req.bits.txnID
+  reqTask.upstreamTraceTag := io.req.bits.traceTag
+  reqTask.traceTag := io.req.bits.traceTag
   reqTask.expCompData := io.req.bits.expCompData
   reqTask.expCompStash := io.req.bits.expCompStash
   reqTask.alias := io.req.bits.tagAlias.orR

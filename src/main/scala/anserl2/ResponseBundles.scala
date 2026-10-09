@@ -34,6 +34,7 @@ class CHIDownstreamResp(d: ChiParams) extends Bundle {
   val resp = UInt(d.respBits.W)
   val pCrdType = UInt(4.W)
   val cBusy = UInt(3.W)
+  val traceTag = Bool()
 }
 
 class CHIDownstreamData(d: ChiParams) extends Bundle {
@@ -47,4 +48,5 @@ class CHIDownstreamData(d: ChiParams) extends Bundle {
   val resp = UInt(d.respBits.W)
   val dataID = UInt(d.dataIdBits.W)
   val data = UInt(d.dataBits.W)
+  val traceTag = Bool()
 }
