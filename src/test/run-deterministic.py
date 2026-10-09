@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Locked initial DUT-vs-scoreboard read profile; not full alignment acceptance."""
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "build"
+TESTER = ROOT / "l2-test"
+seeds = sys.argv[1:] or ["42", "7", "12345", "17", "9999"]
+for seed in seeds:
+    if not 0 < int(seed) <= 0xffffffff:
+        raise ValueError("seeds must be nonzero 32-bit integers")
+foundation = runpy.run_path(str(ROOT / "src/test/run-tester-foundation.py"))
+source_digest = runpy.run_path(str(ROOT / "src/test/run-units.py"))["source_digest"]
+BUILD.mkdir(exist_ok=True)
+with (BUILD / "verification.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    source, tester, gate = source_digest(), foundation["tester_digest"](), foundation["gate_digest"]()
+    acceptance_path = BUILD / "tester-foundation-acceptance.json"
+    accepted = json.loads(acceptance_path.read_text())
+    if (accepted.get("state") != "passed" or accepted.get("sourceDigest") != source or
+            accepted.get("testerDigest") != tester or accepted.get("gateDigest") != gate):
+        raise SystemExit("Shared tester foundation evidence is missing/stale; run make tester-foundation first.")
+    state = {"state": "running", "scope": "initial deterministic normal read/upgrade DUT profile",
+             "sourceDigest": source, "testerDigest": tester, "results": []}
+    evidence_path = BUILD / "deterministic-acceptance.json"
+    evidence_path.write_text(json.dumps(state, indent=2))
+    commands = [
+        ["mill", "anserL2.runMain", "anserl2.Elaborate", "--target-dir", str(BUILD)],
+        ["make", "-C", str(TESTER), "compactchi-build", "THREADS_BUILD=4",
+         "DUT_SV=" + str(BUILD / "L2Cache.sv"),
+         "COMPACTCHI_OBJ_DIR=" + str(BUILD / "compactchi-native-obj")],
+    ]
+    failed = False
+    for i, command in enumerate(commands):
+        log = BUILD / f"deterministic-build-{i}.log"
+        with log.open("w") as stream:
+            result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+        if result.returncode:
+            print(log.read_text()[-6000:], file=sys.stderr)
+            failed = True
+            break
+    if not failed:
+        state["rtlArtifactDigest"] = hashlib.sha256((BUILD / "L2Cache.sv").read_bytes()).hexdigest()
+        for seed in seeds:
+            log = BUILD / f"deterministic-seed-{seed}.log"
+            output = BUILD / "compactchi-native"
+            with log.open("w") as stream:
+                run = subprocess.run([str(BUILD / "compactchi-native-obj/VL2Cache"), seed, str(output)],
+                                     cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+                check_code = None
+                if run.returncode == 0:
+                    check = subprocess.run([sys.executable, str(TESTER / "main/CompactCHI/check-dut-trace.py"),
+                                            str(output / seed)], cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+                    check_code = check.returncode
+            row = {"seed": int(seed), "exitCode": run.returncode, "traceCheckExitCode": check_code,
+                   "log": str(log), "canonicalTrace": str(output / seed / "canonical.jsonl"),
+                   "waveform": str(output / seed / "waveform.vcd")}
+            if run.returncode == 0 and check_code == 0:
+                row["traceEvidence"] = json.loads((output / seed / "trace-evidence.json").read_text())
+            state["results"].append(row)
+            print(log.read_text().strip())
+            if run.returncode or check_code:
+                failed = True
+                break
+    state["sourceUnchanged"] = source_digest() == source
+    state["testerUnchanged"] = foundation["tester_digest"]() == tester
+    state["foundationGateUnchanged"] = foundation["gate_digest"]() == gate
+    passed = (not failed and len(state["results"]) == len(seeds) and state["sourceUnchanged"] and
+              state["testerUnchanged"] and state["foundationGateUnchanged"])
+    state["state"] = "passed" if passed else "failed"
+    evidence_path.write_text(json.dumps(state, indent=2))
+    raise SystemExit(0 if passed else 1)

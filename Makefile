@@ -3,7 +3,7 @@ PYTHON ?= python3
 BUILD_DIR ?= $(CURDIR)/build
 SEEDS ?= 42 7 12345 17 9999
 
-.PHONY: compile unit test verilog lint global-test init tester-foundation
+.PHONY: compile unit test verilog lint global-test init tester-foundation deterministic-test
 
 compile:
 	$(MILL) anserL2.compile
@@ -29,6 +29,10 @@ global-test:
 # Shared host components are verified separately from DUT alignment acceptance.
 tester-foundation:
 	$(PYTHON) src/test/run-tester-foundation.py
+
+# Initial limited DUT profile; independent board and exact trace/VCD checking.
+deterministic-test:
+	$(PYTHON) src/test/run-deterministic.py $(SEEDS)
 
 init:
 	git submodule update --init
