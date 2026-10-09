@@ -718,6 +718,71 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "keep dirty CMO copyback separate from CompCMO completion under stalls" in {
+    val p = CacheParams(sets = 4, ways = 2, mshrCount = 4)
+    for ((opcode, retainsData) <- Seq((InternalOpcode.CleanShared, true),
+      (InternalOpcode.CleanInvalid, false))) {
+      test(new MainPipe(p)) { dut =>
+        init(dut, p)
+        val task = dut.io.taskFromArb_s2.bits
+        dut.io.taskFromArb_s2.valid.poke(true.B)
+        task.opcode.poke(opcode)
+        task.channel.poke(TaskChannel.Req)
+        task.mshrTask.poke(true.B)
+        task.releaseVictim.poke(true.B)
+        task.replaceData.poke(true.B)
+        task.useMetaSnapshot.poke(true.B)
+        task.meta.state.poke(CacheState.UD.litValue.U)
+        task.mshrId.poke(2.U)
+        task.set.poke(1.U)
+        task.way.poke(1.U)
+        task.chiOpcode.poke(DownstreamDataOpcode.CopyBackWrData)
+        task.tgtID.poke(7.U)
+        task.txnID.poke(9.U)
+        task.resp.poke(6.U)
+        dut.io.dirResp_s3.valid.poke(false.B)
+        dut.io.writeBackBufResp_s3.valid.poke(true.B)
+        dut.io.writeBackBufResp_s3.bits.data(0).poke("h3333".U)
+        dut.io.writeBackBufResp_s3.bits.data(1).poke("h4444".U)
+        dut.io.chiTXDATTask.ready.poke(false.B)
+        dut.io.chiTXDATTask.valid.expect(true.B)
+        dut.io.chiTXDATTask.bits.task.resp.expect(6.U)
+        dut.io.cchiTXRSPTask.valid.expect(false.B)
+        dut.io.cchiTXDATTask.valid.expect(false.B)
+        dut.io.metaWReq.valid.expect(false.B)
+        dut.io.dsReq_s3.valid.expect(retainsData.B)
+        if (retainsData) {
+          dut.io.dsReq_s3.bits.wen.expect(true.B)
+          dut.io.dsWdata_s3.data(1).expect("h4444".U)
+        }
+        dut.io.mshrDone.valid.expect(false.B)
+        dut.io.victimReleaseDone.valid.expect(false.B)
+        dut.clock.step()
+        dut.io.taskFromArb_s2.valid.poke(false.B)
+        dut.io.writeBackBufResp_s3.valid.poke(false.B)
+        for (_ <- 0 until 4) {
+          dut.io.chiTXDATTask.valid.expect(true.B)
+          dut.io.chiTXDATTask.bits.task.chiOpcode.expect(DownstreamDataOpcode.CopyBackWrData)
+          dut.io.chiTXDATTask.bits.task.txnID.expect(9.U)
+          dut.io.chiTXDATTask.bits.task.resp.expect(6.U)
+          dut.io.chiTXDATTask.bits.data.data(0).expect("h3333".U)
+          dut.io.chiTXDATTask.bits.data.data(1).expect("h4444".U)
+          dut.io.cchiTXRSPTask.valid.expect(false.B)
+          dut.io.mshrDone.valid.expect(false.B)
+          dut.io.victimReleaseDone.valid.expect(false.B)
+          dut.clock.step()
+        }
+        dut.io.chiTXDATTask.ready.poke(true.B)
+        dut.io.victimReleaseDone.valid.expect(true.B)
+        dut.io.victimReleaseDone.bits.expect(2.U)
+        dut.clock.step()
+        dut.io.chiTXDATTask.valid.expect(false.B)
+        dut.io.cchiTXRSPTask.valid.expect(false.B)
+        dut.io.mshrDone.valid.expect(false.B)
+      }
+    }
+  }
+
   it should "send only CopyBackWrData for a victim release replay" in {    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
