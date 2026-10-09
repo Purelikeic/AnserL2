@@ -13,7 +13,7 @@ TESTER = ROOT / "l2-test"
 BUILD = ROOT / "build"
 TARGETS = ["compactchi-memory-test", "compactchi-home-memory-test",
            "compactchi-config-test", "compactchi-board-test", "compactchi-sequencer-test",
-           "compactchi-trace-test", "compactchi-requester-test"]
+           "compactchi-trace-test", "compactchi-requester-test", "compactchi-eb-home-test"]
 
 
 def tester_digest():
