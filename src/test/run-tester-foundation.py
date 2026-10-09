@@ -30,6 +30,15 @@ def tester_digest():
     return digest.hexdigest()
 
 
+def gate_digest():
+    digest = hashlib.sha256()
+    for path in (ROOT / "Makefile", Path(__file__).resolve()):
+        digest.update(str(path.relative_to(ROOT)).encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
 def main():
     BUILD.mkdir(exist_ok=True)
     source_digest = runpy.run_path(str(ROOT / "src/test/run-units.py"))["source_digest"]
@@ -37,10 +46,11 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         source = source_digest()
         tester = tester_digest()
+        gate = gate_digest()
         state_path = BUILD / "tester-foundation-acceptance.json"
         state = {"scope": "host-only tester components; no DUT acceptance",
                  "state": "running", "sourceDigest": source, "testerDigest": tester,
-                 "results": []}
+                 "gateDigest": gate, "results": []}
         state_path.write_text(json.dumps(state, indent=2))
         for target in TARGETS:
             log = BUILD / (target + ".log")
@@ -57,9 +67,10 @@ def main():
                 break
         state["sourceUnchanged"] = source == source_digest()
         state["testerUnchanged"] = tester == tester_digest()
+        state["gateUnchanged"] = gate == gate_digest()
         passed = (len(state["results"]) == len(TARGETS) and
                   all(r["exitCode"] == 0 for r in state["results"]) and
-                  state["sourceUnchanged"] and state["testerUnchanged"])
+                  state["sourceUnchanged"] and state["testerUnchanged"] and state["gateUnchanged"])
         state["state"] = "passed" if passed else "failed"
         state_path.write_text(json.dumps(state, indent=2))
         return 0 if passed else 1
