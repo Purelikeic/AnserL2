@@ -12,14 +12,15 @@ ROOT = Path(__file__).resolve().parents[2]
 TESTER = ROOT / "l2-test"
 BUILD = ROOT / "build"
 TARGETS = ["compactchi-memory-test", "compactchi-home-memory-test",
-           "compactchi-config-test", "compactchi-board-test", "compactchi-sequencer-test"]
+           "compactchi-config-test", "compactchi-board-test", "compactchi-sequencer-test",
+           "compactchi-trace-test"]
 
 
 def tester_digest():
     files = [TESTER / "Makefile"]
     for path in (TESTER / "main").rglob("*"):
         if path.is_file() and "build" not in path.relative_to(TESTER / "main").parts:
-            if path.suffix in (".cpp", ".h", ".hpp", ".ini") or path.name == "CMakeLists.txt":
+            if path.suffix in (".cpp", ".h", ".hpp", ".ini", ".py") or path.name == "CMakeLists.txt":
                 files.append(path)
     digest = hashlib.sha256()
     for path in sorted(files):
