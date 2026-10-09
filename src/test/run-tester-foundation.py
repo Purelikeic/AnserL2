@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TESTER = ROOT / "l2-test"
 BUILD = ROOT / "build"
 TARGETS = ["compactchi-memory-test", "compactchi-home-memory-test",
-           "compactchi-config-test", "compactchi-board-test"]
+           "compactchi-config-test", "compactchi-board-test", "compactchi-sequencer-test"]
 
 
 def tester_digest():
