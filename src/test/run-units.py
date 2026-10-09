@@ -24,10 +24,14 @@ def source_digest():
 
 def unit_suites():
     suites = []
-    for path in sorted((ROOT / "src/test/scala/anserl2").glob("*Spec.scala")):
-        for name in re.findall(r"^class\s+(\w+Spec)\s+extends", path.read_text(), re.M):
+    for path in sorted((ROOT / "src/test/scala/anserl2").rglob("*Spec.scala")):
+        text = path.read_text()
+        package = re.search(r"^package\s+([\w.]+)", text, re.M)
+        if package is None:
+            raise ValueError("test suite has no package: " + str(path))
+        for name in re.findall(r"^class\s+(\w+Spec)\s+extends", text, re.M):
             if name not in ("L2CacheSpec", "L2CacheRandomSpec"):
-                suites.append("anserl2." + name)
+                suites.append(package.group(1) + "." + name)
     return suites
 
 
