@@ -20,6 +20,9 @@ class Directory(p: CacheParams) extends Module {
     val metaWReq = Flipped(Valid(new MetaWrite(p)))
     val tagWReq = Flipped(Valid(new TagWrite(p)))
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
+    val observeSet = Input(UInt(Widths.index(p.sets).W))
+    val observeWay = Input(UInt(p.wayBits.W))
+    val observed = Output(new DirectoryEntryObservation(p))
   })
 
   val tags = RegInit(VecInit(Seq.fill(p.sets)(
@@ -28,6 +31,14 @@ class Directory(p: CacheParams) extends Module {
   val metas = RegInit(VecInit(Seq.fill(p.sets)(
     VecInit(Seq.fill(p.ways)(0.U.asTypeOf(new MetaEntry(p))))
   )))
+  // This extra register-array read never reserves or changes the functional port.
+  val observedMeta = metas(io.observeSet)(io.observeWay)
+  io.observed.tag := tags(io.observeSet)(io.observeWay)
+  io.observed.state := observedMeta.state.asUInt
+  io.observed.client := observedMeta.client
+  io.observed.clientState := observedMeta.clientState
+  io.observed.clientID := observedMeta.clientID
+
   val rrpv = RegInit(VecInit(Seq.fill(p.sets)(
     VecInit(Seq.fill(p.ways)(2.U(2.W)))
   )))

@@ -41,7 +41,21 @@ class L2Cache(
     val flush = Input(Bool())
     val flushDone = Output(Bool())
     val resources = Output(new ResourceStatus(p, sliceCount))
+    val directorySet = Input(UInt(Widths.index(p.sets).W))
+    val directoryWay = Input(UInt(p.wayBits.W))
+    val directoryEntries = Output(Vec(sliceCount, new DirectoryEntryObservation(p)))
+    val directorySets = Output(UInt(32.W))
+    val directoryWays = Output(UInt(32.W))
+    val directorySlices = Output(UInt(32.W))
+    val directoryLineBytes = Output(UInt(32.W))
+    val directoryAddrBits = Output(UInt(32.W))
   })
+
+  io.directorySets := p.sets.U
+  io.directoryWays := p.ways.U
+  io.directorySlices := sliceCount.U
+  io.directoryLineBytes := p.lineBytes.U
+  io.directoryAddrBits := p.addrBits.U
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
   val mmio = Module(new MMIOBridge(c, d, p))
@@ -62,6 +76,9 @@ class L2Cache(
   mmio.io.l2NodeId := io.l2NodeId
   mmio.io.homeNodeId := io.homeNodeId
   for ((slice, i) <- slices.zipWithIndex) {
+    slice.io.directorySet := io.directorySet
+    slice.io.directoryWay := io.directoryWay
+    io.directoryEntries(i) := slice.io.directoryEntry
     slice.io.sliceId := i.U
     slice.io.l2NodeId := io.l2NodeId
     slice.io.homeNodeId := io.homeNodeId

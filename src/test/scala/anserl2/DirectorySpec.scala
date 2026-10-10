@@ -21,6 +21,8 @@ class DirectoryPolicyProbe(p: CacheParams) extends Directory(p) {
 class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def clearInputs(dut: Directory, p: CacheParams): Unit = {
     dut.io.read.valid.poke(false.B)
+    dut.io.observeSet.poke(0.U)
+    dut.io.observeWay.poke(0.U)
     dut.io.metaWReq.valid.poke(false.B)
     dut.io.tagWReq.valid.poke(false.B)
     for (i <- 0 until p.mshrCount) {
@@ -30,6 +32,67 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.msInfo(i).bits.blockRefill.poke(false.B)
       dut.io.msInfo(i).bits.dirHit.poke(false.B)
       dut.io.msInfo(i).bits.willFree.poke(false.B)
+    }
+  }
+
+  it should "observe current tag and client storage without reserving the functional read port" in {
+    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    test(new Directory(p)) { dut =>
+      clearInputs(dut, p)
+      for (set <- 0 until p.sets; way <- 0 until p.ways) {
+        dut.io.observeSet.poke(set.U)
+        dut.io.observeWay.poke(way.U)
+        dut.io.observed.state.expect(0.U)
+        dut.io.observed.client.expect(false.B)
+        dut.io.read.ready.expect(true.B)
+      }
+      dut.io.observeSet.poke(1.U)
+      dut.io.observeWay.poke(1.U)
+      dut.io.metaWReq.valid.poke(true.B)
+      dut.io.metaWReq.bits.set.poke(1.U)
+      dut.io.metaWReq.bits.way.poke(1.U)
+      dut.io.metaWReq.bits.meta.state.poke(CacheState.UC)
+      dut.io.metaWReq.bits.meta.client.poke(true.B)
+      dut.io.metaWReq.bits.meta.clientState.poke(2.U)
+      dut.io.metaWReq.bits.meta.clientID.poke(5.U)
+      dut.io.tagWReq.valid.poke(true.B)
+      dut.io.tagWReq.bits.set.poke(1.U)
+      dut.io.tagWReq.bits.way.poke(1.U)
+      dut.io.tagWReq.bits.tag.poke(17.U)
+      // Offered writes are not current stored state before the active edge.
+      dut.io.observed.state.expect(0.U)
+      dut.io.observed.client.expect(false.B)
+      dut.io.read.ready.expect(false.B)
+      dut.clock.step()
+      clearInputs(dut, p)
+      dut.io.observeSet.poke(1.U)
+      dut.io.observeWay.poke(1.U)
+      dut.io.observed.tag.expect(17.U)
+      dut.io.observed.state.expect(2.U)
+      dut.io.observed.client.expect(true.B)
+      dut.io.observed.clientID.expect(5.U)
+      dut.io.observed.clientState.expect(2.U)
+      // A functional lookup of the stored line proceeds while the observation
+      // address changes independently; no policy update is eligible for ReadOnce.
+      dut.io.read.valid.poke(true.B)
+      dut.io.read.bits.set.poke(1.U)
+      dut.io.read.bits.tag.poke(17.U)
+      dut.io.read.bits.wayMask.poke(3.U)
+      dut.io.read.bits.opcode.poke(InternalOpcode.ReadOnce)
+      dut.io.read.bits.channel.poke(TaskChannel.Req)
+      dut.io.read.ready.expect(true.B)
+      dut.io.observeSet.poke(0.U)
+      dut.io.observed.client.expect(false.B)
+      dut.clock.step()
+      dut.io.read.valid.poke(false.B)
+      dut.io.observeSet.poke(1.U)
+      dut.io.observed.clientID.expect(5.U)
+      dut.clock.step()
+      dut.io.resp.valid.expect(true.B)
+      dut.io.resp.bits.hit.expect(true.B)
+      dut.io.resp.bits.way.expect(1.U)
+      dut.io.resp.bits.meta.clientID.expect(5.U)
+      dut.io.read.ready.expect(true.B)
     }
   }
 

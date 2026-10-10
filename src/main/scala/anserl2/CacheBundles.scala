@@ -7,6 +7,15 @@ object CacheState extends ChiselEnum {
   val I, SC, UC, UD = Value
 }
 
+/** Indexed current Directory storage, for observation only. */
+class DirectoryEntryObservation(p: CacheParams) extends Bundle {
+  val tag = UInt(p.tagBits.W)
+  val state = UInt(2.W)
+  val client = Bool()
+  val clientState = UInt(2.W)
+  val clientID = UInt(ProtocolWidths.nodeId.W)
+}
+
 class MetaEntry(p: CacheParams) extends Bundle {
   val state = CacheState()
   val client = Bool()

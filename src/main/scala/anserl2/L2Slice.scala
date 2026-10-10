@@ -36,6 +36,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val flush = Input(Bool())
     val flushDone = Output(Bool())
     val resources = Output(new ResourceStatus(p))
+    val directorySet = Input(UInt(Widths.index(p.sets).W))
+    val directoryWay = Input(UInt(p.wayBits.W))
+    val directoryEntry = Output(new DirectoryEntryObservation(p))
   })
 
   val rxreq = Module(new CCHIRXREQ(c, p))
@@ -192,6 +195,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   reqBuffer.io.s1Entrance := requestArb.io.s1Entrance
   mshrCtl.io.aMergeTask := reqBuffer.io.aMergeTask
 
+  directory.io.observeSet := io.directorySet
+  directory.io.observeWay := io.directoryWay
+  io.directoryEntry := directory.io.observed
   directory.io.read <> requestArb.io.dirRead_s1
   directory.io.metaWReq <> mainPipe.io.metaWReq
   directory.io.tagWReq <> mainPipe.io.tagWReq
