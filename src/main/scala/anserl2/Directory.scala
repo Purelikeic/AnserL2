@@ -16,6 +16,7 @@ class Directory(p: CacheParams) extends Module {
     val read = Flipped(Decoupled(new DirRead(p)))
     val resp = Valid(new DirResult(p))
     val replResp = Valid(new ReplacerResult(p))
+    val pending = Output(UInt(2.W))
     val metaWReq = Flipped(Valid(new MetaWrite(p)))
     val tagWReq = Flipped(Valid(new TagWrite(p)))
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
@@ -60,6 +61,7 @@ class Directory(p: CacheParams) extends Module {
   }
 
   val resultValid = RegNext(read_s2_valid, false.B)
+  io.pending := PopCount(Seq(read_s2_valid, resultValid))
   val occupied = Wire(Vec(p.ways, Bool()))
   for (way <- 0 until p.ways) {
     occupied(way) := io.msInfo.map { info =>

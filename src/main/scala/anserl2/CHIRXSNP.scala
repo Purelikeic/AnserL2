@@ -13,10 +13,12 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
     val wbbInfo = Input(Vec(p.wbbReserved, Valid(new WBBInfo(p))))
     val nestedPending = Output(Valid(UInt(p.mshrBits.W)))
+    val queued = Output(UInt(2.W))
   })
 
   val queue = Module(new Queue(new CHISNPFlit(d), 2, flow = false))
   queue.io.enq <> io.snp
+  io.queued := queue.io.count
 
   val fullAddress = Cat(queue.io.deq.bits.addr, 0.U(3.W))
   val tag = CacheAddress.tag(fullAddress, p)

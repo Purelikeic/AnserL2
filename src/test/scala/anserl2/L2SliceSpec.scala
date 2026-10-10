@@ -253,12 +253,14 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       // downstream CompAck is independent of the upstream forwarding and
       // may retire while the sink is stalled.
       var heldCycles = 0
+      var responseDbid = BigInt(-1)
       var sawAck = false
       for (_ <- 0 until 30) {
         if (dut.io.upDat.valid.peek().litToBoolean) {
           dut.io.upDat.bits.txnID.expect(4.U)
           dut.io.upDat.bits.dataID.expect(0.U)
           dut.io.upDat.bits.data.expect("h1111".U)
+          responseDbid = dut.io.upDat.bits.dbID.peek().litValue
           heldCycles += 1
         }
         sawAck = sawAck || dut.io.downTxRsp.valid.peek().litToBoolean
@@ -266,6 +268,9 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       }
       heldCycles should be > 10
       sawAck shouldBe true
+      dut.io.resources.mshrs.expect(0.U) // MainPipe transferred its response; the serializer/context still own it.
+      dut.io.resources.serializers.expect(1.U)
+      dut.io.resources.responses.expect(1.U)
 
       // Release the sink: both beats are delivered exactly once.
       dut.io.upDat.ready.poke(true.B)
@@ -282,7 +287,25 @@ class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       }
       beat0 shouldBe 1
       beat1 shouldBe 1
-
+      // Every external output is quiet, but the upstream CompAck obligation is live.
+      Seq(dut.io.upRsp.valid, dut.io.upDat.valid, dut.io.upSnp.valid,
+        dut.io.downReq.valid, dut.io.downTxRsp.valid, dut.io.downTxDat.valid).foreach(_.expect(false.B))
+      dut.io.resources.responses.expect(1.U)
+      dut.io.resources.serializers.expect(0.U)
+      dut.io.resources.mshrs.expect(0.U)
+      dut.io.upRspIn.valid.poke(true.B)
+      dut.io.upRspIn.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)
+      dut.io.upRspIn.bits.srcID.poke(2.U)
+      dut.io.upRspIn.bits.txnID.poke(responseDbid.U)
+      dut.io.upRspIn.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.clock.step(3)
+      dut.io.resources.ready.expect(true.B)
+      Seq(dut.io.resources.mshrs, dut.io.resources.responses, dut.io.resources.writebacks,
+        dut.io.resources.requests, dut.io.resources.queues, dut.io.resources.pipeline,
+        dut.io.resources.serializers, dut.io.resources.controllers, dut.io.resources.retryOwners,
+        dut.io.resources.credits).foreach(_.expect(0.U))
     }
   }
 }

@@ -87,9 +87,12 @@ class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.freeCount.expect(1.U)
       dut.io.drainDone.valid.poke(true.B)
       dut.io.drainDone.bits.poke(2.U)
+      dut.io.freeCount.expect(2.U) // Same-cycle reuse is legal, but the old reservation is still live.
+      dut.io.occupancy.expect(1.U)
       dut.clock.step()
       dut.io.drainDone.valid.poke(false.B)
       dut.io.freeCount.expect(2.U)
+      dut.io.occupancy.expect(0.U)
     }
   }
   it should "reuse every pool slot with allocation winning over release" in {
@@ -135,6 +138,8 @@ class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.snoopOut.bits.snoopTxnID.expect(2.U)
       dut.clock.step()
       sendData(dut, 2, snoop = true)
+      dut.io.info.foreach(_.valid.expect(false.B)) // WBF-only info omits this Snoop reservation.
+      dut.io.occupancy.expect(1.U)
       dut.io.freeCount.expect(1.U)
       dut.io.drainTask.valid.expect(false.B)
       dut.clock.step(4)

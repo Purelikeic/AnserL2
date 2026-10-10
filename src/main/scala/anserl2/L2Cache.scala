@@ -40,6 +40,7 @@ class L2Cache(
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
     val flush = Input(Bool())
     val flushDone = Output(Bool())
+    val resources = Output(new ResourceStatus(p, sliceCount))
   })
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
@@ -216,6 +217,18 @@ class L2Cache(
       Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready))))
   io.downDat.ready := Mux(downDatMMIO, mmio.io.downDat.ready,
     Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)))
+
+  // Pure observation: never feed resource summaries into functional admission.
+  val observedFields = io.resources.elements.keys.filter(_ != "ready")
+  for (field <- observedFields) {
+    io.resources.elements(field) := slices.map(_.io.resources.elements(field).asUInt).reduce(_ +& _)
+  }
+  io.resources.ready := slices.map(_.io.resources.ready).reduce(_ && _)
+  io.resources.retryOwners := credits.io.ownerCount
+  io.resources.credits := credits.io.creditCount
+  io.resources.controllers := slices.map(_.io.resources.controllers).reduce(_ +& _) +&
+    PopCount(Seq(mmio.io.busy, bop.io.out.valid, reqOffered, pftOffered, pftArb.io.held,
+      upRspArb.io.held, upDatArb.io.held, upSnpArb.io.held, downReqArb.io.held, downRspArb.io.held, downDatArb.io.held))
 
   val downSnpSlice = io.downSnp.bits.addr(4, 3)
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {

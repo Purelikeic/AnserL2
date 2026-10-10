@@ -13,6 +13,7 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     val compAck = Input(Valid(new CCHICompAck(c)))
     val info = Output(Vec(p.mshrCount, Valid(new UpstreamRespInfo(p))))
     val block = Output(Bool())
+    val held = Output(Bool())
     val freeCount = Output(UInt(Widths.index(p.mshrCount + 1).W))
   })
 
@@ -33,6 +34,7 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     opcode === InternalOpcode.ReadUnique || opcode === InternalOpcode.MakeUnique
 
   val heldChoice = RegInit(false.B)
+  io.held := heldChoice
   val heldRsp = RegInit(false.B)
   val heldDbid = RegInit(0.U(p.mshrBits.W))
   val chooseRsp = Mux(heldChoice, heldRsp, io.rspIn.valid)

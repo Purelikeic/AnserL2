@@ -97,6 +97,8 @@ class RetryOwnerCtlSpec extends AnyFlatSpec with ChiselScalatestTester {
       dut.clock.step()
       dut.io.grant.valid.poke(false.B)
       dut.io.routed.valid.expect(false.B)
+      dut.io.ownerCount.expect(0.U)
+      dut.io.creditCount.expect(1.U) // No output activity, but an early credit remains owned.
       dut.clock.step(3)
       dut.io.retry.valid.poke(true.B)
       dut.io.retry.bits.txnID.poke(5.U)
@@ -107,8 +109,12 @@ class RetryOwnerCtlSpec extends AnyFlatSpec with ChiselScalatestTester {
       dut.io.routed.valid.expect(true.B)
       dut.io.routed.bits.owner.expect(5.U)
       dut.io.routed.bits.grant.txnID.expect(5.U)
+      dut.io.ownerCount.expect(1.U)
+      dut.io.creditCount.expect(1.U)
       dut.clock.step()
       dut.io.routed.valid.expect(false.B)
+      dut.io.ownerCount.expect(0.U)
+      dut.io.creditCount.expect(0.U)
     }
   }
 }

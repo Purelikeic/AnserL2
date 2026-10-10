@@ -10,9 +10,11 @@ class StableArbiter[T <: Data](gen: T, inputs: Int) extends Module {
     val in = Flipped(Vec(inputs, Decoupled(gen)))
     val out = Decoupled(gen)
     val chosen = Output(UInt(Widths.index(inputs).W))
+    val held = Output(Bool())
   })
   val locked = RegInit(false.B)
   val held = RegInit(0.U(Widths.index(inputs).W))
+  io.held := locked
   val selected = Mux(locked, held, PriorityEncoder(VecInit(io.in.map(_.valid))))
   io.chosen := selected
   io.out.valid := io.in(selected).valid

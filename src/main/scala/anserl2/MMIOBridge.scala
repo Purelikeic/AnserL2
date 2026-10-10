@@ -16,11 +16,13 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     val downTxDat = Decoupled(new CHITXDATFlit(d))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
+    val busy = Output(Bool())
   })
 
   val Seq(sIdle, sWriteDBID, sCollectWrite, sSendReq, sWaitRead,
     sWaitWriteDBID, sSendWriteData, sWaitWriteComp, sSendWriteComp) = Enum(9)
   val state = RegInit(sIdle)
+  io.busy := state =/= sIdle
   val reqReg = RegInit(0.U.asTypeOf(new CCHIREQ(c, p)))
   val readDatValid = RegInit(false.B)
   val readDatReg = RegInit(0.U.asTypeOf(new CHIDownstreamData(d)))

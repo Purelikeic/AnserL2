@@ -28,12 +28,15 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     val hasPfLateInMSHR = Output(Valid(UInt(2.W)))
     val hasMergeA = Output(Bool())
     val empty = Output(Bool())
+    val occupancy = Output(UInt(Widths.index(entries + 1).W))
+    val held = Output(Bool())
   })
 
   val entriesReg = RegInit(VecInit(Seq.fill(entries)(0.U.asTypeOf(new ReqEntry(p)))))
   val chosenValid = RegInit(false.B)
   val chosenId = RegInit(0.U(Widths.index(entries).W))
   val chosenTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  io.held := chosenValid
 
   io.ATag := io.in.bits.tag
   io.ASet := io.in.bits.set
@@ -67,6 +70,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
 
   val full = entriesReg.map(_.valid).reduce(_ && _)
   io.empty := !chosenValid && !entriesReg.map(_.valid).reduce(_ || _)
+  io.occupancy := PopCount(entriesReg.map(_.valid)) // chosenTask is a copy of its occupied entry.
   val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
   val hasFreeEntry = freeMask.orR
   val canFlow = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit &&

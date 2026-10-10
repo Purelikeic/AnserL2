@@ -35,6 +35,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val resetFinish = Output(Bool())
     val flush = Input(Bool())
     val flushDone = Output(Bool())
+    val resources = Output(new ResourceStatus(p))
   })
 
   val rxreq = Module(new CCHIRXREQ(c, p))
@@ -305,4 +306,24 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.replResp_s3 := directory.io.replResp
   io.msInfo := mshrCtl.io.msInfo
   io.resetFinish := requestArb.io.resetFinish
+
+  // Read-only ownership layers. Retired Refill/WBB array contents are not
+  // resources: MSHR/WBF/Snoop contexts own those entries until consumption.
+  io.resources := 0.U.asTypeOf(new ResourceStatus(p))
+  io.resources.ready := io.resetFinish
+  io.resources.mshrs := mshrCtl.io.count
+  io.resources.responses := PopCount(upstreamRespCtl.io.info.map(_.valid))
+  io.resources.writebacks := writeBackCtl.io.occupancy
+  io.resources.requests := reqBuffer.io.occupancy
+  io.resources.queues := Seq(cchiRspQueue.io.count, cchiDatQueue.io.count,
+    chiRspQueue.io.count, chiDatQueue.io.count, dctQueue.io.count, txReq.io.queued,
+    mshrCtl.io.queued, writeBackCtl.io.queued, rxSnp.io.queued).reduce(_ +& _)
+  io.resources.pipeline := PopCount(Seq(requestArb.io.replayStatus.valid,
+    requestArb.io.pending_s2.valid, requestArb.io.taskToPipe_s2.valid,
+    refillBuffer.io.resp.valid, writeBackBuffer.io.resp.valid) ++
+    mainPipe.io.statusVecToTX.map(_.valid)) +& directory.io.pending
+  io.resources.serializers := PopCount(Seq(txRsp.io.rsp.valid, txDat.io.dat.valid,
+    downTxRsp.io.rsp.valid, downTxDat.io.dat.valid, dctTxDat.io.dat.valid))
+  io.resources.controllers := PopCount(Seq(flushCtl.io.busy, upstreamRespCtl.io.held,
+    reqBuffer.io.held, rxreq.io.held, reqEntranceArb.io.held, mshrTaskArb.io.held, downDatArb.io.held))
 }

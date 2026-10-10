@@ -37,6 +37,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val victimDataReady = Input(Valid(UInt(p.mshrBits.W)))
     val victimReleaseDone = Input(Valid(UInt(p.mshrBits.W)))
     val count = Output(UInt(Widths.index(p.mshrCount + 1).W))
+    val queued = Output(UInt(3.W))
     val block = Output(new BlockInfo)
   })
 
@@ -96,6 +97,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val write = Bool()
     val flit = new CHIRSPFlit(d)
   }, 1, flow = true))
+  io.queued := txReqQueue.io.count +& replayQueue.io.count +& snoopQueue.io.count +& compAckQueue.io.count
   io.chiTXREQTask <> txReqQueue.io.deq
   io.mshrTask <> replayQueue.io.deq
   io.cchiSnoopTask <> snoopQueue.io.deq

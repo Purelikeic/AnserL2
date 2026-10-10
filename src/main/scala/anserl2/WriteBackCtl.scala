@@ -29,6 +29,8 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
     val drainDone = Input(Valid(UInt(p.wbbBits.W)))
     val info = Output(Vec(p.wbbReserved, Valid(new WBBInfo(p))))
     val freeCount = Output(UInt(Widths.index(p.wbbReserved + 1).W))
+    val occupancy = Output(UInt(Widths.index(p.wbbReserved + 1).W))
+    val queued = Output(UInt(3.W))
   })
 
   val slotBits = Widths.index(p.wbbReserved)
@@ -72,6 +74,8 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   io.freeCount := PopCount(freeMask)
 
   val snoopQueue = Module(new Queue(new CCHISnoopTask(c), 4))
+  io.occupancy := PopCount(validReg) // Include Snoop and WBF reservations, even when releasing this cycle.
+  io.queued := snoopQueue.io.count
   val snoopSlot = PriorityEncoder(freeMask)
   // Preserve reservations for accepted WBF tasks and one waiting WBF.
   val snoopCapacity = io.freeCount > (io.inflightWbf +& io.wbfPending.asUInt)

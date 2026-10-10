@@ -12,6 +12,7 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val task = Decoupled(new TaskBundle(p))
+    val held = Output(Bool())
   })
 
   val reqTask = Wire(new TaskBundle(p))
@@ -86,6 +87,7 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   ingress.io.in(1).valid := io.prefetchTask.valid
   ingress.io.in(1).bits := pftTask
   io.task <> ingress.io.out
+  io.held := ingress.io.held
   io.req.ready := ingress.io.in(0).ready
   io.prefetchTask.ready := ingress.io.in(1).ready
 }

@@ -12,12 +12,14 @@ class FlushCtl(p: CacheParams) extends Module {
     val lineDone = Input(Bool())
     val snpBlock = Input(Bool())
     val done = Output(Bool())
+    val busy = Output(Bool())
   })
   val active = RegInit(false.B)
   val waiting = RegInit(false.B)
   val offered = RegInit(false.B)
   val cancel = RegInit(false.B)
   val doneReg = RegInit(false.B)
+  io.busy := active || waiting || offered
   val set = RegInit(0.U(p.setBits.W))
   val way = RegInit(0.U(p.wayBits.W))
 

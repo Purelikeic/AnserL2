@@ -13,6 +13,7 @@ class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
     val task = Flipped(Decoupled(new TaskBundle(p)))
     val pipeStatusVec = Input(Vec(5, Valid(new PipeStatusWithCCHI(p))))
     val block = Output(Bool())
+    val queued = Output(UInt(Widths.index(p.mshrCount + 1).W))
     val req = Decoupled(new CHITXREQFlit(d))
     val sliceId = Input(UInt(p.sliceBits.W))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
@@ -20,6 +21,7 @@ class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   })
 
   val queue = Module(new Queue(new TaskBundle(p), p.mshrCount))
+  io.queued := queue.io.count
   val s2 = io.pipeStatusVec(1)
   val returnCredit = s2.valid && !(s2.bits.mshrTask && s2.bits.txTarget(TxTarget.ChiReq))
   val inflight = PopCount(io.pipeStatusVec.drop(1).map(s =>
