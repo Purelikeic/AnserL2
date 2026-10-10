@@ -11,8 +11,9 @@ class DataStorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
   it should "write a line and return it after the MCP2 read latency" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 8, beatBytes = 4)
     test(new DataStorage(p)) { dut =>
+      dut.io.observeSet.poke(1.U)
+      dut.io.observeWay.poke(0.U)
       dut.io.en.poke(false.B)
-      dut.io.req.valid.poke(false.B)
       dut.io.req.bits.set.poke(1.U)
       dut.io.req.bits.way.poke(0.U)
       dut.io.req.bits.wen.poke(true.B)
@@ -37,6 +38,9 @@ class DataStorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       dut.io.req.bits.wen.poke(false.B)
       dut.io.rdata.data(0).expect("h11223344".U)
       dut.io.rdata.data(1).expect("h55667788".U)
+      dut.io.observed.data(0).expect("h11223344".U)
+      dut.io.observed.data(1).expect("h55667788".U)
+      dut.io.observedError.expect(false.B)
     }
   }
 }

@@ -79,6 +79,9 @@ class SRAM(val depth: Int, val dataWidth: Int, val ecc: Boolean = false) extends
     val waddr = Input(UInt(log2Ceil(depth).W))
     val wdata = Input(UInt(dataWidth.W))
     val error = Output(Bool())
+    val observeAddr = Input(UInt(log2Ceil(depth).W))
+    val observedData = Output(UInt(dataWidth.W))
+    val observedError = Output(Bool())
     val flip = Input(Valid(new Bundle {
       val addr = UInt(log2Ceil(depth).W)
       val bit = UInt(10.W)
@@ -102,8 +105,13 @@ class SRAM(val depth: Int, val dataWidth: Int, val ecc: Boolean = false) extends
     val (data, corrected, uncorrectable) = SECDED.decode(rdata_q, dataWidth)
     io.rdata := data
     io.error := RegNext(io.ren, false.B) && uncorrectable
+    val (observed, _, observedUncorrectable) = SECDED.decode(memory(io.observeAddr), dataWidth)
+    io.observedData := observed
+    io.observedError := observedUncorrectable
   } else {
     io.rdata := rdata_q
     io.error := false.B
+    io.observedData := memory(io.observeAddr)
+    io.observedError := false.B
   }
 }

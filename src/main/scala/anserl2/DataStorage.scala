@@ -18,6 +18,10 @@ class DataStorage(p: CacheParams, ecc: Boolean = false) extends Module {
     val wdata = Input(new DSBlock(p))
     val rdata = Output(new DSBlock(p))
     val error = Output(Bool())
+    val observeSet = Input(UInt(p.setBits.W))
+    val observeWay = Input(UInt(p.wayBits.W))
+    val observed = Output(new DSBlock(p))
+    val observedError = Output(Bool())
   })
 
   val array = Module(new SRAM(p.sets * p.ways, p.lineBits, ecc))
@@ -29,6 +33,9 @@ class DataStorage(p: CacheParams, ecc: Boolean = false) extends Module {
   array.io.flip.valid := false.B
   array.io.flip.bits.addr := 0.U
   array.io.flip.bits.bit := 0.U
+  array.io.observeAddr := Cat(io.observeSet, io.observeWay)
+  io.observed := array.io.observedData.asTypeOf(new DSBlock(p))
+  io.observedError := array.io.observedError
 
   // s4 register: the SRAM presents the (optionally ECC-corrected) word one
   // cycle after the request; capturing it here lands the data at s5.

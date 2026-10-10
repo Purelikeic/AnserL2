@@ -11,6 +11,7 @@ class SRAMSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.flip.valid.poke(false.B)
       dut.io.flip.bits.addr.poke(0.U)
       dut.io.flip.bits.bit.poke(0.U)
+      dut.io.observeAddr.poke(3.U)
       dut.io.ren.poke(false.B)
       dut.io.wen.poke(true.B)
       dut.io.waddr.poke(3.U)
@@ -21,6 +22,8 @@ class SRAMSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.raddr.poke(3.U)
       dut.clock.step()
       dut.io.rdata.expect("hdeadbeef".U)
+      dut.io.observedData.expect("hdeadbeef".U)
+      dut.io.observedError.expect(false.B)
       dut.io.error.expect(false.B)
       dut.io.ren.poke(false.B)
       dut.clock.step()
@@ -36,6 +39,7 @@ class SRAMSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.wdata.poke("habcd".U)
       dut.io.flip.valid.poke(true.B)
       dut.io.flip.bits.addr.poke(5.U)
+      dut.io.observeAddr.poke(5.U)
       dut.io.flip.bits.bit.poke(2.U)
       dut.clock.step()
       dut.io.wen.poke(false.B)
@@ -57,6 +61,7 @@ class SRAMSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.wdata.poke("h1234".U)
       dut.io.flip.valid.poke(true.B)
       dut.io.flip.bits.addr.poke(7.U)
+      dut.io.observeAddr.poke(7.U)
       // flip a check bit so the syndrome points outside the data: SECDED
       // reports uncorrectable
       dut.io.flip.bits.bit.poke(70.U)

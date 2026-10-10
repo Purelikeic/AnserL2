@@ -39,6 +39,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val directorySet = Input(UInt(Widths.index(p.sets).W))
     val directoryWay = Input(UInt(p.wayBits.W))
     val directoryEntry = Output(new DirectoryEntryObservation(p))
+    val dataStorageEntry = Output(new DSBlock(p))
+    val dataStorageError = Output(Bool())
   })
 
   val rxreq = Module(new CCHIRXREQ(c, p))
@@ -198,6 +200,10 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   directory.io.observeSet := io.directorySet
   directory.io.observeWay := io.directoryWay
   io.directoryEntry := directory.io.observed
+  dataStorage.io.observeSet := io.directorySet
+  dataStorage.io.observeWay := io.directoryWay
+  io.dataStorageEntry := dataStorage.io.observed
+  io.dataStorageError := dataStorage.io.observedError
   directory.io.read <> requestArb.io.dirRead_s1
   directory.io.metaWReq <> mainPipe.io.metaWReq
   directory.io.tagWReq <> mainPipe.io.tagWReq

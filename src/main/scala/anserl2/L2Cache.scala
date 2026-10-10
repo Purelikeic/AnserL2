@@ -49,6 +49,8 @@ class L2Cache(
     val directorySlices = Output(UInt(32.W))
     val directoryLineBytes = Output(UInt(32.W))
     val directoryAddrBits = Output(UInt(32.W))
+    val dataStorageLines = Output(Vec(sliceCount, UInt(p.lineBits.W)))
+    val dataStorageErrors = Output(Vec(sliceCount, Bool()))
   })
 
   io.directorySets := p.sets.U
@@ -79,6 +81,8 @@ class L2Cache(
     slice.io.directorySet := io.directorySet
     slice.io.directoryWay := io.directoryWay
     io.directoryEntries(i) := slice.io.directoryEntry
+    io.dataStorageLines(i) := slice.io.dataStorageEntry.asUInt
+    io.dataStorageErrors(i) := slice.io.dataStorageError
     slice.io.sliceId := i.U
     slice.io.l2NodeId := io.l2NodeId
     slice.io.homeNodeId := io.homeNodeId
