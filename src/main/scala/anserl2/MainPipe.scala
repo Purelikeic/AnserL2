@@ -356,6 +356,8 @@ class MainPipe(p: CacheParams) extends Module {
   io.dsReq_s3.bits := Mux(io.dsReq_s3.valid, dsReqComputed, dsReq_q)
   io.dsWdata_s3 := Mux(io.dsReq_s3.valid, dsWdataComputed, dsWdata_q)
 
+  val evictMetaWrite = active && !task.mshrTask && task.channel === TaskChannel.Evt &&
+    task.opcode === InternalOpcode.Evict && dir.hit
   val localReqMetaWrite = active && !needsMshr && !task.mshrTask && dir.hit &&
     (task.opcode === InternalOpcode.ReadShared ||
       task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique)
@@ -371,7 +373,7 @@ class MainPipe(p: CacheParams) extends Module {
     (task.opcode === InternalOpcode.CleanInvalid || task.opcode === InternalOpcode.MakeInvalid)
   val drainMetaWrite = drainInstalls
   io.metaWReq.valid := installRefill || makeUniqueInstall || snoopMetaWrite || cmoMetaWrite || isCmoMeta || invalidateCmoAtAlloc || errorInvalidate ||
-    localReqMetaWrite || reqProbeMetaWrite || drainMetaWrite
+    localReqMetaWrite || reqProbeMetaWrite || drainMetaWrite || evictMetaWrite
   io.metaWReq.bits.set := task.set
   io.metaWReq.bits.way := Mux(installRefill || makeUniqueInstall, io.replResp_s3.bits.way,
     Mux(isDrain || reqProbeMetaWrite || isCmoMeta, task.way, dir.way))
@@ -421,6 +423,10 @@ class MainPipe(p: CacheParams) extends Module {
     io.metaWReq.bits.meta.client := task.opcode === InternalOpcode.CleanShared && dir.meta.client
     when (task.opcode =/= InternalOpcode.CleanShared) { io.metaWReq.bits.meta.clientState := 0.U }
     io.metaWReq.bits.meta.dataErr := task.corrupt
+  }.elsewhen (evictMetaWrite) {
+    // Evict releases the upstream copy; L2 keeps its state and stored data.
+    io.metaWReq.bits.meta.client := false.B
+    io.metaWReq.bits.meta.clientState := 0.U
   }.elsewhen (localReqMetaWrite) {
     io.metaWReq.bits.meta.state := localReqMetaState
     io.metaWReq.bits.meta.client := true.B

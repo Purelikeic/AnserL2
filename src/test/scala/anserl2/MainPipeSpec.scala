@@ -718,6 +718,75 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "clear the Evict client while preserving resident metadata under response stalls" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.Evict, hit = true)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Evt)
+      dut.io.taskFromArb_s2.bits.srcID.poke(2.U)
+      val meta = dut.io.dirResp_s3.bits.meta
+      meta.client.poke(true.B)
+      meta.clientState.poke(2.U)
+      meta.clientID.poke(2.U)
+      meta.alias.poke(1.U)
+      meta.prefetch.poke(true.B)
+      meta.accessed.poke(true.B)
+      meta.tagErr.poke(true.B)
+      meta.dataErr.poke(true.B)
+      dut.io.cchiTXRSPTask.ready.poke(false.B)
+      for (state <- Seq(CacheState.SC, CacheState.UC, CacheState.UD)) {
+        meta.state.poke(state)
+        dut.io.metaWReq.valid.expect(true.B)
+        dut.io.metaWReq.bits.set.expect(1.U)
+        dut.io.metaWReq.bits.way.expect(1.U)
+        dut.io.metaWReq.bits.meta.state.expect(state)
+        dut.io.metaWReq.bits.meta.client.expect(false.B)
+        dut.io.metaWReq.bits.meta.clientState.expect(0.U)
+        dut.io.metaWReq.bits.meta.clientID.expect(2.U)
+        dut.io.metaWReq.bits.meta.alias.expect(1.U)
+        dut.io.metaWReq.bits.meta.prefetch.expect(true.B)
+        dut.io.metaWReq.bits.meta.accessed.expect(true.B)
+        dut.io.metaWReq.bits.meta.tagErr.expect(true.B)
+        dut.io.metaWReq.bits.meta.dataErr.expect(true.B)
+        dut.io.dsReq_s3.valid.expect(false.B)
+        dut.io.tagWReq.valid.expect(false.B)
+        dut.io.mshrAlloc_s3.valid.expect(false.B)
+      }
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      for (_ <- 0 until 4) {
+        dut.io.metaWReq.valid.expect(false.B)
+        dut.io.cchiTXRSPTask.valid.expect(true.B)
+        dut.io.cchiTXRSPTask.bits.opcode.expect(InternalOpcode.Evict)
+        dut.clock.step()
+      }
+      dut.io.cchiTXRSPTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.cchiTXRSPTask.valid.expect(false.B)
+    }
+  }
+
+  it should "avoid Evict metadata writes for misses and non-EVT or replay tasks" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.Evict, hit = false)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Evt)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.dirResp_s3.bits.hit.poke(true.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Evt)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(false.B)
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+    }
+  }
+
   it should "keep dirty CMO copyback separate from CompCMO completion under stalls" in {
     val p = CacheParams(sets = 4, ways = 2, mshrCount = 4)
     for ((opcode, retainsData) <- Seq((InternalOpcode.CleanShared, true),
