@@ -99,6 +99,55 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "snapshot merged training when refill retry cancels installation" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      val task = dut.io.taskFromArb_s2.bits
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      task.channel.poke(TaskChannel.Req)
+      task.opcode.poke(InternalOpcode.ReadShared)
+      task.mshrTask.poke(true.B)
+      task.refill.poke(true.B)
+      task.prefetchMergedDemand.poke(true.B)
+      task.tag.poke(9.U)
+      task.set.poke(1.U)
+      task.srcID.poke(7.U)
+      task.upstreamTraceTag.poke(true.B)
+      task.prefetchSource.poke(prefetch.PrefetchSource.PBOP.U)
+      task.useMetaSnapshot.poke(true.B)
+      task.dirHit.poke(false.B)
+      task.meta.tagErr.poke(false.B)
+      dut.io.sliceId.poke(2.U)
+      dut.io.dirResp_s3.bits.error.poke(false.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.retry.poke(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.tagWReq.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.prefetchTrain.valid.expect(true.B)
+      dut.io.prefetchTrain.bits.address.expect(((BigInt(9) << 10) | (1 << 8) | (2 << 6)).U)
+      dut.io.prefetchTrain.bits.source.expect(7.U)
+      dut.io.prefetchTrain.bits.traceTag.expect(true.B)
+      dut.io.prefetchTrain.bits.prefetched.expect(true.B)
+      dut.clock.step()
+      dut.io.prefetchTrain.valid.expect(false.B)
+      // MSHRCtl clears the merge token after dispatch; retry must not require it again.
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      task.prefetchMergedDemand.poke(false.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.retry.poke(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.prefetchTrain.valid.expect(false.B)
+    }
+  }
+
   it should "retain local Stash terminal feedback and arbitrate competing completions" in {
     val p = CacheParams(sets = 4, ways = 2)
     test(new MainPipe(p)) { dut =>

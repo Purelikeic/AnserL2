@@ -5,7 +5,7 @@ SEEDS ?= 42 7 12345 17 9999
 TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/tltest.ini
 export TLTEST_INI
 
-.PHONY: compile unit test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test
+.PHONY: compile unit unit-fast unit-focused test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test
 
 compile:
 	$(MILL) anserL2.compile
@@ -13,6 +13,14 @@ compile:
 # The unit gate records the exact source digest and serializes Mill test outputs.
 unit:
 	$(PYTHON) src/test/run-units.py
+
+# Fast development feedback for local prefetch/MainPipe/MSHR/request changes.
+unit-fast:
+	$(PYTHON) src/test/run-units.py --only fast
+
+# Focused PBOP/top-level feedback, including the real L2CacheSpec seam.
+unit-focused:
+	$(PYTHON) src/test/run-units.py --only focused
 
 # Full project regression also includes the small Treadle top transaction tests.
 test:

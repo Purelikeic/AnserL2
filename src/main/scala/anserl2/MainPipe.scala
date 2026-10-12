@@ -112,7 +112,11 @@ class MainPipe(p: CacheParams) extends Module {
       task.releaseVictim ||
       (task.mshrTask && isSnoop))
   val trainQueue = Module(new Queue(new prefetch.PrefetchTrain(p), 4))
-  val trainDemand = active && (!task.mshrTask || task.prefetchMergedDemand) && task.channel === TaskChannel.Req &&
+  // Merge intent is already committed when its first replay reaches s3.
+  // Snapshot it even if replacement retry cancels this cycle's installation;
+  // MSHRCtl consumed the one-shot token at dispatch, so later retries must not train again.
+  val trainingBoundary = active || (refillRetry && task.prefetchMergedDemand)
+  val trainDemand = trainingBoundary && (!task.mshrTask || task.prefetchMergedDemand) && task.channel === TaskChannel.Req &&
     !task.fromL2pft && InternalOpcode.isRead(task.opcode) && !task.denied && !dir.error && !dir.meta.tagErr
   trainQueue.io.enq.valid := trainDemand && (!dir.hit || dir.meta.prefetch || task.prefetchMergedDemand)
   trainQueue.io.enq.bits.address := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(6.W))

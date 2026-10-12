@@ -8,7 +8,8 @@ class L2Cache(
   c: CompactChiParams = CompactChiParams(),
   d: ChiParams = ChiParams(),
   p: CacheParams = CacheParams(),
-  sliceCount: Int = 4
+  sliceCount: Int = 4,
+  pbopParams: prefetch.BOPParameters = prefetch.BOPParameters.pbop
 ) extends Module {
   require(sliceCount == 4, "the documented bank selector is PA[7:6]")
   require(p.lineOffsetBits == 6)
@@ -67,7 +68,7 @@ class L2Cache(
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
   val mmio = Module(new MMIOBridge(c, d, p))
-  val bop = Module(new prefetch.PBestOffsetPrefetch(p, prefetch.BOPParameters.pbop))
+  val bop = Module(new prefetch.PBestOffsetPrefetch(p, pbopParams))
   bop.io.enable := true.B
   bop.io.degree := 1.U
   bop.io.delayCycles := 0.U
@@ -155,10 +156,11 @@ class L2Cache(
   io.evt.ready := Mux1H(UIntToOH(evtSel, sliceCount), slices.map(_.io.evt.ready))
   pftOut.ready := admitPft && Mux1H(UIntToOH(pftSel, sliceCount),
     slices.map(_.io.prefetchTask.ready))
-  io.prefetchIssued.valid := pftOut.fire
+  io.prefetchIssued.valid := slices.map(_.io.prefetchTask.fire).reduce(_ || _)
   io.prefetchIssued.bits := pftOut.bits
   io.prefetchDropped.valid := dropLocalPft
   io.prefetchDropped.bits := pftOut.bits
+  assert(!(io.prefetchIssued.valid && io.prefetchDropped.valid), "prefetch issue and drop must be mutually exclusive")
 
   def upstreamEncoded(local: UInt, slice: Int): UInt = {
     Cat(0.U((c.dbidBits - sliceBits - upstreamLocalBits).W),

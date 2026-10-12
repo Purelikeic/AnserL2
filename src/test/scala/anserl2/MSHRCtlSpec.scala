@@ -495,6 +495,16 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrTask.bits.traceTag.expect(false.B)
       dut.io.chiTXRSP.valid.expect(true.B)
       dut.io.chiTXRSP.bits.traceTag.expect(false.B)
+      dut.clock.step() // Dispatch the one-shot merge snapshot to MainPipe.
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.retry.poke(true.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.prefetchMergedDemand.expect(false.B)
+      dut.io.mshrTask.bits.pftResp.expect(true.B)
+      dut.io.mshrTask.bits.prefetchAddress.expect(0x1040.U)
     }
   }
 

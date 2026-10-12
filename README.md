@@ -47,10 +47,16 @@ make lint
 ```
 
 `make unit` serializes all module/Slice suites (including the DRRIP transition
-suite) and records the tested source
-digest under `build/unit-acceptance.json`. `make test` runs the entire Mill test
-target, including both top-level transaction suites, under the same exclusive
-verification lock. Treadle top tests are intentionally small but can be slow.
+suite) and records the tested source digest under `build/unit-acceptance.json`.
+For ordinary feedback, use the independent `make unit-fast` and
+`make unit-focused` scopes; they write `unit-fast-acceptance.json` and
+`unit-focused-acceptance.json` without overwriting the full artifact. Both record
+selector, suites, source/runner digests, test count and unchanged flags.
+`unit-focused` includes the real L2CacheSpec seam. The slow ReplacementPackageSpec
+and complete L2CacheSpec remain final-gate tests rather than per-edit feedback.
+`make test` runs the entire Mill test target, including both top-level transaction
+suites, under the same exclusive verification lock. Treadle top tests are
+intentionally small but can be slow.
 
 Broader traffic uses the adapted [l2-test submodule](l2-test/main/CompactCHI/README.md)
 against standalone generated SV. Run `make tester-foundation` before the finite
