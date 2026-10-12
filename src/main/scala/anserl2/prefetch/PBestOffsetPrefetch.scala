@@ -10,7 +10,7 @@ import chisel3.util._
   * Once offered, a request remains valid through control changes and stalls. */
 class PBestOffsetPrefetch(
   p: CacheParams = CacheParams(),
-  params: BOPParameters = BOPParameters(virtualTrain = false)
+  params: BOPParameters = BOPParameters.pbop
 ) extends Module {
   require(!params.virtualTrain && p.lineOffsetBits == 6 && p.addrBits > 12)
   val io = IO(new Bundle {
@@ -24,6 +24,7 @@ class PBestOffsetPrefetch(
     val disabled = Output(Bool())
     val phaseEnd = Output(Bool())
     val trainingDropped = Output(Bool())
+    val busy = Output(Bool())
   })
   val recent = Module(new RecentRequestTable(p.addrBits, params))
   val delay = Module(new DelayQueue(p.addrBits, params))
@@ -72,4 +73,5 @@ class PBestOffsetPrefetch(
   io.disabled := score.io.prefetchDisable
   io.phaseEnd := score.io.phaseEnd
   io.trainingDropped := delay.io.dropped
+  io.busy := stageValid || skid.io.count =/= 0.U || delay.io.busy || recent.io.result.valid
 }

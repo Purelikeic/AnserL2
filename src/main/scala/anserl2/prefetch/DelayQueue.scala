@@ -15,12 +15,14 @@ class DelayQueue(addrBits: Int, params: BOPParameters = BOPParameters()) extends
     val in = Flipped(Decoupled(UInt((addrBits - 6).W)))
     val out = Decoupled(UInt(addrBits.W))
     val dropped = Output(Bool())
+    val busy = Output(Bool())
   })
   val addresses = Reg(Vec(params.dQEntries, UInt((addrBits - 6).W)))
   val delays = RegInit(VecInit(Seq.fill(params.dQEntries)(0.U(delayBits.W))))
   val head = RegInit(0.U(indexBits.W))
   val tail = RegInit(0.U(indexBits.W))
   val count = RegInit(0.U(log2Ceil(params.dQEntries + 1).W))
+  io.busy := count =/= 0.U
   val full = count === params.dQEntries.U
   val latency = Mux(io.delayCycles === 0.U, params.dQLatency.U, io.delayCycles)
   io.in.ready := true.B

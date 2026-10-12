@@ -112,11 +112,18 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
   }
   }
 
-  it should "elaborate the full reference teacher candidate set and defaults" in {
-    val cfg = BOPParameters(virtualTrain = false)
-    cfg.offsetList should contain allOf (-256, -1, 1, 2, 250)
-    cfg.offsetList.distinct.size shouldBe cfg.offsetList.size
-    test(new PBestOffsetPrefetch(CacheParams(), cfg)) { dut =>
+  it should "use the distinct CoupledL2 physical and virtual candidate defaults" in {
+    val cfg = BOPParameters.pbop
+    cfg.badScore shouldBe 1
+    cfg.virtualTrain shouldBe false
+    cfg.offsetList shouldBe Seq(-32, -30, -27, -25, -24, -20, -18, -16, -15,
+      -12, -10, -9, -8, -6, -5, -4, -3, -2, -1,
+      1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24, 25, 27, 30)
+    BOPParameters.vbop.badScore shouldBe 2
+    BOPParameters.vbop.virtualTrain shouldBe true
+    BOPParameters.vbop.offsetList.take(6) shouldBe Seq(-117, -147, -91, 117, 147, 91)
+    BOPParameters.vbop.offsetList.drop(6) shouldBe BOPParameters.offsets
+    test(new PBestOffsetPrefetch()) { dut =>
       dut.io.enable.poke(false.B)
       dut.io.degree.poke(0.U)
       dut.io.delayCycles.poke(0.U)

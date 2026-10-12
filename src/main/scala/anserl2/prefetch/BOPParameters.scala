@@ -51,6 +51,16 @@ object BOPParameters {
     144, 150, 160, 162, 180, 192, 200, 216,
     225, 240, 243, 250
   )
+  /** CoupledL2 PBOP physical candidate table. */
+  val pbopOffsets: Seq[Int] = Seq(
+    -32, -30, -27, -25, -24, -20, -18, -16, -15,
+    -12, -10, -9, -8, -6, -5, -4, -3, -2, -1,
+    1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24, 25, 27, 30
+  )
+  /** CoupledL2 VBOP candidate table; virtual/TLB path is deferred. */
+  val vbopOffsets: Seq[Int] = Seq(-117, -147, -91, 117, 147, 91) ++ offsets
+  val pbop: BOPParameters = BOPParameters(virtualTrain = false, badScore = 1, offsetList = pbopOffsets)
+  val vbop: BOPParameters = BOPParameters(virtualTrain = true, badScore = 2, offsetList = vbopOffsets)
 }
 class TestOffsetReq(addrBits: Int, params: BOPParameters) extends Bundle {
   val address = UInt(addrBits.W)
