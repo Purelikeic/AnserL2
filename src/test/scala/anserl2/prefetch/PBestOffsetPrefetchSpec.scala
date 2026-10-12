@@ -115,6 +115,7 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
   it should "use the distinct CoupledL2 physical and virtual candidate defaults" in {
     val cfg = BOPParameters.pbop
     cfg.badScore shouldBe 1
+    cfg.offsetList.size shouldBe 37
     cfg.virtualTrain shouldBe false
     cfg.offsetList shouldBe Seq(-32, -30, -27, -25, -24, -20, -18, -16, -15,
       -12, -10, -9, -8, -6, -5, -4, -3, -2, -1,

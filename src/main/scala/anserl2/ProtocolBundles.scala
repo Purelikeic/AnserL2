@@ -113,6 +113,10 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val fwdState = UInt(ProtocolWidths.resp.W)
   val resp = UInt(ProtocolWidths.resp.W)
   val pftResp = Bool()
+  val prefetchSource = UInt(2.W)
+  val prefetchAddress = UInt(ProtocolWidths.vaddr.W)
+  val prefetchTraceTag = Bool()
+  val prefetchMergedDemand = Bool()
   val writeBackFull = Bool()
 
   def isReq: Bool = channel === TaskChannel.Req
@@ -160,6 +164,7 @@ class PrefetchReq(p: CacheParams) extends Bundle {
   val address = UInt(ProtocolWidths.vaddr.W)
   val unique = Bool()
   val source = UInt(2.W)
+  val traceTag = Bool()
 }
 
 class BlockInfo extends Bundle {

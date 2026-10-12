@@ -35,6 +35,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val resetFinish = Output(Bool())
     val flush = Input(Bool())
     val flushDone = Output(Bool())
+    val prefetchTrain = Decoupled(new prefetch.PrefetchTrain(p))
+    val prefetchResp = Decoupled(new prefetch.PrefetchResponse(p))
+    val prefetchTrainDropped = Output(Bool())
     val resources = Output(new ResourceStatus(p))
     val directorySet = Input(UInt(Widths.index(p.sets).W))
     val directoryWay = Input(UInt(p.wayBits.W))
@@ -50,6 +53,10 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val directory = Module(new Directory(p))
   val mshrCtl = Module(new MSHRCtl(c, d, p))
   val mainPipe = Module(new MainPipe(p))
+  mainPipe.io.sliceId := io.sliceId
+  io.prefetchTrain <> mainPipe.io.prefetchTrain
+  io.prefetchResp <> mainPipe.io.prefetchResp
+  io.prefetchTrainDropped := mainPipe.io.prefetchTrainDropped
   val dataStorage = Module(new DataStorage(p))
   val txRsp = Module(new CCHITXRSP(c, p))
   val txDat = Module(new CCHITXDAT(c, p))
@@ -164,6 +171,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     requestArb.io.statusVecToTX(1).valid && requestArb.io.statusVecToTX(1).bits.needsCompAck) ++
     mainPipe.io.statusVecToTX.map(s => s.valid && s.bits.needsCompAck))
   requestArb.io.fromUpResp := upstreamRespCtl.io.freeCount <= pendingResponseContexts
+  val pendingPrefetchResponses = PopCount(Seq(
+    requestArb.io.replayStatus.valid && requestArb.io.replayStatus.bits.pftResp,
+    requestArb.io.pending_s2.valid && requestArb.io.pending_s2.bits.pftResp,
+    requestArb.io.taskToPipe_s2.valid && requestArb.io.taskToPipe_s2.bits.pftResp) ++
+    mainPipe.io.statusVecToTX.drop(1).map(s => s.valid && s.bits.pftResp))
+  requestArb.io.fromPrefetchResp := mainPipe.io.prefetchRespCount +& pendingPrefetchResponses >= 10.U
   when (mainPipe.io.statusVecToTX(2).valid) {
     val s5Target = mainPipe.io.statusVecToTX(2).bits.txTarget
     assert(!s5Target(TxTarget.CchiRsp) || cchiRspQueue.io.enq.ready,
@@ -329,7 +342,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.resources.requests := reqBuffer.io.occupancy
   io.resources.queues := Seq(cchiRspQueue.io.count, cchiDatQueue.io.count,
     chiRspQueue.io.count, chiDatQueue.io.count, dctQueue.io.count, txReq.io.queued,
-    mshrCtl.io.queued, writeBackCtl.io.queued, rxSnp.io.queued).reduce(_ +& _)
+    mshrCtl.io.queued, writeBackCtl.io.queued, rxSnp.io.queued,
+    mainPipe.io.prefetchTrainCount, mainPipe.io.prefetchRespCount).reduce(_ +& _)
   io.resources.pipeline := PopCount(Seq(requestArb.io.replayStatus.valid,
     requestArb.io.pending_s2.valid, requestArb.io.taskToPipe_s2.valid,
     refillBuffer.io.resp.valid, writeBackBuffer.io.resp.valid) ++

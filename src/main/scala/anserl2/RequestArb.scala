@@ -32,6 +32,7 @@ class RequestArb(p: CacheParams) extends Module {
     val fromDownDCT = Input(Bool())
     val replayTxBlock = Input(UInt(TxTarget.width.W))
     val fromUpResp = Input(Bool())
+    val fromPrefetchResp = Input(Bool())
     val replayStatus = Output(Valid(new TaskBundle(p)))
     val pending_s2 = Output(Valid(new TaskBundle(p)))
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
@@ -73,7 +74,7 @@ class RequestArb(p: CacheParams) extends Module {
         (task.txTarget(TxTarget.ChiRsp) && io.fromDownTXRSP) ||
         (task.txTarget(TxTarget.ChiDat) && io.fromDownTXDAT) ||
         (task.txTarget(TxTarget.Dct) && io.fromDownDCT)
-    contexts || destinations
+    contexts || destinations || (task.pftResp && io.fromPrefetchResp)
   }
   val mshrFire = io.mshrTask.valid && io.mshrTask.ready
   val replaySelected = replayValid

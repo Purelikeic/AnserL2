@@ -53,25 +53,24 @@ target, including both top-level transaction suites, under the same exclusive
 verification lock. Treadle top tests are intentionally small but can be slow.
 
 Broader traffic uses the adapted [l2-test submodule](l2-test/main/CompactCHI/README.md)
-against standalone generated SV:
+against standalone generated SV. Run `make tester-foundation` before the finite
+`deterministic-test`, `random-read-test`, `lower-snoop-test`, `victim-test`,
+`node-actions-test` and `configured-node-test` profiles.
 
-```sh
-make init
-make global-test
-make global-test SEEDS="42 7 12345 17 9999"
-```
+Current development aligns the prefetcher with CoupledL2: PBOP uses the physical
+37-candidate table with `badScore=1`, s3 demand training and terminal Stash feedback.
+VBOP remains unimplemented and deferred until its virtual/TLB boundary is defined;
+its candidate table and `badScore=2` configuration are reserved. The current
+plan is [Plan.md](../Plan.md).
 
-The global runner rejects missing or stale unit evidence. It checks 128 mixed
-demand reads followed by MakeUnique, a dirty client Snoop return, a unique
-re-acquisition and a modified WriteBackFull. Other coverage includes alias
-changes, either beat order, separated responses with distinct Home and RSP
-routing, early P-Credits, both E.b clean eviction completion branches, dirty
-replacement, ordinary/forwarded Snoops and DCT, independent random backpressure,
-50-cycle stalls, and Flush cancellation/restart. Every 256-bit beat, response
-DBID, downstream CompAck and transaction release is tracked. Generated SV,
-logs and simulator objects stay under ignored `build/`. The new Compact CHI
-frontend preserves the tester's existing TileLink targets and does not add a
-simulator-library dependency to the cache RTL.
+`make global-test` remains a rejection guard with exit code 2. Finite profile and
+module evidence do not publish full architectural acceptance. Prefetch address,
+source and terminal checks are part of the new PBOP validation; historical
+acceptance fingerprints from the simplified BOP do not validate new RTL.
+
+Generated SV, logs and simulator objects stay under ignored `build/`. The Compact
+CHI frontend preserves the tester's existing TileLink targets and does not add
+a simulator-library dependency to the cache RTL.
 
 ECC is deferred and is not an acceptance gate. Non-ECC CHI error encoding and
 propagation follow CoupledL2 as a reference convention; the supplied Compact

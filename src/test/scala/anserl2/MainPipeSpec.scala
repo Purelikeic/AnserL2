@@ -11,6 +11,9 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.dirResp_s3.valid.poke(false.B)
     dut.io.replResp_s3.valid.poke(false.B)
     dut.io.mshrAllocPtr.poke(0.U)
+    dut.io.sliceId.poke(0.U)
+    dut.io.prefetchTrain.ready.poke(true.B)
+    dut.io.prefetchResp.ready.poke(true.B)
     dut.io.writeBackAllocId.poke(p.mshrCount.U)
     dut.io.nestedwbDataValid.poke(false.B)
     dut.io.refillBufResp_s3.valid.poke(false.B)
@@ -39,6 +42,130 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.dirResp_s3.bits.set.poke(1.U)
     dut.io.dirResp_s3.bits.way.poke(1.U)
     dut.io.dirResp_s3.bits.error.poke(false.B)
+  }
+
+  it should "train exactly once at the s3 demand boundary with the original address and source" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.ReadUnique, hit = false)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.taskFromArb_s2.bits.tag.poke(9.U)
+      dut.io.taskFromArb_s2.bits.srcID.poke(7.U)
+      dut.io.taskFromArb_s2.bits.upstreamTraceTag.poke(true.B)
+      dut.io.sliceId.poke(2.U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.prefetchTrain.valid.expect(true.B)
+      dut.io.prefetchTrain.bits.address.expect(((BigInt(9) << 10) | (1 << 8) | (2 << 6)).U)
+      dut.io.prefetchTrain.bits.needT.expect(true.B)
+      dut.io.prefetchTrain.bits.source.expect(7.U)
+      dut.io.prefetchTrain.bits.traceTag.expect(true.B)
+      dut.clock.step()
+      dut.io.prefetchTrain.valid.expect(false.B)
+      drive(dut, InternalOpcode.ReadShared, hit = true)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.dirResp_s3.bits.meta.prefetch.poke(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.prefetchTrain.valid.expect(false.B)
+    }
+  }
+
+  it should "train a merged demand once while ignoring ordinary replays" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.ReadShared, hit = true)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.prefetchMergedDemand.poke(true.B)
+      dut.io.taskFromArb_s2.bits.prefetchSource.poke(prefetch.PrefetchSource.PBOP.U)
+      dut.io.dirResp_s3.bits.meta.prefetch.poke(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.prefetchTrain.valid.expect(true.B)
+      dut.io.prefetchTrain.bits.hit.expect(true.B)
+      dut.io.prefetchTrain.bits.prefetched.expect(true.B)
+      dut.io.prefetchTrain.bits.prefetchSource.expect(prefetch.PrefetchSource.PBOP.U)
+      dut.clock.step()
+      dut.io.prefetchTrain.valid.expect(false.B)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.prefetchMergedDemand.poke(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.prefetchTrain.valid.expect(false.B)
+    }
+  }
+
+  it should "retain local Stash terminal feedback and arbitrate competing completions" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.prefetchResp.ready.poke(false.B)
+      // An older MSHR completion is held in s4 by its response sink.
+      drive(dut, InternalOpcode.MakeUnique, hit = true)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.mshrId.poke(2.U)
+      dut.io.cchiTXRSPTask.ready.poke(false.B)
+      dut.clock.step()
+      drive(dut, InternalOpcode.StashShared, hit = true)
+      dut.io.taskFromArb_s2.bits.channel.poke(TaskChannel.Req)
+      dut.io.taskFromArb_s2.bits.fromL2pft.poke(true.B)
+      dut.io.taskFromArb_s2.bits.pftResp.poke(true.B)
+      dut.io.taskFromArb_s2.bits.prefetchAddress.poke(0x1040.U)
+      dut.io.taskFromArb_s2.bits.prefetchSource.poke(prefetch.PrefetchSource.PBOP.U)
+      dut.io.taskFromArb_s2.bits.prefetchTraceTag.poke(true.B)
+      dut.io.cchiTXRSPTask.ready.poke(true.B)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.io.mshrDone.bits.expect(2.U)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.prefetchResp.valid.expect(true.B)
+      for (_ <- 0 until 4) {
+        dut.io.prefetchResp.bits.address.expect(0x1040.U)
+        dut.io.prefetchResp.bits.prefetchSource.expect(prefetch.PrefetchSource.PBOP.U)
+        dut.io.prefetchResp.bits.traceTag.expect(true.B)
+        dut.io.mshrDone.valid.expect(false.B)
+        dut.clock.step()
+      }
+      dut.io.prefetchResp.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.prefetchResp.valid.expect(false.B)
+    }
+  }
+
+  it should "report denied Stash once without installing data or metadata" in {
+    val p = CacheParams(sets = 4, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.StashShared, hit = false)
+      val task = dut.io.taskFromArb_s2.bits
+      task.channel.poke(TaskChannel.Req)
+      task.mshrTask.poke(true.B)
+      task.denied.poke(true.B)
+      task.fromL2pft.poke(true.B)
+      task.pftResp.poke(true.B)
+      task.prefetchSource.poke(prefetch.PrefetchSource.PBOP.U)
+      task.prefetchAddress.poke(0x1080.U)
+      task.prefetchTraceTag.poke(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.tagWReq.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.dirResp_s3.valid.poke(false.B)
+      dut.io.prefetchResp.valid.expect(true.B)
+      dut.io.prefetchResp.bits.address.expect(0x1080.U)
+      dut.io.prefetchResp.bits.denied.expect(true.B)
+      dut.io.prefetchResp.bits.traceTag.expect(true.B)
+      dut.clock.step()
+      dut.io.prefetchResp.valid.expect(false.B)
+    }
   }
 
   it should "retain dirty responsibility when a local ReadShared gets a clean copy" in {

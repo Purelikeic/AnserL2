@@ -52,7 +52,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
       !info.bits.blockRefill && !info.bits.mergeA &&
       (io.in.bits.opcode === InternalOpcode.ReadShared) &&
       !info.bits.wGrantFirst
-    duplicateCandidates(i) := sameAddress(i) && info.bits.isPrefetch && io.in.bits.fromL2pft
+    duplicateCandidates(i) := sameAddress(i) && info.bits.isPrefetch && io.in.bits.fromL2pft && !io.in.bits.pftResp
   }
 
   val mergeHit = mergeCandidates.asUInt.orR

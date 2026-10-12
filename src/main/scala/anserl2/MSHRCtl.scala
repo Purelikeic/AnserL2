@@ -225,6 +225,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     // separately. Our replacement task keeps the demand identity/upstream tag,
     // but cannot rewrite the acquisition/retry/CompAck producer metadata.
     taskReg(io.aMergeTask.bits.id).traceTag := taskReg(io.aMergeTask.bits.id).traceTag
+    taskReg(io.aMergeTask.bits.id).pftResp := taskReg(io.aMergeTask.bits.id).pftResp
+    taskReg(io.aMergeTask.bits.id).prefetchSource := taskReg(io.aMergeTask.bits.id).prefetchSource
+    taskReg(io.aMergeTask.bits.id).prefetchAddress := taskReg(io.aMergeTask.bits.id).prefetchAddress
+    taskReg(io.aMergeTask.bits.id).prefetchTraceTag := taskReg(io.aMergeTask.bits.id).prefetchTraceTag
+    taskReg(io.aMergeTask.bits.id).prefetchMergedDemand := true.B
     mergeReg(io.aMergeTask.bits.id) := true.B
   }
 
@@ -611,6 +616,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val victimRequest = Wire(new TaskBundle(p))
   victimRequest := taskReg(victimFirstId)
   victimRequest.mshrTask := true.B
+  victimRequest.pftResp := false.B
+  victimRequest.prefetchMergedDemand := false.B
   victimRequest.mshrId := victimFirstId
   victimRequest.txnID := victimFirstId
   victimRequest.tag := dirReg(victimFirstId).tag
@@ -661,6 +668,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val copyTask = Wire(new TaskBundle(p))
   copyTask := taskReg(copyId)
   copyTask.mshrTask := true.B
+  copyTask.pftResp := false.B
+  copyTask.prefetchMergedDemand := false.B
   copyTask.mshrId := copyId
   copyTask.copySnoopData := !captureVictimReg(copyId)
   copyTask.captureVictim := captureVictimReg(copyId)
@@ -680,6 +689,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val releaseTask = Wire(new TaskBundle(p))
   releaseTask := taskReg(releaseId)
   releaseTask.mshrTask := true.B
+  releaseTask.pftResp := false.B
+  releaseTask.prefetchMergedDemand := false.B
   releaseTask.mshrId := releaseId
   releaseTask.tag := dirReg(releaseId).tag
   releaseTask.way := dirReg(releaseId).way
@@ -745,6 +756,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val metaTask = Wire(new TaskBundle(p))
   metaTask := taskReg(metaId)
   metaTask.mshrTask := true.B
+  metaTask.pftResp := false.B
+  metaTask.prefetchMergedDemand := false.B
   metaTask.mshrId := metaId
   metaTask.cmoMetaOnly := true.B
   metaTask.useMetaSnapshot := true.B
@@ -760,6 +773,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (io.mshrTask.fire) {
     val firedTask = io.mshrTask.bits
     val firedId = firedTask.mshrId
+    when (firedTask.prefetchMergedDemand) { taskReg(firedId).prefetchMergedDemand := false.B }
     when (firedTask.requestVictim) {
       stateReg(firedId).s_release := true.B
       stateReg(firedId).s_reissue := true.B

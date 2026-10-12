@@ -29,9 +29,31 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     dut.io.fromDownTXDAT.poke(false.B)
     dut.io.fromDownDCT.poke(false.B)
     dut.io.fromUpResp.poke(false.B)
+    dut.io.fromPrefetchResp.poke(false.B)
     dut.io.replayTxBlock.poke(0.U)
     for (i <- 0 until p.mshrCount) {
       dut.io.msInfo(i).valid.poke(false.B)
+    }
+  }
+
+  it should "reserve feedback capacity for prefetch tasks without blocking ordinary demand" in {
+    val p = CacheParams(sets = 4, ways = 2, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(4)
+      dut.io.reqTask.valid.poke(true.B)
+      dut.io.reqTask.bits.channel.poke(TaskChannel.Req)
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.reqTask.bits.pftResp.poke(true.B)
+      dut.io.reqTask.bits.set.poke(1.U)
+      dut.io.reqTask.bits.wayMask.poke(3.U)
+      dut.io.fromPrefetchResp.poke(true.B)
+      dut.io.reqTask.ready.expect(false.B)
+      dut.io.dirRead_s1.valid.expect(false.B)
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.ReadOnce)
+      dut.io.reqTask.bits.pftResp.poke(false.B)
+      dut.io.reqTask.ready.expect(true.B)
+      dut.io.dirRead_s1.valid.expect(true.B)
     }
   }
 

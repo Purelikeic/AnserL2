@@ -74,7 +74,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       sawUpData shouldBe true
     }
   }
-  it should "train the BOP from completed demand reads only" in {
+  it should "train PBOP at s3 and leave it disabled until independent offset learning succeeds" in {
     val c = CompactChiParams()
     val d = ChiParams()
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32,
@@ -104,10 +104,17 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       var refill: Option[(BigInt, Int)] = None
       var demandMask = 0
       var sawPrefetch = false
+      var trainCount = 0
       var cmoCount = 0
       var readCount = 0
 
       def tick(): Unit = {
+        if (dut.io.prefetchTraining.valid.peek().litToBoolean) {
+          dut.io.prefetchTraining.bits.address.expect(demandAddress.U)
+          dut.io.prefetchTraining.bits.source.expect(2.U)
+          dut.io.prefetchTraining.bits.needT.expect(false.B)
+          trainCount += 1
+        }
         dut.io.downDat.valid.poke(refill.nonEmpty.B)
         refill.foreach { case (txn, beat) =>
           dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
@@ -158,13 +165,14 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       tick()
       dut.io.req.valid.poke(false.B)
       var elapsed = 0
-      while ((demandMask != 3 || !sawPrefetch || refill.nonEmpty || refills.nonEmpty) && elapsed < 40) {
+      while ((demandMask != 3 || refill.nonEmpty || refills.nonEmpty) && elapsed < 40) {
         tick()
         elapsed += 1
       }
       demandMask shouldBe 3
-      sawPrefetch shouldBe true
-      readCount shouldBe 2
+      sawPrefetch shouldBe false
+      trainCount shouldBe 1
+      readCount shouldBe 1
 
       dut.io.req.valid.poke(true.B)
       dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.CleanShared)
@@ -180,7 +188,8 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       }
       accepted shouldBe true
       cmoCount shouldBe 1
-      readCount shouldBe 2 // the CMO did not train another prefetch
+      readCount shouldBe 1 // the CMO did not train another prefetch
+      trainCount shouldBe 1
     }
   }
 }

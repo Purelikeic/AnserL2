@@ -40,6 +40,7 @@ class MainPipe(p: CacheParams) extends Module {
     val dsError_s5 = Input(Bool())
     val mshrAlloc_s3 = Output(Valid(new MSHRRequest(p)))
     val mshrAllocPtr = Input(UInt(p.mshrBits.W))
+    val sliceId = Input(UInt(p.sliceBits.W))
     val cchiTXRSPTask = Decoupled(new TaskBundle(p))
     val cchiTXDATTask = Decoupled(new TaskWithData(p))
     val chiTXREQTask = Decoupled(new TaskBundle(p))
@@ -63,6 +64,11 @@ class MainPipe(p: CacheParams) extends Module {
     val dsReq_s3 = Output(Valid(new DSRequest(p)))
     val dsWdata_s3 = Output(new DSBlock(p))
     val statusVecToTX = Output(Vec(3, Valid(new PipeStatusWithCCHI(p))))
+    val prefetchTrain = Decoupled(new prefetch.PrefetchTrain(p))
+    val prefetchResp = Decoupled(new prefetch.PrefetchResponse(p))
+    val prefetchRespCount = Output(UInt(4.W))
+    val prefetchTrainCount = Output(UInt(3.W))
+    val prefetchTrainDropped = Output(Bool())
   })
 
   // ---------------- s3 decision ----------------
@@ -105,6 +111,27 @@ class MainPipe(p: CacheParams) extends Module {
       isReplay || isMshrCmo || isReqProbeReplay || isDrain ||
       task.releaseVictim ||
       (task.mshrTask && isSnoop))
+  val trainQueue = Module(new Queue(new prefetch.PrefetchTrain(p), 4))
+  val trainDemand = active && (!task.mshrTask || task.prefetchMergedDemand) && task.channel === TaskChannel.Req &&
+    !task.fromL2pft && InternalOpcode.isRead(task.opcode) && !task.denied && !dir.error && !dir.meta.tagErr
+  trainQueue.io.enq.valid := trainDemand && (!dir.hit || dir.meta.prefetch || task.prefetchMergedDemand)
+  trainQueue.io.enq.bits.address := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(6.W))
+  trainQueue.io.enq.bits.vaddr := task.vaddr
+  trainQueue.io.enq.bits.needT := task.opcode === InternalOpcode.ReadUnique
+  trainQueue.io.enq.bits.source := task.srcID
+  trainQueue.io.enq.bits.hit := dir.hit || task.prefetchMergedDemand
+  trainQueue.io.enq.bits.prefetched := dir.meta.prefetch || task.prefetchMergedDemand
+  trainQueue.io.enq.bits.prefetchSource := Mux(task.prefetchMergedDemand, task.prefetchSource, dir.meta.prefetchSrc)
+  trainQueue.io.enq.bits.requestSource := task.opcode
+  trainQueue.io.enq.bits.demand := true.B
+  trainQueue.io.enq.bits.traceTag := task.upstreamTraceTag
+  io.prefetchTrain <> trainQueue.io.deq
+  io.prefetchTrainCount := trainQueue.io.count
+  io.prefetchTrainDropped := trainQueue.io.enq.valid && !trainQueue.io.enq.ready
+  val feedbackQueue = Module(new Queue(new prefetch.PrefetchResponse(p), 10))
+  io.prefetchResp <> feedbackQueue.io.deq
+  io.prefetchRespCount := feedbackQueue.io.count
+
   val isMaintenance = InternalOpcode.isCmo(task.opcode)
   val isMiss = !Mux(isReplay, true.B, dir.hit)
   val flushInvalid = active && task.cmoAll && !dir.hit && !task.mshrTask
@@ -394,6 +421,7 @@ class MainPipe(p: CacheParams) extends Module {
     io.metaWReq.bits.meta.clientID := Mux(InternalOpcode.needsCompAck(task.opcode), task.srcID, 0.U)
     io.metaWReq.bits.meta.alias := task.alias
     io.metaWReq.bits.meta.prefetch := task.fromL2pft
+    io.metaWReq.bits.meta.prefetchSrc := Mux(task.fromL2pft, task.prefetchSource, 0.U)
     io.metaWReq.bits.meta.accessed := !task.fromL2pft
     io.metaWReq.bits.meta.dataErr := task.corrupt
   }.elsewhen (makeUniqueInstall) {
@@ -503,20 +531,30 @@ class MainPipe(p: CacheParams) extends Module {
   val s5AllFired = (!s5.pendUpRsp || upRspFire5) && (!s5.pendUpDat || upDatFire5) &&
     (!s5.pendDownReq || downReqFire5) && (!s5.pendDownRsp || downRspFire5) && (!s5.pendDownDat || downDatFire5) &&
     (!s5.pendDct || dctFire5)
-  val s4DoneClaim = s4_valid && s4.doneEn && s4AllFired
-  val s5DoneClaim = s5_valid && s5.doneEn && s5AllFired
-  val s3DoneClaim = active && s3DoneEn && !s3PendAny && !s3VictimCapture && !flushInvalid
+  val s4DoneClaim = s4_valid && (s4.doneEn || s4.task.pftResp) && s4AllFired
+  val s5DoneClaim = s5_valid && (s5.doneEn || s5.task.pftResp) && s5AllFired
+  val s3LocalPrefetchDone = active && localStashComplete && task.pftResp
+  val s3DoneClaim = active && (s3DoneEn || s3LocalPrefetchDone) && !s3PendAny && !s3VictimCapture && !flushInvalid
   val s3Pulse = s3DoneClaim && !s4DoneClaim && !s5DoneClaim
   val s4Pulse = s4DoneClaim && !s5DoneClaim
-  io.mshrDone.valid := s3Pulse || s4Pulse || s5DoneClaim
-  io.mshrDone.bits := Mux(s5DoneClaim, s5.task.mshrId,
-    Mux(s4DoneClaim, s4.task.mshrId, task.mshrId))
+  io.mshrDone.valid := (s3Pulse && s3DoneEn) || (s4Pulse && s4.doneEn) || (s5DoneClaim && s5.doneEn)
+  io.mshrDone.bits := Mux(s5DoneClaim && s5.doneEn, s5.task.mshrId,
+    Mux(s4Pulse && s4.doneEn, s4.task.mshrId, task.mshrId))
+
+  val prefetchDoneTask = Mux(s5DoneClaim, s5.task, Mux(s4Pulse, s4.task, task))
+  feedbackQueue.io.enq.valid := (s5DoneClaim || s4Pulse || s3Pulse) && prefetchDoneTask.pftResp
+  feedbackQueue.io.enq.bits.address := prefetchDoneTask.prefetchAddress(p.addrBits - 1, 0)
+  feedbackQueue.io.enq.bits.vaddr := prefetchDoneTask.vaddr
+  feedbackQueue.io.enq.bits.prefetchSource := prefetchDoneTask.prefetchSource
+  feedbackQueue.io.enq.bits.denied := prefetchDoneTask.denied
+  feedbackQueue.io.enq.bits.traceTag := prefetchDoneTask.prefetchTraceTag
+  assert(!feedbackQueue.io.enq.valid || feedbackQueue.io.enq.ready, "prefetch completion lost its reserved feedback slot")
 
   // The single completion port grants s5 > s4 > s3. A losing stage keeps
   // its completion obligation as a data-free shell in the next stage.
   val s3Advance = active && (s3PendAny || s3VictimCapture || (s3DoneClaim && !s3Pulse))
   val s5Ready = !s5_valid || s5AllFired
-  val s4Retires = s4_valid && s4AllFired && (!s4.doneEn || s4Pulse)
+  val s4Retires = s4_valid && s4AllFired && ((!s4.doneEn && !s4.task.pftResp) || s4Pulse)
   val s4Advances = s4_valid && !s4Retires && s5Ready
   val s4Ready = !s4_valid || s4Retires || s4Advances
   val s3Capture = active && (!s3Advance || s4Ready)
@@ -537,6 +575,7 @@ class MainPipe(p: CacheParams) extends Module {
     s4.pendDownDat := s4.pendDownDat && !downDatFire4
     s4.pendDct := s4.pendDct && !dctFire4
     s4.doneEn := s4.doneEn && !s4Pulse
+    s4.task.pftResp := s4.task.pftResp && !s4Pulse
     when (heldS4DsReady && s4.datFromDS) {
       s4.data := io.dsRdata_s5
       s4.task.corrupt := s4.task.corrupt || io.dsError_s5
@@ -545,6 +584,7 @@ class MainPipe(p: CacheParams) extends Module {
   }
   when (s3Advance && s4Ready) {
     s4.task := s3TxTask
+    s4.task.pftResp := task.pftResp && !needsMshr && !s3Pulse
     s4.data := s3CapData
     s4.pendUpRsp := s3PendUpRsp
     s4.pendUpDat := s3PendUpDat
@@ -566,6 +606,7 @@ class MainPipe(p: CacheParams) extends Module {
     s5.pendDownDat := s5.pendDownDat && !downDatFire5
     s5.pendDct := s5.pendDct && !dctFire5
     s5.doneEn := s5.doneEn && !s5DoneClaim
+    s5.task.pftResp := s5.task.pftResp && !s5DoneClaim
     s5.victimCapture := false.B
     when (s5.datFromDS) {
       s5.data := io.dsRdata_s5
@@ -575,6 +616,7 @@ class MainPipe(p: CacheParams) extends Module {
   }
   when (s4Advances) {
     s5.task := s4.task
+    s5.task.pftResp := s4.task.pftResp && !s4Pulse
     s5.task.corrupt := s4.task.corrupt || (heldS4DsReady && s4.datFromDS && io.dsError_s5)
     s5.data := Mux(heldS4DsReady && s4.datFromDS, io.dsRdata_s5, s4.data)
     s5.pendUpRsp := s4.pendUpRsp && !upRspFire4

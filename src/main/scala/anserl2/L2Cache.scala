@@ -51,6 +51,12 @@ class L2Cache(
     val directoryAddrBits = Output(UInt(32.W))
     val dataStorageLines = Output(Vec(sliceCount, UInt(p.lineBits.W)))
     val dataStorageErrors = Output(Vec(sliceCount, Bool()))
+    val prefetchTraining = Output(Valid(new prefetch.PrefetchTrain(p)))
+    val prefetchIssued = Output(Valid(new PrefetchReq(p)))
+    val prefetchCompleted = Output(Valid(new prefetch.PrefetchResponse(p)))
+    val prefetchDropped = Output(Valid(new PrefetchReq(p)))
+    val prefetchTrainingDropped = Output(UInt(sliceCount.W))
+    val prefetchDelayedTrainingDropped = Output(Bool())
   })
 
   io.directorySets := p.sets.U
@@ -61,14 +67,39 @@ class L2Cache(
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p)))
   val mmio = Module(new MMIOBridge(c, d, p))
-  val bop = Module(new BestOffsetPrefetch(p))
-  // External prefetches take priority over the local BOP; the BOP output
-  // may additionally be dropped when it duplicates a live MSHR (a local
-  // prefetch requires no external completion).
+  val bop = Module(new prefetch.PBestOffsetPrefetch(p, prefetch.BOPParameters.pbop))
+  bop.io.enable := true.B
+  bop.io.degree := 1.U
+  bop.io.delayCycles := 0.U
+  val trainArb = Module(new StableArbiter(new prefetch.PrefetchTrain(p), sliceCount))
+  val feedbackArb = Module(new StableArbiter(new prefetch.PrefetchResponse(p), sliceCount))
+  for ((slice, i) <- slices.zipWithIndex) {
+    trainArb.io.in(i) <> slice.io.prefetchTrain
+    feedbackArb.io.in(i) <> slice.io.prefetchResp
+  }
+  bop.io.train <> trainArb.io.out
+  io.prefetchTraining.valid := bop.io.train.fire
+  io.prefetchTraining.bits := bop.io.train.bits
+  io.prefetchCompleted.valid := feedbackArb.io.out.fire
+  io.prefetchCompleted.bits := feedbackArb.io.out.bits
+  io.prefetchTrainingDropped := VecInit(slices.map(_.io.prefetchTrainDropped)).asUInt
+  io.prefetchDelayedTrainingDropped := bop.io.trainingDropped
+  bop.io.resp.valid := feedbackArb.io.out.valid &&
+    feedbackArb.io.out.bits.prefetchSource === prefetch.PrefetchSource.PBOP.U
+  bop.io.resp.bits := feedbackArb.io.out.bits
+  feedbackArb.io.out.ready := Mux(feedbackArb.io.out.bits.prefetchSource === prefetch.PrefetchSource.PBOP.U,
+    bop.io.resp.ready, true.B)
+  // External prefetches take priority over PBOP. An unoffered local duplicate
+  // can be dropped; an already offered request retains its identity.
   val pftOut = Wire(Decoupled(new PrefetchReq(p)))
   val pftArb = Module(new StableArbiter(new PrefetchReq(p), 2))
   pftArb.io.in(0) <> io.prefetchTask
-  pftArb.io.in(1) <> bop.io.out
+  pftArb.io.in(1).valid := bop.io.req.valid
+  pftArb.io.in(1).bits.address := bop.io.req.bits.address
+  pftArb.io.in(1).bits.unique := bop.io.req.bits.needT
+  pftArb.io.in(1).bits.source := bop.io.req.bits.prefetchSource
+  pftArb.io.in(1).bits.traceTag := bop.io.req.bits.traceTag
+  bop.io.req.ready := pftArb.io.in(1).ready
   pftOut.valid := pftArb.io.out.valid
   pftOut.bits := pftArb.io.out.bits
   val pftFromBOP = pftOut.valid && pftArb.io.chosen === 1.U
@@ -95,11 +126,6 @@ class L2Cache(
   val reqIsMMIO = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp ||
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpFull
-  // Only demand reads train the prefetcher: MMIO, CMO/maintenance and
-  // stash-shaped requests (the prefetch form itself) must not train.
-  val reqIsDemandRead = io.req.bits.opcode === CompactChiOpcode.Req.ReadOnce ||
-    io.req.bits.opcode === CompactChiOpcode.Req.ReadShared ||
-    io.req.bits.opcode === CompactChiOpcode.Req.ReadUnique
   val reqOffered = RegInit(false.B)
   when (io.req.valid && !io.req.ready && !io.flush) { reqOffered := true.B }
   when (io.req.fire) { reqOffered := false.B }
@@ -111,8 +137,6 @@ class L2Cache(
   val evtSel = io.evt.bits.addr(7, 6)
   val pftSel = pftOut.bits.address(7, 6)
   val dropLocalPft = pftFromBOP && !pftOffered && pftConflicts(pftSel)
-  bop.io.train.valid := io.req.fire && reqIsDemandRead
-  bop.io.train.bits := io.req.bits.addr
   pftArb.io.out.ready := pftOut.ready || dropLocalPft
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     conflict := slice.io.msInfo.map(m => m.valid &&
@@ -131,6 +155,10 @@ class L2Cache(
   io.evt.ready := Mux1H(UIntToOH(evtSel, sliceCount), slices.map(_.io.evt.ready))
   pftOut.ready := admitPft && Mux1H(UIntToOH(pftSel, sliceCount),
     slices.map(_.io.prefetchTask.ready))
+  io.prefetchIssued.valid := pftOut.fire
+  io.prefetchIssued.bits := pftOut.bits
+  io.prefetchDropped.valid := dropLocalPft
+  io.prefetchDropped.bits := pftOut.bits
 
   def upstreamEncoded(local: UInt, slice: Int): UInt = {
     Cat(0.U((c.dbidBits - sliceBits - upstreamLocalBits).W),
@@ -248,7 +276,7 @@ class L2Cache(
   io.resources.retryOwners := credits.io.ownerCount
   io.resources.credits := credits.io.creditCount
   io.resources.controllers := slices.map(_.io.resources.controllers).reduce(_ +& _) +&
-    PopCount(Seq(mmio.io.busy, bop.io.out.valid, reqOffered, pftOffered, pftArb.io.held,
+    PopCount(Seq(mmio.io.busy, bop.io.busy, trainArb.io.held, feedbackArb.io.held, reqOffered, pftOffered, pftArb.io.held,
       upRspArb.io.held, upDatArb.io.held, upSnpArb.io.held, downReqArb.io.held, downRspArb.io.held, downDatArb.io.held))
 
   val downSnpSlice = io.downSnp.bits.addr(4, 3)

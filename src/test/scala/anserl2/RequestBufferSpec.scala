@@ -63,6 +63,35 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
 
+  it should "retain a duplicate local prefetch that already owns terminal feedback" in {
+    val p = CacheParams(sets = 4, ways = 2, mshrCount = 2)
+    test(new RequestBuffer(p)) { dut =>
+      init(dut, p)
+      driveRead(dut, p)
+      dut.io.in.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.in.bits.fromL2pft.poke(true.B)
+      dut.io.in.bits.pftResp.poke(true.B)
+      dut.io.in.bits.prefetchSource.poke(prefetch.PrefetchSource.PBOP.U)
+      dut.io.in.bits.prefetchAddress.poke(0x1040.U)
+      dut.io.mshrInfo(0).valid.poke(true.B)
+      dut.io.mshrInfo(0).bits.isPrefetch.poke(true.B)
+      dut.io.mshrInfo(0).bits.set.poke(1.U)
+      dut.io.mshrInfo(0).bits.tag.poke("h123".U)
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.ready.expect(true.B)
+      dut.io.out.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.in.valid.poke(false.B)
+      dut.io.occupancy.expect(1.U)
+      dut.clock.step(3)
+      dut.io.mshrInfo(0).valid.poke(false.B)
+      dut.clock.step()
+      dut.io.out.valid.expect(true.B)
+      dut.io.out.bits.pftResp.expect(true.B)
+      dut.io.out.bits.prefetchAddress.expect(0x1040.U)
+    }
+  }
+
   it should "flow a conflict-free request directly when the output is ready" in {
     val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>

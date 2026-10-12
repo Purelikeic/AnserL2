@@ -67,6 +67,12 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   pftTask.opcode := Mux(io.prefetchTask.bits.unique, InternalOpcode.StashUnique, InternalOpcode.StashShared)
   pftTask.size := 6.U
   pftTask.fromL2pft := true.B
+  pftTask.prefetchSource := io.prefetchTask.bits.source
+  pftTask.prefetchAddress := io.prefetchTask.bits.address
+  pftTask.traceTag := io.prefetchTask.bits.traceTag
+  pftTask.upstreamTraceTag := io.prefetchTask.bits.traceTag
+  pftTask.prefetchTraceTag := io.prefetchTask.bits.traceTag
+  pftTask.pftResp := true.B
   pftTask.wayMask := Fill(p.ways, 1.U(1.W))
 
   val reqSupported = io.req.bits.opcode === CompactChiOpcode.Req.ReadOnce ||

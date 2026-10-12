@@ -12,6 +12,8 @@ class EvictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val payload = Seq(BigInt("123456789abcdef", 16), BigInt("fedcba987654321", 16))
     test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
+      dut.io.prefetchTrain.ready.poke(true.B)
+      dut.io.prefetchResp.ready.poke(true.B)
       dut.io.homeNodeId.poke(8.U)
       dut.io.sliceId.poke(0.U)
       dut.io.flush.poke(false.B)
