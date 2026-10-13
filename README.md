@@ -84,8 +84,11 @@ logs, source/tester/runner/configuration/SV/binary digests and trace evidence in
 It requires actual PBOP learning, completed issues, page-crossing suppression,
 delayed-training drops, independent storage versions and resource drain.
 This is bounded stream evidence; current full acceptance has not been rerun and
-global acceptance has not been published. PBOP finite contention, same-address
-interleaving and error paths remain the next validation work.
+global acceptance has not been published. `PrefetchConflictSpec` separately
+checks bounded same-address demand-first drop, PBOP-first ReadShared merge and
+merged NDERR recovery on the real top, with six-cycle DAT stalls and a twenty-cycle
+resource drain. Broader contention, late interleaving and error combinations
+remain open.
 
 Current development aligns the prefetcher with CoupledL2: PBOP uses the physical
 37-candidate table with `badScore=1`, s3 demand training and terminal Stash feedback.

@@ -7,7 +7,10 @@ import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable
 
 class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  it should "drop a learned PBOP conflict without recording a Slice issue or feedback" in {
+  for (scenario <- Seq("drop", "merge", "denied-merge")) {
+  it should s"preserve PBOP and demand identities through bounded same-address $scenario" in {
+    val merging = scenario != "drop"
+    val denyMerge = scenario == "denied-merge"
     val p = CacheParams(sets = 2, ways = 2, mshrCount = 2, wbbReserved = 2)
     // Small teacher tables shorten learning; the production configuration stays unchanged.
     val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
@@ -44,8 +47,22 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       var issuedConflict = 0
       var feedbackConflict = 0
       var trainCount = 0
+      var conflictAcquires = 0
+      var injectDenied = denyMerge
+      val acks = mutable.Queue.empty[BigInt]
+      var stalledData: Option[Seq[BigInt]] = None
+      var dataStallCycles = 0
       def bytes(address: BigInt, beat: Int): BigInt = address ^ (BigInt(0x55aa) << (beat * 8))
       def tick(): Unit = {
+        dut.io.upRspIn.valid.poke(acks.nonEmpty.B)
+        acks.headOption.foreach { dbid =>
+          dut.io.upRspIn.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)
+          dut.io.upRspIn.bits.srcID.poke(0.U)
+          dut.io.upRspIn.bits.tgtID.poke(1.U)
+          dut.io.upRspIn.bits.txnID.poke(dbid.U)
+          dut.io.upRspIn.bits.traceTag.poke(true.B)
+        }
+        val ackFire = acks.nonEmpty && dut.io.upRspIn.ready.peek().litToBoolean
         dut.io.downDat.valid.poke(returning.nonEmpty.B)
         returning.foreach { case (txn, address, beat) =>
           dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
@@ -56,22 +73,52 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dut.io.downDat.bits.homeNID.poke(8.U)
           dut.io.downDat.bits.dataID.poke((beat * 2).U)
           dut.io.downDat.bits.resp.poke(1.U)
-          dut.io.downDat.bits.respErr.poke(0.U)
+          dut.io.downDat.bits.respErr.poke(errorCode(address).U)
           dut.io.downDat.bits.traceTag.poke(false.B)
           dut.io.downDat.bits.data.poke(bytes(address, beat).U)
         }
         if (dut.io.downReq.valid.peek().litToBoolean) {
           dut.io.downReq.bits.opcode.expect(DownstreamOpcode.ReadNotSharedDirty)
-          pending.enqueue((dut.io.downReq.bits.txnID.peek().litValue, dut.io.downReq.bits.addr.peek().litValue))
+          val address = dut.io.downReq.bits.addr.peek().litValue
+          if (address == conflict) conflictAcquires += 1
+          pending.enqueue((dut.io.downReq.bits.txnID.peek().litValue, address))
         }
+        val mergedData = dut.io.upDat.valid.peek().litToBoolean &&
+          dut.io.upDat.bits.txnID.peek().litValue == 4 && merging
+        val holdData = mergedData && dataStallCycles < 6
+        dut.io.upDat.ready.poke((!holdData).B)
         if (dut.io.upDat.valid.peek().litToBoolean) {
+          val snapshot = Seq(dut.io.upDat.bits.txnID.peek().litValue,
+            dut.io.upDat.bits.dbID.peek().litValue, dut.io.upDat.bits.dataID.peek().litValue,
+            dut.io.upDat.bits.data.peek().litValue, dut.io.upDat.bits.respErr.peek().litValue,
+            dut.io.upDat.bits.traceTag.peek().litValue)
+          stalledData.foreach(previous => snapshot shouldBe previous)
+          stalledData = if (holdData) Some(snapshot) else None
+        } else stalledData shouldBe empty
+        if (holdData) dataStallCycles += 1
+        if (dut.io.upDat.valid.peek().litToBoolean && !holdData) {
           val txn = dut.io.upDat.bits.txnID.peek().litValue
           val beat = dut.io.upDat.bits.dataID.peek().litValue.toInt
           delivered(txn) should not contain beat
-          dut.io.upDat.bits.data.expect(bytes(requestAddresses(txn), beat).U)
+          val denied = denyMerge && txn == 4
+          dut.io.upDat.bits.data.expect((if (denied) BigInt(0) else bytes(requestAddresses(txn), beat)).U)
+          dut.io.upDat.bits.respErr.expect((if (denied) CompactChiRespErr.NDERR else CompactChiRespErr.NoError))
+          dut.io.upDat.bits.traceTag.expect((merging && txn == 4).B)
+          dut.io.upDat.bits.tgtID.expect(0.U)
           delivered(txn) = delivered(txn) + beat
+          if (merging && txn == 4 && delivered(txn) == Set(0,1))
+            acks.enqueue(dut.io.upDat.bits.dbID.peek().litValue)
         }
-        if (dut.io.prefetchTraining.valid.peek().litToBoolean) trainCount += 1
+        if (dut.io.prefetchTraining.valid.peek().litToBoolean) {
+          trainCount += 1
+          if (merging && dut.io.prefetchTraining.bits.address.peek().litValue == conflict) {
+            dut.io.prefetchTraining.bits.source.expect(0.U)
+            val recovery = denyMerge && !injectDenied
+            dut.io.prefetchTraining.bits.traceTag.expect((!recovery).B)
+            dut.io.prefetchTraining.bits.prefetched.expect((!recovery).B)
+            if (recovery) dut.io.prefetchTraining.bits.hit.expect(false.B)
+          }
+        }
         if (dut.io.prefetchDropped.valid.peek().litToBoolean) {
           dut.io.prefetchDropped.bits.address.expect(conflict.U)
           dut.io.prefetchDropped.bits.source.expect(prefetch.PrefetchSource.PBOP.U)
@@ -79,29 +126,41 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dropped += 1
         }
         if (dut.io.prefetchIssued.valid.peek().litToBoolean &&
-            dut.io.prefetchIssued.bits.address.peek().litValue == conflict) issuedConflict += 1
+            dut.io.prefetchIssued.bits.address.peek().litValue == conflict) {
+          dut.io.prefetchIssued.bits.source.expect(prefetch.PrefetchSource.PBOP.U)
+          dut.io.prefetchIssued.bits.traceTag.expect(false.B)
+          issuedConflict += 1
+        }
         if (dut.io.prefetchCompleted.valid.peek().litToBoolean &&
-            dut.io.prefetchCompleted.bits.address.peek().litValue == conflict) feedbackConflict += 1
+            dut.io.prefetchCompleted.bits.address.peek().litValue == conflict) {
+          dut.io.prefetchCompleted.bits.prefetchSource.expect(prefetch.PrefetchSource.PBOP.U)
+          dut.io.prefetchCompleted.bits.traceTag.expect(false.B)
+          dut.io.prefetchCompleted.bits.denied.expect(denyMerge.B)
+          feedbackConflict += 1
+        }
         val next = returning.flatMap { case (txn,address,beat) =>
           if (!dut.io.downDat.ready.peek().litToBoolean) Some((txn,address,beat))
           else if (beat == 0) Some((txn,address,1)) else None
         }
         dut.clock.step()
+        if (ackFire) acks.dequeue()
         returning = next
         if (returning.isEmpty && pending.headOption.exists { case (_,address) => address != conflict || releaseConflict }) {
           val (txn,address) = pending.dequeue()
           returning = Some((txn,address,0))
         }
       }
+      def errorCode(address: BigInt): Int =
+        if (injectDenied && address == conflict) ChiRespErr.NDERR.litValue.toInt else 0
       def request(address: BigInt, txn: Int): Unit = {
         requestAddresses(BigInt(txn)) = address
-        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadOnce)
+        dut.io.req.bits.opcode.poke(if (merging && txn == 4) CompactChiOpcode.Req.ReadShared else CompactChiOpcode.Req.ReadOnce)
         dut.io.req.bits.addr.poke(address.U)
         dut.io.req.bits.srcID.poke(0.U)
         dut.io.req.bits.tgtID.poke(1.U)
         dut.io.req.bits.txnID.poke(txn.U)
         dut.io.req.bits.size.poke(6.U)
-        dut.io.req.bits.traceTag.poke(false.B)
+        dut.io.req.bits.traceTag.poke((merging && txn == 4).B)
         dut.io.req.bits.excl.poke(false.B)
         dut.io.req.bits.wayValid.poke(false.B)
         dut.io.req.valid.poke(true.B)
@@ -120,21 +179,55 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       for (_ <- 0 until 4) tick()
       request(BigInt(0x1000),1); finish(1)
       request(BigInt(0x1040),2); finish(2)
-      // Separate slices admit these consecutive requests. D's live MSHR
-      // precedes PBOP's C->D prediction; its Home DAT is intentionally held.
+      // Drop: the demand owns D before C's PBOP prediction reaches its Slice.
+      // Merge: PBOP owns D before ReadShared arrives; hold Home DAT until then.
       request(BigInt(0x1080),3)
-      request(conflict,4)
       var wait = 0
-      while (dropped == 0 && wait < 60) { tick(); wait += 1 }
-      dropped shouldBe 1
-      issuedConflict shouldBe 0
-      feedbackConflict shouldBe 0
+      if (merging) {
+        while (conflictAcquires == 0 && wait < 60) { tick(); wait += 1 }
+        conflictAcquires shouldBe 1
+        issuedConflict shouldBe 1
+      }
+      request(conflict,4)
+      wait = 0
+      if (!merging) {
+        while (dropped == 0 && wait < 60) { tick(); wait += 1 }
+        dropped shouldBe 1
+        issuedConflict shouldBe 0
+        feedbackConflict shouldBe 0
+      }
       releaseConflict = true
       finish(3); finish(4)
       for (_ <- 0 until 30) tick()
-      issuedConflict shouldBe 0
-      feedbackConflict shouldBe 0
-      trainCount shouldBe 4
+      conflictAcquires shouldBe 1 // demand merged into the original PBOP acquire
+      issuedConflict shouldBe (if (merging) 1 else 0)
+      feedbackConflict shouldBe (if (merging) 1 else 0)
+      dropped shouldBe (if (merging) 0 else 1)
+      trainCount shouldBe (if (denyMerge) 3 else 4)
+      dataStallCycles shouldBe (if (merging) 6 else 0)
+      stalledData shouldBe empty
+      acks shouldBe empty
+      pending shouldBe empty
+      returning shouldBe empty
+      if (denyMerge) {
+        // Denied merged refill must not leave an installed hit at this address.
+        injectDenied = false
+        request(conflict,5); finish(5)
+        conflictAcquires shouldBe 2
+        feedbackConflict shouldBe 1
+        trainCount shouldBe 4
+      }
+      for (_ <- 0 until 20) {
+        tick()
+        dut.io.resources.ready.expect(true.B)
+        Seq(dut.io.resources.mshrs, dut.io.resources.responses, dut.io.resources.writebacks,
+          dut.io.resources.requests, dut.io.resources.queues, dut.io.resources.pipeline,
+          dut.io.resources.serializers, dut.io.resources.controllers, dut.io.resources.retryOwners,
+          dut.io.resources.credits).foreach(_.expect(0.U))
+      }
+      issuedConflict shouldBe (if (merging) 1 else 0)
+      feedbackConflict shouldBe (if (merging) 1 else 0)
     }
+  }
   }
 }
