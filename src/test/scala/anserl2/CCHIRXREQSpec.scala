@@ -43,6 +43,22 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
   }
 
+  it should "request one CompStash only when the requester expects it" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    val c = CompactChiParams()
+    test(new CCHIRXREQ(c, p)) { dut =>
+      clear(dut)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.StashShared)
+      dut.io.req.bits.srcID.poke(7.U)
+      dut.io.req.bits.txnID.poke(19.U)
+      dut.io.req.bits.expCompStash.poke(true.B)
+      dut.io.task.bits.txTarget.expect(1.U)
+      dut.io.req.bits.expCompStash.poke(false.B)
+      dut.io.task.bits.txTarget.expect(0.U)
+    }
+  }
+
   it should "give an upstream request priority over a local prefetch" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val c = CompactChiParams()

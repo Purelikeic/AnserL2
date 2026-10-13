@@ -22,10 +22,11 @@ class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
     active := false.B
   }
 
+  val isCompStash = InternalOpcode.isStash(taskReg.opcode) && taskReg.expCompStash
   val rspOpcode = Mux(taskReg.opcode === InternalOpcode.WriteBackFull,
     CompactChiOpcode.Rsp.CompDBIDResp,
     Mux(InternalOpcode.isCmo(taskReg.opcode), CompactChiOpcode.Rsp.CompCMO,
-      Mux(InternalOpcode.isStash(taskReg.opcode) && taskReg.expCompStash,
+      Mux(isCompStash,
         CompactChiOpcode.Rsp.CompStash, CompactChiOpcode.Rsp.Comp)))
   val rspErr = Mux(taskReg.denied, CompactChiRespErr.NDERR,
     Mux(taskReg.corrupt, CompactChiRespErr.DERR, CompactChiRespErr.NoError))
@@ -39,9 +40,9 @@ class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
   io.rsp.bits.srcID := io.l2NodeId
   io.rsp.bits.tgtID := taskReg.srcID
   io.rsp.bits.opcode := rspOpcode
-  io.rsp.bits.dbID := taskReg.dbID
+  io.rsp.bits.dbID := Mux(isCompStash, 0.U, taskReg.dbID)
   io.rsp.bits.respErr := rspErr
-  io.rsp.bits.resp := taskReg.resp
+  io.rsp.bits.resp := Mux(isCompStash, 0.U, taskReg.resp)
   io.rsp.bits.cBusy := 0.U
   io.rsp.bits.traceTag := taskReg.upstreamTraceTag
 }
