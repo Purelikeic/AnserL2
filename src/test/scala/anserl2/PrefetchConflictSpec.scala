@@ -8,12 +8,14 @@ import scala.collection.mutable
 
 class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   for (scenario <- Seq("drop", "merge", "denied-merge", "late", "denied-late",
-    "corrupt-merge", "corrupt-late")) {
+    "corrupt-merge", "corrupt-late", "retry-original", "retry-merge")) {
   it should s"preserve PBOP and demand identities through bounded same-address $scenario" in {
     val prefetchFirst = scenario != "drop"
     val late = scenario.endsWith("late")
     val denyPrefetch = scenario.startsWith("denied")
     val corruptPrefetch = scenario.startsWith("corrupt")
+    val retryPrefetch = scenario.startsWith("retry")
+    val originalOnly = scenario == "retry-original"
     val p = CacheParams(sets = 2, ways = 2, mshrCount = 2, wbbReserved = 2)
     // Small teacher tables shorten learning; the production configuration stays unchanged.
     val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
@@ -54,6 +56,8 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       var feedbackConflict = 0
       var trainCount = 0
       var conflictAcquires = 0
+      var retryOwner: Option[BigInt] = None
+      var originalAcquire: Seq[BigInt] = Seq.empty
       var injectDenied = denyPrefetch
       val acks = mutable.Queue.empty[BigInt]
       var stalledData: Option[Seq[BigInt]] = None
@@ -86,11 +90,31 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dut.io.downDat.bits.traceTag.poke(false.B)
           dut.io.downDat.bits.data.poke(bytes(address, beat).U)
         }
-        if (dut.io.downReq.valid.peek().litToBoolean) {
+        if (dut.io.downReq.valid.peek().litToBoolean && dut.io.downReq.ready.peek().litToBoolean) {
           dut.io.downReq.bits.opcode.expect(DownstreamOpcode.ReadNotSharedDirty)
           val address = dut.io.downReq.bits.addr.peek().litValue
+          val txn = dut.io.downReq.bits.txnID.peek().litValue
           if (address == conflict) conflictAcquires += 1
-          pending.enqueue((dut.io.downReq.bits.txnID.peek().litValue, address))
+          if (retryPrefetch && address == conflict) {
+            val req = dut.io.downReq.bits
+            val identity = Seq(req.txnID.peek().litValue, req.srcID.peek().litValue,
+              req.tgtID.peek().litValue, req.opcode.peek().litValue, req.size.peek().litValue,
+              req.addr.peek().litValue, req.ns.peek().litValue, req.order.peek().litValue,
+              req.memAttr.peek().litValue, req.likelyShared.peek().litValue,
+              req.expCompAck.peek().litValue, req.traceTag.peek().litValue)
+            if (conflictAcquires == 1) {
+              req.allowRetry.expect(true.B)
+              req.pCrdType.expect(0.U)
+              originalAcquire = identity
+              retryOwner = Some(txn)
+            } else {
+              conflictAcquires shouldBe 2
+              identity shouldBe originalAcquire
+              req.allowRetry.expect(false.B)
+              req.pCrdType.expect(3.U)
+              pending.enqueue((txn,address))
+            }
+          } else pending.enqueue((txn,address))
         }
         val returnFire = offerReturn && dut.io.downDat.ready.peek().litToBoolean
         if (returnFire) returning.foreach { case (_, address, beat) =>
@@ -193,6 +217,23 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
         tick()
         dut.io.req.valid.poke(false.B)
       }
+      def retryResponse(opcode: UInt): Unit = {
+        dut.io.downRsp.bits.opcode.poke(opcode)
+        dut.io.downRsp.bits.txnID.poke(retryOwner.get.U)
+        dut.io.downRsp.bits.srcID.poke(8.U)
+        dut.io.downRsp.bits.tgtID.poke(1.U)
+        dut.io.downRsp.bits.pCrdType.poke(3.U)
+        dut.io.downRsp.bits.dbID.poke(0.U)
+        dut.io.downRsp.bits.resp.poke(0.U)
+        dut.io.downRsp.bits.respErr.poke(0.U)
+        dut.io.downRsp.bits.traceTag.poke(false.B)
+        dut.io.downRsp.valid.poke(true.B)
+        var wait = 0
+        while (!dut.io.downRsp.ready.peek().litToBoolean && wait < 60) { tick(); wait += 1 }
+        dut.io.downRsp.ready.expect(true.B)
+        tick()
+        dut.io.downRsp.valid.poke(false.B)
+      }
       def finish(txn: Int): Unit = {
         var wait = 0
         while (delivered(BigInt(txn)) != Set(0,1) && wait < 80) { tick(); wait += 1 }
@@ -220,7 +261,21 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
         returned(conflict) shouldBe Set(0)
         feedbackConflict shouldBe 0
       }
-      request(conflict,4)
+      if (!originalOnly) request(conflict,4)
+      if (retryPrefetch) {
+        retryResponse(DownstreamResponseOpcode.RetryAck)
+        for (_ <- 0 until 6) {
+          tick()
+          conflictAcquires shouldBe 1 // cannot reissue before the matching credit
+          feedbackConflict shouldBe 0
+          conflictTrainCount shouldBe 0
+        }
+        dut.io.resources.retryOwners.expect(1.U)
+        retryResponse(DownstreamResponseOpcode.PCrdGrant)
+        wait = 0
+        while (conflictAcquires != 2 && wait < 60) { tick(); wait += 1 }
+        conflictAcquires shouldBe 2
+      }
       if (late) {
         for (_ <- 0 until 8) {
           tick()
@@ -240,15 +295,16 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
         feedbackConflict shouldBe 0
       }
       releaseConflict = true
-      finish(3); finish(4)
+      finish(3)
+      if (!originalOnly) finish(4)
       for (_ <- 0 until 30) tick()
-      conflictAcquires shouldBe (if (late && denyPrefetch) 2 else 1)
+      conflictAcquires shouldBe (if (retryPrefetch || late && denyPrefetch) 2 else 1)
       issuedConflict shouldBe (if (prefetchFirst) 1 else 0)
       feedbackConflict shouldBe (if (prefetchFirst) 1 else 0)
       dropped shouldBe (if (prefetchFirst) 0 else 1)
-      trainCount shouldBe (if (denyPrefetch && !late) 3 else 4)
-      if (late) conflictTrainCount shouldBe 1
-      dataStallCycles shouldBe (if (prefetchFirst) 6 else 0)
+      trainCount shouldBe (if (denyPrefetch && !late || originalOnly) 3 else 4)
+      if (late || retryPrefetch) conflictTrainCount shouldBe (if (originalOnly) 0 else 1)
+      dataStallCycles shouldBe (if (prefetchFirst && !originalOnly) 6 else 0)
       stalledData shouldBe empty
       acks shouldBe empty
       pending shouldBe empty

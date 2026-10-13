@@ -98,7 +98,15 @@ external/PBOP contention on a top harness with observation-only ports: external
 wins an unlocked selection, while a PBOP offer stalled by real Slice ingress
 retains its identity when external traffic arrives. Distinct source, Unique,
 TraceTag, downstream acquisitions/CompAcks, terminal feedback and resource drain
-are checked. Sustained contention and Retry/Snoop interleaving remain open.
+are checked. PBOP directed development closes against three finite criteria:
+RetryAck with matching P-Credit preserves original/reissued identity and one
+feedback; a demand after the first grant beat waits for later service; DERR
+propagates with its data rather than using NDERR's zero-data/no-install behavior.
+The integration acceptance freezes source/tester/runner/configuration and runs
+focused, foundation, PBOP stream, existing native/topology matrix and one complete
+module/Slice unit gate. External arbitration stops at the two cases above;
+arbitrary Snoop/CMO/victim/Retry combinations belong to later random coherence
+validation. Global acceptance remains guarded and VBOP/TLB stays deferred.
 
 Current development aligns the prefetcher with CoupledL2: PBOP uses the physical
 37-candidate table with `badScore=1`, s3 demand training and terminal Stash feedback.
