@@ -71,5 +71,10 @@ node-actions-test:
 configured-node-test:
 	$(PYTHON) src/test/run-deterministic.py --configured $(SEEDS)
 
+.PHONY: pbop-stream-test
+# Fixed unique first-access ReadOnce qualification; separate from full acceptance.
+pbop-stream-test:
+	$(PYTHON) src/test/run-pbop-stream.py
+
 init:
 	git submodule update --init

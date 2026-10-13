@@ -75,6 +75,17 @@ Broader traffic uses the adapted [l2-test submodule](l2-test/main/CompactCHI/REA
 against standalone generated SV. Run `make tester-foundation` before the finite
 `deterministic-test`, `random-read-test`, `lower-snoop-test`, `victim-test`,
 `node-actions-test` and `configured-node-test` profiles.
+`make pbop-stream-test` reproduces the fixed seed42, 1536-line first-access ReadOnce
+stream using [the repository fixture](src/test/config/pbop-stream.ini). It builds
+current SV/native code, requires fresh tester foundation evidence, runs the
+independent checker with `--prefetch-training-coverage`, and records commands,
+logs, source/tester/runner/configuration/SV/binary digests and trace evidence in
+`build/pbop-stream-acceptance.json`. Every run uses a fresh trace directory.
+It requires actual PBOP learning, completed issues, page-crossing suppression,
+delayed-training drops, independent storage versions and resource drain.
+This is bounded stream evidence; current full acceptance has not been rerun and
+global acceptance has not been published. PBOP finite contention, same-address
+interleaving and error paths remain the next validation work.
 
 Current development aligns the prefetcher with CoupledL2: PBOP uses the physical
 37-candidate table with `badScore=1`, s3 demand training and terminal Stash feedback.
