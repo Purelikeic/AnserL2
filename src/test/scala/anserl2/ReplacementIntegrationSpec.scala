@@ -10,7 +10,7 @@ import scala.collection.mutable.ArrayBuffer
   * DataStorage/WriteBackBuffer/E.b serializers. No reference RTL or DUT state
   * supplies expected addresses/data. Source: CPL2 Directory + tl2chi/MSHR;
   * Compact guide 8.3/8.4/8.6 and 10.3/10.4/10.6. */
-class ReplacementIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   private val p = CacheParams(sets = 2, ways = 2, mshrCount = 2, wbbReserved = 2)
   private case class Req(op: BigInt, addr: BigInt, txn: BigInt)
   private case class Dat(txn: BigInt, id: Int, data: BigInt, resp: BigInt)
