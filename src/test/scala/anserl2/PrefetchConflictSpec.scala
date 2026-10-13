@@ -7,11 +7,13 @@ import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable
 
 class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  for (scenario <- Seq("drop", "merge", "denied-merge", "late", "denied-late")) {
+  for (scenario <- Seq("drop", "merge", "denied-merge", "late", "denied-late",
+    "corrupt-merge", "corrupt-late")) {
   it should s"preserve PBOP and demand identities through bounded same-address $scenario" in {
     val prefetchFirst = scenario != "drop"
     val late = scenario.endsWith("late")
     val denyPrefetch = scenario.startsWith("denied")
+    val corruptPrefetch = scenario.startsWith("corrupt")
     val p = CacheParams(sets = 2, ways = 2, mshrCount = 2, wbbReserved = 2)
     // Small teacher tables shorten learning; the production configuration stays unchanged.
     val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
@@ -80,7 +82,7 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dut.io.downDat.bits.homeNID.poke(8.U)
           dut.io.downDat.bits.dataID.poke((beat * 2).U)
           dut.io.downDat.bits.resp.poke(1.U)
-          dut.io.downDat.bits.respErr.poke(errorCode(address).U)
+          dut.io.downDat.bits.respErr.poke(errorCode(address, beat).U)
           dut.io.downDat.bits.traceTag.poke(false.B)
           dut.io.downDat.bits.data.poke(bytes(address, beat).U)
         }
@@ -113,7 +115,10 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           delivered(txn) should not contain beat
           val denied = denyPrefetch && !late && txn == 4
           dut.io.upDat.bits.data.expect((if (denied) BigInt(0) else bytes(requestAddresses(txn), beat)).U)
-          dut.io.upDat.bits.respErr.expect((if (denied) CompactChiRespErr.NDERR else CompactChiRespErr.NoError))
+          val error = if (denied) CompactChiRespErr.NDERR
+            else if (corruptPrefetch && txn == 4) CompactChiRespErr.DERR
+            else CompactChiRespErr.NoError
+          dut.io.upDat.bits.respErr.expect(error)
           dut.io.upDat.bits.traceTag.expect((prefetchFirst && txn == 4).B)
           dut.io.upDat.bits.tgtID.expect(0.U)
           delivered(txn) = delivered(txn) + beat
@@ -162,8 +167,14 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           returning = Some((txn,address,0))
         }
       }
-      def errorCode(address: BigInt): Int =
-        if (injectDenied && address == conflict && conflictAcquires == 1) ChiRespErr.NDERR.litValue.toInt else 0
+      def errorCode(address: BigInt, beat: Int): Int = {
+        if (address != conflict || conflictAcquires != 1) 0
+        else if (injectDenied) ChiRespErr.NDERR.litValue.toInt
+        // Only the first beat is corrupt: the accumulated DERR must survive
+        // a clean second beat and (for late demand) a later DataStorage read.
+        else if (corruptPrefetch && beat == 0) ChiRespErr.DERR.litValue.toInt
+        else 0
+      }
       def request(address: BigInt, txn: Int): Unit = {
         requestAddresses(BigInt(txn)) = address
         dut.io.req.bits.opcode.poke(if (prefetchFirst && txn == 4) CompactChiOpcode.Req.ReadShared else CompactChiOpcode.Req.ReadOnce)
@@ -260,6 +271,21 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       }
       issuedConflict shouldBe (if (prefetchFirst) 1 else 0)
       feedbackConflict shouldBe (if (prefetchFirst) 1 else 0)
+      if (corruptPrefetch) {
+        // Observe stored bytes independently; DERR is a transaction/metadata
+        // mark, not an invented ECC error or a zeroed NDERR payload.
+        var stored = 0
+        for (way <- 0 until p.ways) {
+          dut.io.directoryWay.poke(way.U)
+          val entry = dut.io.directoryEntries(3)
+          if (entry.state.peek().litValue != 0 && entry.tag.peek().litValue == (conflict >> 9)) {
+            dut.io.dataStorageLines(3).expect((bytes(conflict,0) | (bytes(conflict,1) << p.dataBits)).U)
+            dut.io.dataStorageErrors(3).expect(false.B)
+            stored += 1
+          }
+        }
+        stored shouldBe 1
+      }
     }
   }
   }
