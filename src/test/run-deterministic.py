@@ -24,7 +24,7 @@ def runner_hash():
     return digest.hexdigest()
 
 
-mode = sys.argv[1] if sys.argv[1:2] in (["--random-read"], ["--lower-snoop"], ["--victim"], ["--node-actions"], ["--configured"]) else None
+mode = sys.argv[1] if sys.argv[1:2] in (["--random-read"], ["--lower-snoop"], ["--victim"], ["--node-actions"], ["--configured"], ["--random-actions"]) else None
 randomized = mode == "--random-read"
 lower_profile = mode == "--lower-snoop"
 victim_profile = mode == "--victim"
@@ -49,7 +49,7 @@ with (BUILD / "verification.lock").open("a") as lock:
             accepted.get("testerDigest") != tester or accepted.get("gateDigest") != gate):
         raise SystemExit("Shared tester foundation evidence is missing/stale; run make tester-foundation first.")
     profile = {"--victim": "victim", "--random-read": "random-read", "--lower-snoop": "lower-snoop",
-               "--node-actions": "node-actions", "--configured": "configured"}.get(mode, "deterministic-read")
+               "--node-actions": "node-actions", "--configured": "configured", "--random-actions": "random-actions"}.get(mode, "deterministic-read")
     ini_digest = hashlib.sha256(configuration.read_bytes()).hexdigest()
     runner_digest = runner_hash()
     state = {"state": "running", "scope": scopes[profile], "profile": profile,

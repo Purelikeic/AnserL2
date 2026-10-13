@@ -75,6 +75,12 @@ Broader traffic uses the adapted [l2-test submodule](l2-test/main/CompactCHI/REA
 against standalone generated SV. Run `make tester-foundation` before the finite
 `deterministic-test`, `random-read-test`, `lower-snoop-test`, `victim-test`,
 `node-actions-test` and `configured-node-test` profiles.
+`make random-actions-test` uses the bounded mixed-operation fixture in
+`l2-test/main/CompactCHI/config/random-actions.ini` (override `RANDOM_ACTIONS_INI`
+or pass a command-line `TLTEST_INI`). It checks seeded legal action segments,
+independent data/transport/storage and final resource drain, recording separate
+`build/random-actions-acceptance.json`. This remains a limited serialized profile;
+PBOP directed development stays closed and the global guard stays disabled.
 `make pbop-stream-test` reproduces the fixed seed42, 1536-line first-access ReadOnce
 stream using [the repository fixture](src/test/config/pbop-stream.ini). It builds
 current SV/native code, requires fresh tester foundation evidence, runs the

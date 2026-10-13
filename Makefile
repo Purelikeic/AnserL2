@@ -3,6 +3,7 @@ PYTHON ?= python3
 BUILD_DIR ?= $(CURDIR)/build
 SEEDS ?= 42 7 12345 17 9999
 TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/tltest.ini
+RANDOM_ACTIONS_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/random-actions.ini
 export TLTEST_INI
 
 # Chisel's cached default firtool is x86_64 on Apple Silicon. Preserve explicit
@@ -70,6 +71,11 @@ node-actions-test:
 
 configured-node-test:
 	$(PYTHON) src/test/run-deterministic.py --configured $(SEEDS)
+
+.PHONY: random-actions-test
+random-actions-test: TLTEST_INI = $(RANDOM_ACTIONS_INI)
+random-actions-test:
+	$(PYTHON) src/test/run-deterministic.py --random-actions $(SEEDS)
 
 .PHONY: pbop-stream-test
 # Fixed unique first-access ReadOnce qualification; separate from full acceptance.
