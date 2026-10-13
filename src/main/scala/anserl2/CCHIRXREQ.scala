@@ -84,6 +84,10 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
     io.req.bits.opcode === CompactChiOpcode.Req.MakeInvalid ||
     io.req.bits.opcode === CompactChiOpcode.Req.StashShared ||
     io.req.bits.opcode === CompactChiOpcode.Req.StashUnique
+  if (c.txnIdBits > c.dbidBits) {
+    assert(!io.req.valid || io.req.bits.txnID < (BigInt(1) << c.dbidBits).U,
+      "REQ TxnID cannot be represented by the upstream response TxnID/DBID width")
+  }
   assert(!io.req.valid || reqSupported, "unsupported Compact CHI RXREQ opcode")
   assert(!io.req.valid || !io.req.bits.excl, "exclusive Compact CHI RXREQ is unsupported")
 

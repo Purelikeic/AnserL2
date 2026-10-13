@@ -40,6 +40,10 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val writeTraceTag = RegInit(false.B)
   val mmioDownTxn = (BigInt(1) << (d.txnIdBits - 1)).U(d.txnIdBits.W)
   val mmioUpDBID = (BigInt(1) << (c.dbidBits - 1)).U(c.dbidBits.W)
+  if (c.txnIdBits > c.dbidBits) {
+    assert(!io.req.valid || io.req.bits.txnID < (BigInt(1) << c.dbidBits).U,
+      "MMIO request TxnID does not fit the Compact CHI response TxnID width")
+  }
 
   val isRead = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp
   val isWrite = io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
@@ -80,6 +84,16 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val upDataIdValid = io.upDatIn.bits.dataID < p.beatCount.U
   io.upDatIn.ready := state === sCollectWrite && upDataIdValid
   when (io.upDatIn.fire) {
+    assert(io.upDatIn.bits.txnID === mmioUpDBID,
+      "MMIO write data TxnID does not match the saved DBID")
+    assert(io.upDatIn.bits.srcID === reqReg.srcID && io.upDatIn.bits.tgtID === reqReg.tgtID,
+      "MMIO write data node context does not match the saved request")
+    assert(io.upDatIn.bits.opcode === CompactChiOpcode.Dat.NonCopyBackWrData,
+      "MMIO write data uses an unsupported Compact CHI DAT opcode")
+    assert(io.upDatIn.bits.traceTag === reqReg.traceTag,
+      "MMIO write data TraceTag does not match the saved request")
+    assert(reqReg.size === 6.U || io.upDatIn.bits.dataID === reqReg.addr(5),
+      "partial MMIO write data beat does not match the saved byte address")
     assert(reqReg.opcode =/= CompactChiOpcode.Req.WriteNoSnpFull || io.upDatIn.bits.byteEnable.andR,
       "WriteNoSnpFull requires every byte enable")
     assert(!writeMask(io.upDatIn.bits.dataID(0)), "duplicate MMIO write data beat")
@@ -122,6 +136,20 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     (io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp ||
       io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)
   io.downRsp.ready := waitingWriteResponse || state === sWaitRead
+  when (io.downRsp.fire) {
+    assert(io.downRsp.bits.txnID === mmioDownTxn && io.downRsp.bits.srcID === io.homeNodeId &&
+      io.downRsp.bits.tgtID === io.l2NodeId && io.downRsp.bits.traceTag === reqReg.traceTag,
+      "MMIO downstream response does not match the saved request context")
+    when (state === sWaitRead) {
+      assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData,
+        "MMIO read received an unexpected downstream response")
+    }.otherwise {
+      assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDResp ||
+        io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp ||
+        io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp,
+        "MMIO write received an unexpected downstream response")
+    }
+  }
   when (io.downRsp.fire && state === sWaitRead &&
     io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData) {
     readCompletion := true.B
@@ -166,6 +194,14 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   }
 
   io.downDat.ready := state === sWaitRead && !readDatValid
+  when (io.downDat.fire) {
+    assert(io.downDat.bits.txnID === mmioDownTxn && io.downDat.bits.srcID === io.homeNodeId &&
+      io.downDat.bits.tgtID === io.l2NodeId && io.downDat.bits.traceTag === reqReg.traceTag,
+      "MMIO downstream data does not match the saved request context")
+    assert(io.downDat.bits.opcode === DownstreamDataOpcode.CompData ||
+      io.downDat.bits.opcode === DownstreamDataOpcode.DataSepResp,
+      "MMIO read received an unexpected downstream data opcode")
+  }
   when (io.downDat.fire) {
     readDatValid := true.B
     readDatReg := io.downDat.bits

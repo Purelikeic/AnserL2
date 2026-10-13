@@ -17,6 +17,12 @@ class L2Cache(
   private val sliceBits = log2Ceil(sliceCount)
   private val upstreamLocalBits = math.max(p.wbbBits, p.mshrBits)
   private val downstreamLocalBits = p.mshrBits
+  private val upstreamPrefixBits = c.dbidBits - sliceBits - upstreamLocalBits
+  private val downstreamPrefixBits = d.txnIdBits - 1 - sliceBits - downstreamLocalBits
+  require(upstreamPrefixBits >= 1,
+    "upstream DBID layout needs a namespace/prefix bit after Slice/local fields")
+  require(downstreamPrefixBits >= 1,
+    "downstream TxnID layout needs a namespace/prefix bit after Slice/local fields")
 
   val io = IO(new Bundle {
     val req = Flipped(Decoupled(new CCHIREQ(c, p)))
@@ -163,12 +169,12 @@ class L2Cache(
   assert(!(io.prefetchIssued.valid && io.prefetchDropped.valid), "prefetch issue and drop must be mutually exclusive")
 
   def upstreamEncoded(local: UInt, slice: Int): UInt = {
-    Cat(0.U((c.dbidBits - sliceBits - upstreamLocalBits).W),
+    Cat(0.U(upstreamPrefixBits.W),
       slice.U(sliceBits.W), local(upstreamLocalBits - 1, 0))
   }
   def downstreamEncoded(local: UInt, slice: Int): UInt = {
-    Cat(0.U((d.txnIdBits - sliceBits - downstreamLocalBits).W),
-      slice.U(sliceBits.W), local(downstreamLocalBits - 1, 0))
+    Cat(0.U(downstreamPrefixBits.W),
+      0.U(1.W), slice.U(sliceBits.W), local(downstreamLocalBits - 1, 0))
   }
 
   val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), sliceCount + 1))
@@ -213,31 +219,50 @@ class L2Cache(
   io.downTxRsp <> downRspArb.io.out
   io.downTxDat <> downDatArb.io.out
 
-  val upRspSlice = io.upRspIn.bits.txnID(upstreamLocalBits + sliceBits - 1, upstreamLocalBits)
-  val upDatSlice = io.upDatIn.bits.txnID(upstreamLocalBits + sliceBits - 1, upstreamLocalBits)
-  val upDatMMIO = io.upDatIn.bits.txnID(c.txnIdBits - 1)
+  val upRspSlice = CompactChiIdLayout.slice(io.upRspIn.bits.txnID, upstreamLocalBits, sliceBits)
+  val upDatSlice = CompactChiIdLayout.slice(io.upDatIn.bits.txnID, upstreamLocalBits, sliceBits)
+  val upstreamRspRouteValid = CompactChiIdLayout.cacheableValid(
+    io.upRspIn.bits.txnID, c.dbidBits, upstreamLocalBits, sliceBits)
+  val upstreamDatMmioValid = CompactChiIdLayout.mmioValid(io.upDatIn.bits.txnID, c.dbidBits)
+  val upstreamDatRouteValid = upstreamDatMmioValid ||
+    CompactChiIdLayout.cacheableValid(io.upDatIn.bits.txnID, c.dbidBits, upstreamLocalBits, sliceBits)
+  assert(!io.upRspIn.valid || upstreamRspRouteValid,
+    "upstream RSP DBID has an illegal namespace/prefix")
+  assert(!io.upDatIn.valid || upstreamDatRouteValid,
+    "upstream DAT DBID has an illegal namespace/prefix")
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
-    slice.io.upRspIn.valid := io.upRspIn.valid && upRspSlice === i.U
+    slice.io.upRspIn.valid := io.upRspIn.valid && upstreamRspRouteValid && upRspSlice === i.U
     slice.io.upRspIn.bits := io.upRspIn.bits
     slice.io.upRspIn.bits.txnID := io.upRspIn.bits.txnID(upstreamLocalBits - 1, 0)
-    slice.io.upDatIn.valid := io.upDatIn.valid && !upDatMMIO && upDatSlice === i.U
+    slice.io.upDatIn.valid := io.upDatIn.valid && !upstreamDatMmioValid && upstreamDatRouteValid && upDatSlice === i.U
     slice.io.upDatIn.bits := io.upDatIn.bits
     slice.io.upDatIn.bits.txnID := io.upDatIn.bits.txnID(upstreamLocalBits - 1, 0)
   }
-  io.upRspIn.ready := Mux1H(UIntToOH(upRspSlice, sliceCount),
-    slices.map(_.io.upRspIn.ready))
-  mmio.io.upDatIn.valid := io.upDatIn.valid && upDatMMIO
+  io.upRspIn.ready := Mux(upstreamRspRouteValid,
+    Mux1H(UIntToOH(upRspSlice, sliceCount), slices.map(_.io.upRspIn.ready)), true.B)
+  mmio.io.upDatIn.valid := io.upDatIn.valid && upstreamDatMmioValid
   mmio.io.upDatIn.bits := io.upDatIn.bits
-  io.upDatIn.ready := Mux(upDatMMIO, mmio.io.upDatIn.ready,
-    Mux1H(UIntToOH(upDatSlice, sliceCount), slices.map(_.io.upDatIn.ready)))
+  io.upDatIn.ready := Mux(upstreamDatRouteValid,
+    Mux(upstreamDatMmioValid, mmio.io.upDatIn.ready,
+      Mux1H(UIntToOH(upDatSlice, sliceCount), slices.map(_.io.upDatIn.ready))), true.B)
 
-  val downRspSlice = io.downRsp.bits.txnID(downstreamLocalBits + sliceBits - 1,
-    downstreamLocalBits)
-  val downDatSlice = io.downDat.bits.txnID(downstreamLocalBits + sliceBits - 1,
-    downstreamLocalBits)
-  val downRspMMIO = io.downRsp.bits.txnID(d.txnIdBits - 1)
-  val downDatMMIO = io.downDat.bits.txnID(d.txnIdBits - 1)
+  val downRspSlice = CompactChiIdLayout.slice(io.downRsp.bits.txnID, downstreamLocalBits, sliceBits)
+  val downDatSlice = CompactChiIdLayout.slice(io.downDat.bits.txnID, downstreamLocalBits, sliceBits)
+  val downstreamRspCacheValid = CompactChiIdLayout.cacheableValid(
+    io.downRsp.bits.txnID, d.txnIdBits, downstreamLocalBits, sliceBits)
+  val downstreamDatCacheValid = CompactChiIdLayout.cacheableValid(
+    io.downDat.bits.txnID, d.txnIdBits, downstreamLocalBits, sliceBits)
+  val downstreamRspMmioValid = CompactChiIdLayout.mmioValid(io.downRsp.bits.txnID, d.txnIdBits)
+  val downstreamDatMmioValid = CompactChiIdLayout.mmioValid(io.downDat.bits.txnID, d.txnIdBits)
   val isPCrdGrant = io.downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
+  val downstreamRspRouteValid = isPCrdGrant || downstreamRspCacheValid || downstreamRspMmioValid
+  val downstreamDatRouteValid = downstreamDatCacheValid || downstreamDatMmioValid
+  assert(!io.downRsp.valid || downstreamRspRouteValid,
+    "downstream RSP TxnID has an illegal namespace/prefix")
+  assert(!io.downDat.valid || downstreamDatRouteValid,
+    "downstream DAT TxnID has an illegal namespace/prefix")
+  val downRspMMIO = downstreamRspMmioValid
+  val downDatMMIO = downstreamDatMmioValid
   val credits = Module(new RetryOwnerCtl(d, p))
   credits.io.retry.valid := io.downRsp.fire && !downRspMMIO &&
     io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck
@@ -249,13 +274,13 @@ class L2Cache(
   credits.io.routed.ready := !(io.downRsp.valid && !isPCrdGrant) &&
     Mux1H(UIntToOH(creditSlice, sliceCount), slices.map(_.io.downRsp.ready))
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
-    slice.io.downRsp.valid := (io.downRsp.valid && !downRspMMIO && !isPCrdGrant && downRspSlice === i.U) ||
+    slice.io.downRsp.valid := (io.downRsp.valid && !downRspMMIO && !isPCrdGrant && downstreamRspCacheValid && downRspSlice === i.U) ||
       (dispatchCredit && creditSlice === i.U)
     slice.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.grant, io.downRsp.bits)
     slice.io.downRsp.bits.txnID := Mux(dispatchCredit,
       credits.io.routed.bits.owner(downstreamLocalBits - 1, 0),
       io.downRsp.bits.txnID(downstreamLocalBits - 1, 0))
-    slice.io.downDat.valid := io.downDat.valid && !downDatMMIO && downDatSlice === i.U
+    slice.io.downDat.valid := io.downDat.valid && !downDatMMIO && downstreamDatCacheValid && downDatSlice === i.U
     slice.io.downDat.bits := io.downDat.bits
     slice.io.downDat.bits.txnID := io.downDat.bits.txnID(downstreamLocalBits - 1, 0)
   }
@@ -265,9 +290,9 @@ class L2Cache(
   mmio.io.downDat.bits := io.downDat.bits
   io.downRsp.ready := Mux(isPCrdGrant, credits.io.grant.ready,
     Mux(downRspMMIO, mmio.io.downRsp.ready,
-      Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready))))
+      Mux(downstreamRspCacheValid, Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready)), true.B)))
   io.downDat.ready := Mux(downDatMMIO, mmio.io.downDat.ready,
-    Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)))
+    Mux(downstreamDatCacheValid, Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)), true.B))
 
   // Pure observation: never feed resource summaries into functional admission.
   val observedFields = io.resources.elements.keys.filter(_ != "ready")

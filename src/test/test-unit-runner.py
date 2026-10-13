@@ -22,6 +22,7 @@ class UnitRunnerTest(unittest.TestCase):
         self.assertIn("anserl2.L2CacheSpec", available["focused"])
         self.assertIn("anserl2.PrefetchConflictSpec", available["focused"])
         self.assertIn("anserl2.PrefetchArbitrationSpec", available["focused"])
+        self.assertIn("anserl2.CompactChiIdLayoutSpec", available["focused"])
         self.assertNotIn("anserl2.PrefetchArbitrationSpec", available["fast"])
         self.assertNotIn("anserl2.L2CacheSpec", available["fast"])
         self.assertNotIn("anserl2.PrefetchConflictSpec", available["fast"])

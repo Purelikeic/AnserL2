@@ -39,6 +39,10 @@ class CCHITXDAT(c: CompactChiParams, p: CacheParams) extends Module {
   val currentDataId = Mux(beat, secondDataId, firstDataId)
   val currentLane = Mux(beat, secondLane, firstLane)
 
+  if (ProtocolWidths.txnId > c.dbidBits) {
+    assert(!active || taskReg.task.txnID < (BigInt(1) << c.dbidBits).U,
+      "data response TxnID does not fit Compact CHI upstream DBID width")
+  }
   io.dat.valid := active
   io.dat.bits.txnID := taskReg.task.txnID
   io.dat.bits.srcID := io.l2NodeId

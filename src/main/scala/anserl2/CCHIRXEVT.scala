@@ -32,6 +32,10 @@ class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
 
   val supported = io.evt.bits.opcode === CompactChiOpcode.Evt.Evict ||
     io.evt.bits.opcode === CompactChiOpcode.Evt.WriteBackFull
+  if (c.txnIdBits > c.dbidBits) {
+    assert(!io.evt.valid || io.evt.bits.txnID < (BigInt(1) << c.dbidBits).U,
+      "EVT TxnID cannot be represented by the upstream response TxnID/DBID width")
+  }
   assert(!io.evt.valid || supported, "unsupported Compact CHI RXEVT opcode")
 
   io.task.valid := io.evt.valid

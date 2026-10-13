@@ -30,6 +30,10 @@ class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
   val rspErr = Mux(taskReg.denied, CompactChiRespErr.NDERR,
     Mux(taskReg.corrupt, CompactChiRespErr.DERR, CompactChiRespErr.NoError))
 
+  if (ProtocolWidths.txnId > c.dbidBits) {
+    assert(!active || taskReg.txnID < (BigInt(1) << c.dbidBits).U,
+      "response TxnID does not fit Compact CHI upstream DBID width")
+  }
   io.rsp.valid := active
   io.rsp.bits.txnID := taskReg.txnID
   io.rsp.bits.srcID := io.l2NodeId
