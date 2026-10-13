@@ -192,4 +192,51 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       trainCount shouldBe 1
     }
   }
+
+  it should "keep external prefetch ingress live with PBOP disabled" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
+    intercept[IllegalArgumentException] {
+      prefetch.PrefetchConfig(pbop = Some(prefetch.BOPParameters.vbop))
+    }
+    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+      prefetchConfig = prefetch.PrefetchConfig(pbop = None))).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(8.U)
+      dut.io.flush.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      dut.io.prefetchTraining.valid.expect(false.B)
+      dut.io.prefetchCompleted.valid.expect(false.B)
+      dut.io.prefetchIssued.valid.expect(false.B)
+      dut.io.prefetchDropped.valid.expect(false.B)
+      dut.io.prefetchTrainingDropped.expect(0.U)
+      dut.io.prefetchDelayedTrainingDropped.expect(false.B)
+
+      dut.io.prefetchTask.bits.address.poke("h000000000140".U)
+      dut.io.prefetchTask.bits.unique.poke(false.B)
+      dut.io.prefetchTask.bits.source.poke(prefetch.PrefetchSource.External.U)
+      dut.io.prefetchTask.bits.traceTag.poke(false.B)
+      dut.io.prefetchTask.valid.poke(true.B)
+      dut.io.prefetchTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.prefetchIssued.valid.expect(false.B)
+      dut.io.prefetchDropped.valid.expect(false.B)
+    }
+  }
 }

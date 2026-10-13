@@ -9,15 +9,16 @@ import scala.collection.mutable
 
 /** Test-only observations prove both producers contend at the real top seam. */
 private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParameters)
-  extends L2Cache(CompactChiParams(), ChiParams(), p, pbopParams = cfg) {
+  extends L2Cache(CompactChiParams(), ChiParams(), p,
+    prefetchConfig = prefetch.PrefetchConfig(pbop = Some(cfg))) {
   val arbitration = IO(new Bundle {
     val local = Output(Valid(new prefetch.PrefetchRequest(p)))
     val offer = Output(Valid(new PrefetchReq(p)))
     val ready = Output(Bool())
     val held = Output(Bool())
   })
-  arbitration.local.valid := bop.io.req.valid
-  arbitration.local.bits := bop.io.req.bits
+  arbitration.local.valid := pbopReq.valid
+  arbitration.local.bits := pbopReq.bits
   arbitration.offer.valid := pftArb.io.out.valid
   arbitration.offer.bits := pftArb.io.out.bits
   arbitration.ready := pftArb.io.out.ready

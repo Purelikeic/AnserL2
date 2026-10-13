@@ -20,7 +20,8 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
     // Small teacher tables shorten learning; the production configuration stays unchanged.
     val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
       scoreBits = 1, roundMax = 4, dQLatency = 1, offsetList = Seq(1))
-    test(new L2Cache(CompactChiParams(), ChiParams(), p, pbopParams = cfg))
+    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+      prefetchConfig = prefetch.PrefetchConfig(pbop = Some(cfg))))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
