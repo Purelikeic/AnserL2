@@ -92,8 +92,13 @@ first has been accepted: normal PBOP installation serves the buffered ReadShared
 while denied PBOP installation forces a new demand acquisition. Neither produces
 early demand training/data or prefetch feedback during the pause. DERR merge/late
 cases mark only the first Home DAT beat, check DERR on both upstream beats and
-retain independently expected stored bytes without an ECC error. Broader external
-contention and Retry/Snoop interleaving remain open.
+retain independently expected stored bytes without an ECC error.
+`PrefetchArbitrationSpec` is included in the focused selector and checks actual
+external/PBOP contention on a top harness with observation-only ports: external
+wins an unlocked selection, while a PBOP offer stalled by real Slice ingress
+retains its identity when external traffic arrives. Distinct source, Unique,
+TraceTag, downstream acquisitions/CompAcks, terminal feedback and resource drain
+are checked. Sustained contention and Retry/Snoop interleaving remain open.
 
 Current development aligns the prefetcher with CoupledL2: PBOP uses the physical
 37-candidate table with `badScore=1`, s3 demand training and terminal Stash feedback.

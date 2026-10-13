@@ -49,7 +49,7 @@ def selectors(all_suites):
         "anserl2.RequestArbSpec", "anserl2.CCHIRXREQSpec",
         "anserl2.prefetch.PBestOffsetPrefetchSpec",
     }
-    focused_names = fast_names | {"anserl2.PrefetchConflictSpec",
+    focused_names = fast_names | {"anserl2.PrefetchConflictSpec", "anserl2.PrefetchArbitrationSpec",
         "anserl2.L2CacheSpec", "anserl2.L2SliceSpec", "anserl2.EvictSpec",
         "anserl2.IndexedTreadleSpec",
     }
