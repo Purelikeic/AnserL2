@@ -87,8 +87,11 @@ This is bounded stream evidence; current full acceptance has not been rerun and
 global acceptance has not been published. `PrefetchConflictSpec` separately
 checks bounded same-address demand-first drop, PBOP-first ReadShared merge and
 merged NDERR recovery on the real top, with six-cycle DAT stalls and a twenty-cycle
-resource drain. Broader contention, late interleaving and error combinations
-remain open.
+resource drain. Two late-demand cases pause the second Home DAT beat after the
+first has been accepted: normal PBOP installation serves the buffered ReadShared,
+while denied PBOP installation forces a new demand acquisition. Neither produces
+early demand training/data or prefetch feedback during the pause. Broader external
+contention, Retry/Snoop interleaving and error combinations remain open.
 
 Current development aligns the prefetcher with CoupledL2: PBOP uses the physical
 37-candidate table with `badScore=1`, s3 demand training and terminal Stash feedback.

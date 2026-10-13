@@ -7,10 +7,11 @@ import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable
 
 class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  for (scenario <- Seq("drop", "merge", "denied-merge")) {
+  for (scenario <- Seq("drop", "merge", "denied-merge", "late", "denied-late")) {
   it should s"preserve PBOP and demand identities through bounded same-address $scenario" in {
-    val merging = scenario != "drop"
-    val denyMerge = scenario == "denied-merge"
+    val prefetchFirst = scenario != "drop"
+    val late = scenario.endsWith("late")
+    val denyPrefetch = scenario.startsWith("denied")
     val p = CacheParams(sets = 2, ways = 2, mshrCount = 2, wbbReserved = 2)
     // Small teacher tables shorten learning; the production configuration stays unchanged.
     val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
@@ -43,12 +44,15 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       val requestAddresses = mutable.Map.empty[BigInt, BigInt]
       val delivered = mutable.Map.empty[BigInt, Set[Int]].withDefaultValue(Set.empty)
       var releaseConflict = false
+      var releaseSecondConflict = !late
+      val returned = mutable.Map.empty[BigInt, Set[Int]].withDefaultValue(Set.empty)
+      var conflictTrainCount = 0
       var dropped = 0
       var issuedConflict = 0
       var feedbackConflict = 0
       var trainCount = 0
       var conflictAcquires = 0
-      var injectDenied = denyMerge
+      var injectDenied = denyPrefetch
       val acks = mutable.Queue.empty[BigInt]
       var stalledData: Option[Seq[BigInt]] = None
       var dataStallCycles = 0
@@ -63,7 +67,10 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dut.io.upRspIn.bits.traceTag.poke(true.B)
         }
         val ackFire = acks.nonEmpty && dut.io.upRspIn.ready.peek().litToBoolean
-        dut.io.downDat.valid.poke(returning.nonEmpty.B)
+        val offerReturn = returning.exists { case (_, address, beat) =>
+          address != conflict || beat == 0 || releaseSecondConflict
+        }
+        dut.io.downDat.valid.poke(offerReturn.B)
         returning.foreach { case (txn, address, beat) =>
           dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
           dut.io.downDat.bits.srcID.poke(8.U)
@@ -83,8 +90,12 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           if (address == conflict) conflictAcquires += 1
           pending.enqueue((dut.io.downReq.bits.txnID.peek().litValue, address))
         }
+        val returnFire = offerReturn && dut.io.downDat.ready.peek().litToBoolean
+        if (returnFire) returning.foreach { case (_, address, beat) =>
+          returned(address) = returned(address) + beat
+        }
         val mergedData = dut.io.upDat.valid.peek().litToBoolean &&
-          dut.io.upDat.bits.txnID.peek().litValue == 4 && merging
+          dut.io.upDat.bits.txnID.peek().litValue == 4 && prefetchFirst
         val holdData = mergedData && dataStallCycles < 6
         dut.io.upDat.ready.poke((!holdData).B)
         if (dut.io.upDat.valid.peek().litToBoolean) {
@@ -100,21 +111,22 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           val txn = dut.io.upDat.bits.txnID.peek().litValue
           val beat = dut.io.upDat.bits.dataID.peek().litValue.toInt
           delivered(txn) should not contain beat
-          val denied = denyMerge && txn == 4
+          val denied = denyPrefetch && !late && txn == 4
           dut.io.upDat.bits.data.expect((if (denied) BigInt(0) else bytes(requestAddresses(txn), beat)).U)
           dut.io.upDat.bits.respErr.expect((if (denied) CompactChiRespErr.NDERR else CompactChiRespErr.NoError))
-          dut.io.upDat.bits.traceTag.expect((merging && txn == 4).B)
+          dut.io.upDat.bits.traceTag.expect((prefetchFirst && txn == 4).B)
           dut.io.upDat.bits.tgtID.expect(0.U)
           delivered(txn) = delivered(txn) + beat
-          if (merging && txn == 4 && delivered(txn) == Set(0,1))
+          if (prefetchFirst && txn == 4 && delivered(txn) == Set(0,1))
             acks.enqueue(dut.io.upDat.bits.dbID.peek().litValue)
         }
         if (dut.io.prefetchTraining.valid.peek().litToBoolean) {
           trainCount += 1
-          if (merging && dut.io.prefetchTraining.bits.address.peek().litValue == conflict) {
+          if (prefetchFirst && dut.io.prefetchTraining.bits.address.peek().litValue == conflict) {
+            conflictTrainCount += 1
             dut.io.prefetchTraining.bits.source.expect(0.U)
-            val recovery = denyMerge && !injectDenied
-            dut.io.prefetchTraining.bits.traceTag.expect((!recovery).B)
+            val recovery = denyPrefetch && (late || !injectDenied)
+            dut.io.prefetchTraining.bits.traceTag.expect((late || !recovery).B)
             dut.io.prefetchTraining.bits.prefetched.expect((!recovery).B)
             if (recovery) dut.io.prefetchTraining.bits.hit.expect(false.B)
           }
@@ -135,11 +147,11 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
             dut.io.prefetchCompleted.bits.address.peek().litValue == conflict) {
           dut.io.prefetchCompleted.bits.prefetchSource.expect(prefetch.PrefetchSource.PBOP.U)
           dut.io.prefetchCompleted.bits.traceTag.expect(false.B)
-          dut.io.prefetchCompleted.bits.denied.expect(denyMerge.B)
+          dut.io.prefetchCompleted.bits.denied.expect(denyPrefetch.B)
           feedbackConflict += 1
         }
         val next = returning.flatMap { case (txn,address,beat) =>
-          if (!dut.io.downDat.ready.peek().litToBoolean) Some((txn,address,beat))
+          if (!returnFire) Some((txn,address,beat))
           else if (beat == 0) Some((txn,address,1)) else None
         }
         dut.clock.step()
@@ -151,16 +163,16 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
         }
       }
       def errorCode(address: BigInt): Int =
-        if (injectDenied && address == conflict) ChiRespErr.NDERR.litValue.toInt else 0
+        if (injectDenied && address == conflict && conflictAcquires == 1) ChiRespErr.NDERR.litValue.toInt else 0
       def request(address: BigInt, txn: Int): Unit = {
         requestAddresses(BigInt(txn)) = address
-        dut.io.req.bits.opcode.poke(if (merging && txn == 4) CompactChiOpcode.Req.ReadShared else CompactChiOpcode.Req.ReadOnce)
+        dut.io.req.bits.opcode.poke(if (prefetchFirst && txn == 4) CompactChiOpcode.Req.ReadShared else CompactChiOpcode.Req.ReadOnce)
         dut.io.req.bits.addr.poke(address.U)
         dut.io.req.bits.srcID.poke(0.U)
         dut.io.req.bits.tgtID.poke(1.U)
         dut.io.req.bits.txnID.poke(txn.U)
         dut.io.req.bits.size.poke(6.U)
-        dut.io.req.bits.traceTag.poke((merging && txn == 4).B)
+        dut.io.req.bits.traceTag.poke((prefetchFirst && txn == 4).B)
         dut.io.req.bits.excl.poke(false.B)
         dut.io.req.bits.wayValid.poke(false.B)
         dut.io.req.valid.poke(true.B)
@@ -183,14 +195,34 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       // Merge: PBOP owns D before ReadShared arrives; hold Home DAT until then.
       request(BigInt(0x1080),3)
       var wait = 0
-      if (merging) {
+      if (prefetchFirst) {
         while (conflictAcquires == 0 && wait < 60) { tick(); wait += 1 }
         conflictAcquires shouldBe 1
         issuedConflict shouldBe 1
       }
+      if (late) {
+        // The first accepted beat closes the MSHR merge window. Keep the
+        // second beat absent until the late demand has entered the buffer.
+        releaseConflict = true
+        wait = 0
+        while (returned(conflict) != Set(0) && wait < 60) { tick(); wait += 1 }
+        returned(conflict) shouldBe Set(0)
+        feedbackConflict shouldBe 0
+      }
       request(conflict,4)
+      if (late) {
+        for (_ <- 0 until 8) {
+          tick()
+          returned(conflict) shouldBe Set(0)
+          delivered(BigInt(4)) shouldBe empty
+          conflictTrainCount shouldBe 0
+          conflictAcquires shouldBe 1
+          feedbackConflict shouldBe 0
+        }
+        releaseSecondConflict = true
+      }
       wait = 0
-      if (!merging) {
+      if (!prefetchFirst) {
         while (dropped == 0 && wait < 60) { tick(); wait += 1 }
         dropped shouldBe 1
         issuedConflict shouldBe 0
@@ -199,17 +231,18 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       releaseConflict = true
       finish(3); finish(4)
       for (_ <- 0 until 30) tick()
-      conflictAcquires shouldBe 1 // demand merged into the original PBOP acquire
-      issuedConflict shouldBe (if (merging) 1 else 0)
-      feedbackConflict shouldBe (if (merging) 1 else 0)
-      dropped shouldBe (if (merging) 0 else 1)
-      trainCount shouldBe (if (denyMerge) 3 else 4)
-      dataStallCycles shouldBe (if (merging) 6 else 0)
+      conflictAcquires shouldBe (if (late && denyPrefetch) 2 else 1)
+      issuedConflict shouldBe (if (prefetchFirst) 1 else 0)
+      feedbackConflict shouldBe (if (prefetchFirst) 1 else 0)
+      dropped shouldBe (if (prefetchFirst) 0 else 1)
+      trainCount shouldBe (if (denyPrefetch && !late) 3 else 4)
+      if (late) conflictTrainCount shouldBe 1
+      dataStallCycles shouldBe (if (prefetchFirst) 6 else 0)
       stalledData shouldBe empty
       acks shouldBe empty
       pending shouldBe empty
       returning shouldBe empty
-      if (denyMerge) {
+      if (denyPrefetch && !late) {
         // Denied merged refill must not leave an installed hit at this address.
         injectDenied = false
         request(conflict,5); finish(5)
@@ -225,8 +258,8 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dut.io.resources.serializers, dut.io.resources.controllers, dut.io.resources.retryOwners,
           dut.io.resources.credits).foreach(_.expect(0.U))
       }
-      issuedConflict shouldBe (if (merging) 1 else 0)
-      feedbackConflict shouldBe (if (merging) 1 else 0)
+      issuedConflict shouldBe (if (prefetchFirst) 1 else 0)
+      feedbackConflict shouldBe (if (prefetchFirst) 1 else 0)
     }
   }
   }
