@@ -5,6 +5,15 @@ SEEDS ?= 42 7 12345 17 9999
 TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/tltest.ini
 export TLTEST_INI
 
+# Chisel's cached default firtool is x86_64 on Apple Silicon. Preserve explicit
+# user overrides; select the known native version when it is installed locally.
+ifeq ($(shell uname -sm),Darwin arm64)
+ifneq ($(wildcard $(HOME)/Library/Caches/org.chipsalliance.llvm-firtool/1.149.0/bin/firtool),)
+CHISEL_FIRTOOL_PATH ?= $(HOME)/Library/Caches/org.chipsalliance.llvm-firtool/1.149.0/bin
+export CHISEL_FIRTOOL_PATH
+endif
+endif
+
 .PHONY: compile unit unit-fast unit-focused test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test
 
 compile:

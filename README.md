@@ -17,8 +17,11 @@ under `build/`, which is ignored by Git.
 
 Chisel 6.7.0 requests firtool 1.62.1 by default. The cached macOS binary for that
 version is x86_64; it cannot start on an arm64 host without x86 emulation. If a
-native firtool is installed, select its **bin directory** explicitly. For example,
-with the native 1.149.0 binary available in the macOS Chisel cache:
+native firtool is installed, select its **bin directory** explicitly. The Makefile
+selects cached native 1.149.0 automatically on macOS arm64 when present; an explicit
+`CHISEL_FIRTOOL_PATH` environment variable or Make override takes priority. Direct
+Mill commands still require the environment setting. For example, with the native
+1.149.0 binary available in the macOS Chisel cache:
 
 ```sh
 export CHISEL_FIRTOOL_PATH="$HOME/Library/Caches/org.chipsalliance.llvm-firtool/1.149.0/bin"
@@ -52,8 +55,18 @@ For ordinary feedback, use the independent `make unit-fast` and
 `make unit-focused` scopes; they write `unit-fast-acceptance.json` and
 `unit-focused-acceptance.json` without overwriting the full artifact. Both record
 selector, suites, source/runner digests, test count and unchanged flags.
-`unit-focused` includes the real L2CacheSpec seam. The slow ReplacementPackageSpec
-and complete L2CacheSpec remain final-gate tests rather than per-edit feedback.
+`unit-focused` includes the real L2CacheSpec seam. Discovery retains both top
+suites: ordinary `make unit` excludes them, focused includes L2CacheSpec, and
+`make test` includes L2CacheSpec plus L2CacheRandomSpec.
+
+The large Treadle top/Slice tests use `IndexedTreadle`, a test-only initialization
+hook for ChiselTest 6.0.0's bundled scheduler. It preserves every ordered assigner
+and uses a Vector rather than indexed List traversal. The stock evaluator,
+register/memory behavior, test cycles and assertions remain unchanged; no jar or
+local dependency cache is patched. IndexedTreadleSpec compares both schedules on
+combinational evaluation, registers and synchronous memory. The slow
+ReplacementPackageSpec and complete L2CacheSpec remain final-gate tests rather
+than per-edit feedback.
 `make test` runs the entire Mill test target, including both top-level transaction
 suites, under the same exclusive verification lock. Treadle top tests are
 intentionally small but can be slow.
