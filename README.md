@@ -83,8 +83,9 @@ logs, source/tester/runner/configuration/SV/binary digests and trace evidence in
 `build/pbop-stream-acceptance.json`. Every run uses a fresh trace directory.
 It requires actual PBOP learning, completed issues, page-crossing suppression,
 delayed-training drops, independent storage versions and resource drain.
-This is bounded stream evidence; current full acceptance has not been rerun and
-global acceptance has not been published. `PrefetchConflictSpec` separately
+This records bounded stream evidence. The complete module/Slice unit result
+belongs to the frozen integration stage below; global acceptance remains unpublished.
+`PrefetchConflictSpec` separately
 checks bounded same-address demand-first drop, PBOP-first ReadShared merge and
 merged NDERR recovery on the real top, with six-cycle DAT stalls and a twenty-cycle
 resource drain. Two late-demand cases pause the second Home DAT beat after the
@@ -106,7 +107,11 @@ The integration acceptance freezes source/tester/runner/configuration and runs
 focused, foundation, PBOP stream, existing native/topology matrix and one complete
 module/Slice unit gate. External arbitration stops at the two cases above;
 arbitrary Snoop/CMO/victim/Retry combinations belong to later random coherence
-validation. Global acceptance remains guarded and VBOP/TLB stays deferred.
+validation. The frozen stage passed as [PBOP integration acceptance](PBOPAcceptance.md):
+focused 134/134, foundation 22/22, six native profiles at five seeds each, five
+matrix cases, the production PBOP stream and one complete module/Slice unit gate
+at 208/208. Directed PBOP case expansion stops here; actual defects receive minimal
+regressions. Global acceptance remains guarded and VBOP/TLB stays deferred.
 
 Current development aligns the prefetcher with CoupledL2: PBOP uses the physical
 37-candidate table with `badScore=1`, s3 demand training and terminal Stash feedback.
