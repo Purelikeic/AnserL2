@@ -14,7 +14,7 @@ BUILD = ROOT / "build"
 TARGETS = ["compactchi-memory-test", "compactchi-home-memory-test",
            "compactchi-config-test", "compactchi-board-test", "compactchi-sequencer-test",
            "compactchi-trace-test", "compactchi-requester-test", "compactchi-eb-home-test",
-           "compactchi-lower-snoop-test", "compactchi-victim-test", "compactchi-node-test", "compactchi-node-fuzzer-test", "compactchi-resource-test", "compactchi-directory-test", "compactchi-datastorage-test", "compactchi-forward-node-test", "compactchi-cmo-forward-test", "compactchi-transition-test", "compactchi-transport-test", "compactchi-residency-test", "compactchi-forward-multi-test", "compactchi-prefetch-checker-test", "compactchi-random-actions-checker-test"]
+           "compactchi-lower-snoop-test", "compactchi-victim-test", "compactchi-node-test", "compactchi-node-fuzzer-test", "compactchi-resource-test", "compactchi-directory-test", "compactchi-datastorage-test", "compactchi-forward-node-test", "compactchi-cmo-forward-test", "compactchi-transition-test", "compactchi-transport-test", "compactchi-residency-test", "compactchi-forward-multi-test", "compactchi-prefetch-checker-test", "compactchi-random-actions-checker-test", "compactchi-action-replay-test"]
 
 
 def tester_digest():

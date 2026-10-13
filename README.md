@@ -81,6 +81,12 @@ or pass a command-line `TLTEST_INI`). It checks seeded legal action segments,
 independent data/transport/storage and final resource drain, recording separate
 `build/random-actions-acceptance.json`. This remains a limited serialized profile;
 PBOP directed development stays closed and the global guard stays disabled.
+For complete mixed-action diagnostics, run
+`python3 l2-test/main/CompactCHI/replay-actions.py EXE SOURCE_RUN NEW_OUTPUT`.
+It preserves accepted intent, seed and configuration in a versioned replay file,
+runs the native/independent checkers and records diagnostic evidence. It replays
+logical actions rather than forcing original cycles; optional `data-error` is
+validation-only. Old read replay remains available.
 `make pbop-stream-test` reproduces the fixed seed42, 1536-line first-access ReadOnce
 stream using [the repository fixture](src/test/config/pbop-stream.ini). It builds
 current SV/native code, requires fresh tester foundation evidence, runs the
