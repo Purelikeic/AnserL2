@@ -10,7 +10,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val c = CompactChiParams()
     val d = ChiParams()
-    test(new L2Cache(c, d, p)) { dut =>
+    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)
       dut.io.flush.poke(false.B)
@@ -79,7 +79,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val d = ChiParams()
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, wbbReserved = 2)
-    test(new L2Cache(c, d, p)) { dut =>
+    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
       dut.io.evt.valid.poke(false.B)

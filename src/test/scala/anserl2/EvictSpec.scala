@@ -5,7 +5,7 @@ import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-class EvictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+class EvictSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   it should "finish at Evict with no Directory client and unchanged resident data" in {
     val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
     val address = BigInt("1000", 16)

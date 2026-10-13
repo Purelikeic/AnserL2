@@ -5,7 +5,7 @@ import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-class L2SliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+class L2SliceSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   it should "route an upstream request through buffering, arbitration, and directory" in {
     val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
