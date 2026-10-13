@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "preserve full DAT opcodes and mask invalid copyback data" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     val d = ChiParams()
     test(new CHITXDAT(d, p)) { dut =>
       dut.io.l2NodeId.poke(5.U)
@@ -52,7 +52,7 @@ class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
   it should "serialize downstream data with stable backpressure behavior" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val d = ChiParams()
     test(new CHITXDAT(d, p)) { dut =>
       dut.io.l2NodeId.poke(5.U)

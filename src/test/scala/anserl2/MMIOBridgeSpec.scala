@@ -9,7 +9,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "cover every MMIO read size and separated completion errors" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -80,7 +80,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "write the addressed upper beat and retain combined completion errors" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -150,7 +150,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "join write completion with DBID and data in every legal arrival order" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -242,7 +242,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "forward ReadNoSnp and return Compact CHI data" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)
@@ -289,7 +289,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "complete a WriteNoSnp transaction" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)
@@ -361,7 +361,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "pass write byte enables through to the downstream data" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)
@@ -417,7 +417,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "complete the split DBIDResp variant and forward the write error" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)

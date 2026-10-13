@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "route a miss and its data response through the selected Slice" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val c = CompactChiParams()
     val d = ChiParams()
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
@@ -77,7 +77,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "train PBOP at s3 and leave it disabled until independent offset learning succeeds" in {
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32,
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, wbbReserved = 2)
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)

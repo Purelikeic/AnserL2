@@ -18,18 +18,37 @@ class CacheAddressProbe(p: CacheParams) extends Module {
 }
 
 class CacheAddressSpec extends AnyFlatSpec with ChiselScalatestTester {
-  it should "preserve every local set and restore PA 7:6 for all four slices" in {
-    val p = CacheParams()
-    test(new CacheAddressProbe(p)) { dut =>
-      for (slice <- 0 until 4; set <- 0 until 128; offset <- Seq(0, 32, 63)) {
-        val tag = BigInt("12345", 16)
-        val address = (tag << 15) | (BigInt(set) << 8) | (BigInt(slice) << 6) | offset
-        dut.io.address.poke(address.U)
-        dut.io.slice.poke(slice.U)
-        dut.io.set.expect(set.U)
-        dut.io.tag.expect(tag.U)
-        dut.io.restored.expect(address.U)
+  it should "preserve CPL2 address layout for the default and four-way geometries" in {
+    val geometries = Seq(
+      (CacheParams(), 512),
+      (CacheParams(capacityBytes = 1024 * 1024, ways = 4), 1024),
+      (CacheParams(capacityBytes = 512 * 1024, ways = 8), 256),
+      (CacheParams(capacityBytes = 512 * 1024, ways = 4), 512)
+    )
+    for ((p, expectedSets) <- geometries) {
+      assert(p.sets == expectedSets)
+      test(new CacheAddressProbe(p)) { dut =>
+        for (slice <- 0 until p.sliceCount; set <- 0 until p.sets; offset <- Seq(0, 32, 63)) {
+          val tag = BigInt("12345", 16)
+          val address = (tag << (p.setBits + p.sliceBits + p.lineOffsetBits)) |
+            (BigInt(set) << (p.sliceBits + p.lineOffsetBits)) |
+            (BigInt(slice) << p.lineOffsetBits) | offset
+          dut.io.address.poke(address.U)
+          dut.io.slice.poke(slice.U)
+          dut.io.set.expect(set.U)
+          dut.io.tag.expect(tag.U)
+          dut.io.restored.expect(address.U)
+        }
       }
+    }
+  }
+
+  it should "reject non-integral and non-power-of-two derived geometries" in {
+    intercept[IllegalArgumentException] {
+      CacheParams(capacityBytes = 1000, ways = 8)
+    }
+    intercept[IllegalArgumentException] {
+      CacheParams(capacityBytes = 3 * 4 * 8 * 64, ways = 8)
     }
   }
 }

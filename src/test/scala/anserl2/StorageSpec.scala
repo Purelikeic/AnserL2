@@ -9,7 +9,7 @@ class DataStorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
   behavior of "DataStorage"
 
   it should "write a line and return it after the MCP2 read latency" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 8, beatBytes = 4)
+    val p = CacheParams(capacityBytes = 256, ways = 2, lineBytes = 8, beatBytes = 4)
     test(new DataStorage(p)) { dut =>
       dut.io.observeSet.poke(1.U)
       dut.io.observeWay.poke(0.U)
@@ -49,7 +49,7 @@ class BufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "RefillBuffer"
 
   it should "accept beats in either order and return a complete line" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RefillBuffer(p)) { dut =>
       dut.io.read.valid.poke(false.B)
       dut.io.w.valid.poke(true.B)
@@ -74,7 +74,7 @@ class BufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "apply nested writes before RX data and victim writes" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2, wbbReserved = 2)
+    val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2, wbbReserved = 2)
     test(new WriteBackBuffer(p)) { dut =>
       dut.io.read.valid.poke(false.B)
       dut.io.wRxDat.valid.poke(false.B)
@@ -102,7 +102,7 @@ class BufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "write independent entries in one cycle" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2, wbbReserved = 2)
+    val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2, wbbReserved = 2)
     test(new WriteBackBuffer(p)) { dut =>
       dut.io.read.valid.poke(false.B)
       dut.io.wNested.valid.poke(false.B)

@@ -37,7 +37,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "reserve feedback capacity for prefetch tasks without blocking ordinary demand" in {
-    val p = CacheParams(sets = 4, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(4)
@@ -58,7 +58,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "choose EVT over SNP and REQ" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)
@@ -92,7 +92,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "allow EVT to proceed while only REQ is capacity blocked" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)
@@ -110,7 +110,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "insert MCP2 spacing for demands while admitting light prefetches to different sets" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(5)
@@ -135,7 +135,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "hold same-set admission until the earlier directory snapshot reaches s3" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)
@@ -153,7 +153,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "recheck a held ordinary Snoop against newly reserved victim ownership" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)
@@ -176,7 +176,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "snapshot current nested ownership only when the pipeline accepts it" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)
@@ -201,7 +201,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "let a response-only event bypass an unrelated blocked data task" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)
@@ -218,7 +218,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "bypass an event blocked by its destination before choosing priority" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)
@@ -235,7 +235,7 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "accept an MSHR replay before a same-cycle ordinary request" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
       init(dut, p)
       dut.clock.step(3)

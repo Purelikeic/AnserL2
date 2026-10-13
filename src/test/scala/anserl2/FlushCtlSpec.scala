@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class FlushCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "drain a promised line through deassert and restart after reassert" in {
-    val p = CacheParams(sets = 2, ways = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new FlushCtl(p)) { dut =>
       dut.io.flush.poke(true.B)
       dut.io.task.ready.poke(false.B)
@@ -36,7 +36,7 @@ class FlushCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "scan every set and way exactly once" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new FlushCtl(p)) { dut =>
       dut.io.flush.poke(true.B)
       dut.io.task.ready.poke(true.B)
@@ -60,7 +60,7 @@ class FlushCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "hold the Flush task while a downstream Snoop is in flight" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new FlushCtl(p)) { dut =>
       dut.io.flush.poke(true.B)
       dut.io.task.ready.poke(true.B)

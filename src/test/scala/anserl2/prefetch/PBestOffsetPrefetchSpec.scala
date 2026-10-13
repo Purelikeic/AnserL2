@@ -17,7 +17,7 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
 
   for (direction <- Seq(-1, 1)) {
   it should s"match independent physical teacher decisions and retained request metadata ($direction)" in {
-    val p = CacheParams(sets = 4, ways = 2, addrBits = 24)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, addrBits = 24)
     val cfg = BOPParameters(virtualTrain = false, rrTableEntries = 16, rrTagBits = 8,
       scoreBits = 3, roundMax = 8, badScore = 2, dQEntries = 8, dQLatency = 2,
       dQMaxLatency = 16, offsetList = Seq(-2, 2))

@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class CHITXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "arbitrate reserved pipeline requests before MSHRs and throttle at the queue watermark" in {
-    val p = CacheParams(sets = 4, ways = 2, mshrCount = 4)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 4)
     test(new CHITXREQ(ChiParams(), p)) { dut =>
       for (i <- 0 until 5) dut.io.pipeStatusVec(i).valid.poke(false.B)
       dut.io.sliceId.poke(0.U)
@@ -52,7 +52,7 @@ class CHITXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "encode task address and request context" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val d = ChiParams()
     test(new CHITXREQ(d, p)) { dut =>
       dut.io.pipeTask.valid.poke(false.B)

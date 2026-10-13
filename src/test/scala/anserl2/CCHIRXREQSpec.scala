@@ -15,7 +15,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "map a supported request and preserve its transaction context" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val c = CompactChiParams()
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)
@@ -44,7 +44,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "give an upstream request priority over a local prefetch" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val c = CompactChiParams()
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)
@@ -61,7 +61,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "turn a prefetch into a local Stash request when the request port is idle" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val c = CompactChiParams()
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)

@@ -25,7 +25,7 @@ class ReplacementProbe extends Module {
 }
 
 class VictimPolicyProbe extends Module {
-  private val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+  private val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
   val io = IO(new Bundle {
     val state = Input(CacheState())
     val request = Input(UInt(4.W))

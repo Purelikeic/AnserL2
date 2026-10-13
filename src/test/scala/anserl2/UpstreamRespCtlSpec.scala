@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "reuse a released DBID atomically with allocation winning" in {
     val c = CompactChiParams()
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new UpstreamRespCtl(c, p)) { dut =>
       dut.io.rspIn.valid.poke(true.B)
       dut.io.rspIn.bits.opcode.poke(InternalOpcode.MakeUnique)
@@ -49,7 +49,7 @@ class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   }
 
   it should "retain a stalled DAT selection and DBID across other context releases" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new UpstreamRespCtl(CompactChiParams(), p)) { dut =>
       dut.io.compAck.valid.poke(false.B)
       dut.io.rspIn.valid.poke(true.B)
@@ -92,7 +92,7 @@ class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   it should "allocate a response DBID and retire it on CompAck" in {
     val c = CompactChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new UpstreamRespCtl(c, p)) { dut =>
       dut.io.rspIn.valid.poke(true.B)
       dut.io.rspIn.bits.opcode.poke(InternalOpcode.ReadShared)
@@ -120,7 +120,7 @@ class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   it should "preserve a WriteBackFull DBID owned by WriteBackCtl" in {
     val c = CompactChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new UpstreamRespCtl(c, p)) { dut =>
       dut.io.rspIn.valid.poke(true.B)
       dut.io.rspIn.bits.opcode.poke(InternalOpcode.WriteBackFull)
@@ -138,7 +138,7 @@ class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   it should "pass a non-acknowledged Evict without consuming context" in {
     val c = CompactChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new UpstreamRespCtl(c, p)) { dut =>
       dut.io.rspIn.valid.poke(true.B)
       dut.io.rspIn.bits.opcode.poke(InternalOpcode.Evict)

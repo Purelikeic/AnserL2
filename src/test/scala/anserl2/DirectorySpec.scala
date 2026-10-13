@@ -36,7 +36,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "observe current tag and client storage without reserving the functional read port" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
       for (set <- 0 until p.sets; way <- 0 until p.ways) {
@@ -97,7 +97,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "reuse the reserved victim way for final installation" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
       for (way <- 0 until 2) {
@@ -136,7 +136,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "reserve the directory read port for s3 replacement updates only on eligible accesses" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
       dut.io.metaWReq.valid.poke(true.B)
@@ -173,7 +173,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "report a hit only for a valid directory state" in {
-    val p = CacheParams(sets = 4, ways = 4, lineBytes = 8, beatBytes = 4)
+    val p = CacheParams(capacityBytes = 512, ways = 4, lineBytes = 8, beatBytes = 4)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
       dut.io.metaWReq.valid.poke(true.B)
@@ -204,7 +204,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "align back-to-back reads with their individual s3 results" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
       for (set <- 0 until 2) {
@@ -244,7 +244,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "apply package updates at s3 while excluding reserved replays and counting retry misses" in {
-    val p = CacheParams(sets = 128, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 65536, ways = 2, mshrCount = 2)
     test(new DirectoryPolicyProbe(p)) { dut =>
       clearInputs(dut, p)
       dut.policy.set.poke(0.U)
@@ -300,7 +300,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "classify Compact demand Stash and first-use or reused EVT accesses" in {
-    val p = CacheParams(sets = 128, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 65536, ways = 2, mshrCount = 2)
     test(new DirectoryPolicyProbe(p)) { dut =>
       clearInputs(dut, p)
       for (set <- Seq(0, 71)) {
@@ -363,7 +363,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "exclude occupied and masked ways even when an excluded way is invalid" in {
-    val p = CacheParams(sets = 2, ways = 4, mshrCount = 4)
+    val p = CacheParams(capacityBytes = 2048, ways = 4, mshrCount = 4)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
       // Only way 2 is valid; invalid ways 0/1 are masked/occupied, way 3 is masked.
@@ -391,7 +391,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "retry a refill when every allowed way is held by an MSHR" in {
-    val p = CacheParams(sets = 2, ways = 4, lineBytes = 8, beatBytes = 4, mshrCount = 4)
+    val p = CacheParams(capacityBytes = 256, ways = 4, lineBytes = 8, beatBytes = 4, mshrCount = 4)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
       for (way <- 0 until p.ways) {

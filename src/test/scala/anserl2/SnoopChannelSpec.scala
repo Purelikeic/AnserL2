@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "decode a downstream Snoop into an internal task" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val d = ChiParams()
     test(new CHIRXSNP(d, p)) { dut =>
       dut.io.snp.valid.poke(true.B)
@@ -36,7 +36,7 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   it should "hold a Snoop for a line pending WriteBackFull drain" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val d = ChiParams()
     test(new CHIRXSNP(d, p)) { dut =>
       val lineAddr = BigInt("12345678000", 16)
@@ -73,7 +73,7 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   it should "nest against a dirty victim and hold its snapshot under backpressure" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new CHIRXSNP(ChiParams(), p)) { dut =>
       dut.io.snp.valid.poke(false.B)
       dut.io.task.ready.poke(false.B)
@@ -143,7 +143,7 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   it should "encode an Issue E.b Snoop response" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val d = ChiParams()
     test(new CHITXRSP(d, p)) { dut =>
       dut.io.l2NodeId.poke(4.U)

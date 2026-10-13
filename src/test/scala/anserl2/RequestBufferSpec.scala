@@ -36,7 +36,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   for ((opcode, granted) <- Seq((InternalOpcode.ReadUnique, false),
     (InternalOpcode.MakeUnique, false), (InternalOpcode.ReadShared, true))) {
     it should s"buffer an incompatible or late prefetch merge ${opcode.litValue}/$granted" in {
-      val p = CacheParams(sets = 4, ways = 2, mshrCount = 2)
+      val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
       test(new RequestBuffer(p)) { dut =>
         init(dut, p)
         driveRead(dut, p)
@@ -64,7 +64,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   }
 
   it should "retain a duplicate local prefetch that already owns terminal feedback" in {
-    val p = CacheParams(sets = 4, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
       init(dut, p)
       driveRead(dut, p)
@@ -93,7 +93,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   }
 
   it should "flow a conflict-free request directly when the output is ready" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
       init(dut, p)
       driveRead(dut, p)
@@ -107,7 +107,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   }
 
   it should "buffer a request when the downstream is not ready" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
       init(dut, p)
       driveRead(dut, p)
@@ -129,7 +129,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   }
 
   it should "merge an ordinary read into a matching prefetch MSHR" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
       init(dut, p)
       dut.io.mshrInfo(0).valid.poke(true.B)

@@ -4,27 +4,36 @@ import chisel3._
 import chisel3.util.{Cat, log2Ceil}
 
 final case class CacheParams(
-  sets: Int = 128,
-  ways: Int = 4,
+  capacityBytes: Int = 1024 * 1024,
+  ways: Int = 8,
   lineBytes: Int = 64,
   beatBytes: Int = 32,
+  // Per-slice MSHR-owned refill/release data and downstream TXREQ capacity.
   mshrCount: Int = 16,
+  // Compact CHI WBF/Snoop receive reservations; kept separate from MSHR slots.
   wbbReserved: Int = 8,
   addrBits: Int = 48
 ) {
-  require(sets > 0 && (sets & (sets - 1)) == 0, "sets must be a power of two")
+  val sliceCount: Int = 4
+  require(capacityBytes > 0, "capacityBytes must be positive")
   require(ways > 0 && (ways & (ways - 1)) == 0, "ways must be a power of two")
   require(lineBytes > 0 && (lineBytes & (lineBytes - 1)) == 0, "lineBytes must be a power of two")
   require(beatBytes > 0 && lineBytes % beatBytes == 0, "beatBytes must divide lineBytes")
   require(mshrCount > 0 && wbbReserved >= 0, "buffer sizes must be positive")
+  require(capacityBytes % (sliceCount * ways * lineBytes) == 0,
+    "capacityBytes must divide evenly across slices, ways, and lines")
+  val sets: Int = capacityBytes / (sliceCount * ways * lineBytes)
+  require(sets > 0 && (sets & (sets - 1)) == 0, "derived sets must be a power of two")
   val setBits: Int = log2Ceil(sets)
   val wayBits: Int = math.max(1, log2Ceil(ways))
   val lineOffsetBits: Int = log2Ceil(lineBytes)
   val beatBits: Int = log2Ceil(beatBytes)
   val beatCount: Int = lineBytes / beatBytes
-  val sliceBits: Int = 2
+  val sliceBits: Int = log2Ceil(sliceCount)
   val tagBits: Int = addrBits - lineOffsetBits - sliceBits - setBits
   val mshrBits: Int = math.max(1, log2Ceil(mshrCount))
+  // IDs [0, mshrCount) are MSHR data slots; the upper reservation range is
+  // shared by Compact CHI WBF and reverse-Snoop receive contexts.
   val wbbEntries: Int = mshrCount + wbbReserved
   val wbbBits: Int = math.max(1, log2Ceil(math.max(1, wbbEntries)))
   val dataBits: Int = beatBytes * 8

@@ -88,7 +88,7 @@ class SnoopTableSpec extends AnyFlatSpec with ChiselScalatestTester {
 
 class SnoopIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester {
   it should "use every Snoop row for MainPipe response, DCT, and final directory state" in {
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MainPipe(p)) { dut =>
       dut.io.taskFromArb_s2.valid.poke(false.B)
       dut.io.dirResp_s3.valid.poke(false.B)

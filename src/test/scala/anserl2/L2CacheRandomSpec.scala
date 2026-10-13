@@ -26,7 +26,7 @@ class L2CacheRandomSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     val rnd = new Random(42)
     val c = CompactChiParams()
     val d = ChiParams()
-    val p = CacheParams(sets = 2, ways = 2, lineBytes = 64, beatBytes = 32,
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, wbbReserved = 2)
 
     test(new L2Cache(c, d, p)).withAnnotations(Seq(TreadleBackendAnnotation)) { dut =>

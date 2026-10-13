@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class EvictSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   it should "finish at Evict with no Directory client and unchanged resident data" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     val address = BigInt("1000", 16)
     val payload = Seq(BigInt("123456789abcdef", 16), BigInt("fedcba987654321", 16))
     test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>

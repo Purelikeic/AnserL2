@@ -45,7 +45,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "train exactly once at the s3 demand boundary with the original address and source" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.ReadUnique, hit = false)
@@ -74,7 +74,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "train a merged demand once while ignoring ordinary replays" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.ReadShared, hit = true)
@@ -100,7 +100,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "snapshot merged training when refill retry cancels installation" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       val task = dut.io.taskFromArb_s2.bits
@@ -149,7 +149,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "retain local Stash terminal feedback and arbitrate competing completions" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.prefetchResp.ready.poke(false.B)
@@ -188,7 +188,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "report denied Stash once without installing data or metadata" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.StashShared, hit = false)
@@ -218,7 +218,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "retain dirty responsibility when a local ReadShared gets a clean copy" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.ReadShared, hit = true)
@@ -229,7 +229,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "allocate a MakeUnique tag without accessing old target data" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -253,7 +253,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "install a dirty hit upgrade from granted data" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -275,7 +275,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "retain captured victim data when an older response stalls s5" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.cchiTXRSPTask.ready.poke(false.B)
@@ -314,7 +314,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "retain the first victim request through the reserved downstream queue entrance" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.chiTXREQTask.ready.poke(false.B)
@@ -347,7 +347,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "preserve the existing client alias on a ReadOnce probe replay" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.ReadOnce, hit = true)
@@ -362,7 +362,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "source refill data error only from the new refill transaction" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -390,7 +390,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "replace an old cached error when probe replay uses fresh WBB data" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -416,7 +416,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "commit dirty client metadata on Once and Query probe replays" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       for (opcode <- Seq(DownstreamSnoopOpcode.SnpOnce, DownstreamSnoopOpcode.SnpQuery)) {
@@ -441,7 +441,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "drop NDERR writeback data while completing the reservation drain" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -460,7 +460,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "route internal Flush for every coherence state without external completions" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       for (state <- Seq(CacheState.I, CacheState.SC, CacheState.UC, CacheState.UD)) {
@@ -498,7 +498,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "retain every completion when s3 s4 and s5 claim the single port together" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 4)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 4)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.cchiTXRSPTask.ready.poke(false.B)
@@ -550,7 +550,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "retire an s4 completion without waiting for an unrelated stalled s5 response" in {
-    val p = CacheParams(sets = 2, ways = 2, mshrCount = 4)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 4)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.cchiTXDATTask.ready.poke(false.B)
@@ -582,7 +582,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "allocate an MSHR for a miss" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.ReadShared, hit = false)
@@ -593,7 +593,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "start a DataStorage read for a local read hit" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.ReadShared, hit = true)
@@ -603,7 +603,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "probe L1D before serving a read when the client owns the line" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.ReadShared, hit = true)
@@ -615,7 +615,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "return DataStorage data after the s5 delay" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.dsRdata_s5.data(0).poke("h1111".U)
@@ -632,7 +632,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "install refill data and emit the replayed CompData" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -655,7 +655,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "propagate NDERR without installing refill data" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -676,7 +676,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "complete Stash refill without returning CompData" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -696,7 +696,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "complete MakeUnique replay with Comp and no data" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -716,7 +716,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "block refill installation while a clean victim is unreleased" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -736,7 +736,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "capture a dirty victim into WriteBackBuffer" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -765,7 +765,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "allocate a probe MSHR when a downstream Snoop sees an L1D client" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -785,7 +785,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "emit Home and DCT data for a forwarded Snoop" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -831,7 +831,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "complete a replayed CMO and invalidate its directory entry" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -858,7 +858,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "drain WriteBackFull data into DataStorage" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -884,7 +884,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "emit a local completion for Evict" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.Evict, hit = false)
@@ -895,7 +895,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "clear the Evict client while preserving resident metadata under response stalls" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.Evict, hit = true)
@@ -945,7 +945,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "avoid Evict metadata writes for misses and non-EVT or replay tasks" in {
-    val p = CacheParams(sets = 4, ways = 2)
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       drive(dut, InternalOpcode.Evict, hit = false)
@@ -964,7 +964,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "keep dirty CMO copyback separate from CompCMO completion under stalls" in {
-    val p = CacheParams(sets = 4, ways = 2, mshrCount = 4)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 4)
     for ((opcode, retainsData) <- Seq((InternalOpcode.CleanShared, true),
       (InternalOpcode.CleanInvalid, false))) {
       test(new MainPipe(p)) { dut =>
@@ -1028,7 +1028,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
-  it should "send only CopyBackWrData for a victim release replay" in {    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+  it should "send only CopyBackWrData for a victim release replay" in {    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -1070,7 +1070,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "write Snoop-returned WriteBackBuffer data into DataStorage" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -1116,7 +1116,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "copy Snoop pool data into its MSHR destination without another response" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.nestedwbDataValid.poke(true.B)
@@ -1151,7 +1151,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "consume a victim snapshot for a nested Snoop without touching DataStorage" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.taskFromArb_s2.valid.poke(true.B)
@@ -1180,7 +1180,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "hold an upstream response through two not-ready cycles" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.cchiTXRSPTask.ready.poke(false.B)
@@ -1208,7 +1208,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "hold an s5 response for eight stalled cycles and fire exactly once" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.cchiTXRSPTask.ready.poke(false.B)
@@ -1232,7 +1232,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "capture DataStorage data and error once during an s5 stall" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.cchiTXDATTask.ready.poke(false.B)
@@ -1265,7 +1265,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "hold a replayed CompData through two not-ready cycles" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.cchiTXDATTask.ready.poke(false.B)
@@ -1304,7 +1304,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "complete Home and DCT exactly once under independent backpressure" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.chiDCTTask.ready.poke(false.B)
@@ -1360,7 +1360,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "keep back-to-back deferred reads distinct" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       // first hit
@@ -1391,7 +1391,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "hold a downstream Snoop response through two not-ready cycles" in {
-    val p = CacheParams(sets = 4, ways = 2, lineBytes = 64, beatBytes = 32)
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>
       init(dut, p)
       dut.io.chiTXRSPTask.ready.poke(false.B)
