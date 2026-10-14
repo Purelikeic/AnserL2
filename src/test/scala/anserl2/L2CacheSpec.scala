@@ -239,4 +239,110 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.prefetchDropped.valid.expect(false.B)
     }
   }
+
+  it should "keep CompStash DBID zero after routing a nonzero Slice" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
+    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+      prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
+      .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(8.U)
+      dut.io.flush.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.upRsp.ready.poke(false.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.directorySet.poke(0.U)
+      dut.io.directoryWay.poke(0.U)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(4)
+      var completions = 0
+      var acquisitions = 0
+      def tick(): Unit = {
+        dut.io.upDat.valid.expect(false.B)
+        dut.io.resources.responses.expect(0.U)
+        if (dut.io.upRsp.valid.peek().litToBoolean) {
+          dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.CompStash)
+          dut.io.upRsp.bits.srcID.expect(1.U)
+          dut.io.upRsp.bits.tgtID.expect(7.U)
+          dut.io.upRsp.bits.txnID.expect(42.U)
+          dut.io.upRsp.bits.traceTag.expect(true.B)
+          dut.io.upRsp.bits.dbID.expect(0.U)
+          dut.io.upRsp.bits.resp.expect(0.U)
+          dut.io.upRsp.bits.cBusy.expect(0.U)
+          dut.io.upRsp.bits.respErr.expect(CompactChiRespErr.NoError)
+          if (dut.io.upRsp.ready.peek().litToBoolean) completions += 1
+        }
+        dut.clock.step()
+      }
+      for (expected <- Seq(false, true)) {
+        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.StashShared)
+        dut.io.req.bits.addr.poke(0x10c0.U) // Slice 3, local set 0.
+        dut.io.req.bits.srcID.poke(7.U)
+        dut.io.req.bits.tgtID.poke(1.U)
+        dut.io.req.bits.txnID.poke((if (expected) 42 else 41).U)
+        dut.io.req.bits.size.poke(6.U)
+        dut.io.req.bits.traceTag.poke(true.B)
+        dut.io.req.bits.expCompStash.poke(expected.B)
+        dut.io.req.bits.expCompData.poke(false.B)
+        dut.io.req.bits.excl.poke(false.B)
+        dut.io.req.bits.wayValid.poke(false.B)
+        dut.io.req.valid.poke(true.B)
+        var wait = 0
+        while (!dut.io.req.ready.peek().litToBoolean && wait < 40) { tick(); wait += 1 }
+        dut.io.req.ready.expect(true.B)
+        tick()
+        dut.io.req.valid.poke(false.B)
+        for (_ <- 0 until 60) {
+          if (dut.io.downReq.valid.peek().litToBoolean) {
+            acquisitions += 1
+            dut.io.downReq.bits.addr.expect(0x10c0.U)
+            dut.io.downReq.bits.tgtID.expect(8.U)
+            val txn = dut.io.downReq.bits.txnID.peek().litValue
+            tick()
+            for (beat <- 0 until 2) {
+              dut.io.downDat.valid.poke(true.B)
+              dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+              dut.io.downDat.bits.srcID.poke(8.U)
+              dut.io.downDat.bits.tgtID.poke(1.U)
+              dut.io.downDat.bits.txnID.poke(txn.U)
+              dut.io.downDat.bits.dbID.poke(55.U)
+              dut.io.downDat.bits.homeNID.poke(8.U)
+              dut.io.downDat.bits.dataID.poke((beat * 2).U)
+              dut.io.downDat.bits.data.poke((0x1234 + beat).U)
+              dut.io.downDat.bits.resp.poke(1.U)
+              dut.io.downDat.bits.respErr.poke(0.U)
+              dut.io.downDat.bits.traceTag.poke(false.B)
+              dut.io.downDat.ready.expect(true.B)
+              tick()
+            }
+            dut.io.downDat.valid.poke(false.B)
+          } else tick()
+        }
+        if (expected) {
+          dut.io.upRsp.valid.expect(true.B)
+          for (_ <- 0 until 3) tick()
+          dut.io.upRsp.ready.poke(true.B)
+          tick()
+        } else dut.io.upRsp.valid.expect(false.B)
+        for (_ <- 0 until 20) tick()
+      }
+      completions shouldBe 1
+      acquisitions shouldBe 1
+      Seq(dut.io.resources.mshrs, dut.io.resources.responses, dut.io.resources.writebacks,
+        dut.io.resources.requests, dut.io.resources.queues, dut.io.resources.pipeline,
+        dut.io.resources.serializers, dut.io.resources.controllers,
+        dut.io.resources.retryOwners, dut.io.resources.credits).foreach(_.expect(0.U))
+    }
+  }
 }

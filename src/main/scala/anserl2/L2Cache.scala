@@ -223,7 +223,9 @@ class L2Cache(
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     upRspArb.io.in(i).valid := slice.io.upRsp.valid
     upRspArb.io.in(i).bits := slice.io.upRsp.bits
-    upRspArb.io.in(i).bits.dbID := upstreamEncoded(slice.io.upRsp.bits.dbID, i)
+    upRspArb.io.in(i).bits.dbID := Mux(
+      slice.io.upRsp.bits.opcode === CompactChiOpcode.Rsp.CompStash,
+      0.U, upstreamEncoded(slice.io.upRsp.bits.dbID, i))
     slice.io.upRsp.ready := upRspArb.io.in(i).ready
 
     upDatArb.io.in(i).valid := slice.io.upDat.valid
