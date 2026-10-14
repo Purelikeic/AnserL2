@@ -29,9 +29,9 @@ randomized = mode == "--random-read"
 lower_profile = mode == "--lower-snoop"
 victim_profile = mode == "--victim"
 arguments = sys.argv[2:] if mode else sys.argv[1:]
-configuration = Path(os.environ.get("TLTEST_INI", TESTER / "main/CompactCHI/config/tltest.ini")).resolve()
+configuration = Path(os.environ.get("TLTEST_INI", TESTER / "main/CompactCHI/config/cchitest.ini")).resolve()
 if not configuration.is_file():
-    raise SystemExit("Explicit tltest.ini fixture missing: " + str(configuration))
+    raise SystemExit("Explicit cchitest.ini fixture missing: " + str(configuration))
 seeds = arguments or ["42", "7", "12345", "17", "9999"]
 for seed in seeds:
     if not 0 < int(seed) <= 0xffffffff:

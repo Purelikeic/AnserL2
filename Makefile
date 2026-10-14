@@ -4,7 +4,8 @@ BUILD_DIR ?= $(CURDIR)/build
 SEEDS ?= 42 7 12345 17 9999
 STRESS_CYCLES ?= 20000
 STRESS_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/stress.ini
-TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/tltest.ini
+TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/cchitest.ini
+DEFAULT_TEST_SEEDS ?= 42
 RANDOM_ACTIONS_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/random-actions.ini
 export TLTEST_INI
 
@@ -17,7 +18,7 @@ export CHISEL_FIRTOOL_PATH
 endif
 endif
 
-.PHONY: compile unit unit-fast unit-focused test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test
+.PHONY: compile unit unit-fast unit-focused test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
 
 compile:
 	$(MILL) anserL2.compile
@@ -34,9 +35,12 @@ unit-fast:
 unit-focused:
 	$(PYTHON) src/test/run-units.py --only focused
 
-# Full project regression also includes the small Treadle top transaction tests.
-test:
-	$(PYTHON) src/test/run-units.py --full
+# Unit regression plus the default four-node Compact CHI CPU-core fixture.
+test: unit default-node-test
+
+# Default topology: one L1D/TL-C, one L1I/TL-UL, one PTW/TL-UL and one MMIO node.
+default-node-test: tester-foundation
+	$(MAKE) configured-node-test SEEDS="$(DEFAULT_TEST_SEEDS)"
 
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)

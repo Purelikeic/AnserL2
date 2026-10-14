@@ -18,7 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 TESTER = ROOT / 'l2-test'
 BUILD = ROOT / 'build'
-DEFAULT = TESTER / 'main/CompactCHI/config/tltest.ini'
+DEFAULT = TESTER / 'main/CompactCHI/config/cchitest.ini'
 STRESS = TESTER / 'main/CompactCHI/config/stress.ini'
 PATTERNS = ('stream', 'same-set', 'mixed')
 BOUNDARIES = ('deterministic-read', 'random-read', 'lower-snoop', 'victim', 'node-actions', 'configured')
@@ -187,7 +187,7 @@ def main(argv=None):
                     run(name_seed+'-checker',[sys.executable,str(TESTER/'main/CompactCHI/check-dut-trace.py'),str(dest/str(seed)),profile])
                     if profile=='victim':run(name_seed+'-mutations',[sys.executable,str(TESTER/'main/CompactCHI/check-victim-events.py'),str(dest/str(seed))])
                     evidence=dest/str(seed)/'trace-evidence.json'
-                    assert sha(config)==config_digest and sha(dest/str(seed)/'tltest.ini')==config_digest
+                    assert sha(config)==config_digest and sha(dest/str(seed)/'cchitest.ini')==config_digest
                     row.update(configurationDigest=config_digest,traceEvidence=str(evidence),traceEvidenceDigest=sha(evidence))
                     if pressure:state['pressureEvidence'][name.removeprefix('stress-')].append(json.loads(evidence.read_text())['nodeEvidence']['stress'])
                     save()
