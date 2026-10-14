@@ -2,6 +2,8 @@ MILL ?= mill
 PYTHON ?= python3
 BUILD_DIR ?= $(CURDIR)/build
 SEEDS ?= 42 7 12345 17 9999
+STRESS_CYCLES ?= 20000
+STRESS_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/stress.ini
 TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/tltest.ini
 RANDOM_ACTIONS_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/random-actions.ini
 export TLTEST_INI
@@ -81,6 +83,11 @@ random-actions-test:
 # Fixed unique first-access ReadOnce qualification; separate from full acceptance.
 pbop-stream-test:
 	$(PYTHON) src/test/run-pbop-stream.py
+
+.PHONY: verification-test
+# One supported-profile result: endpoints, boundaries, sustained pressure and drain.
+verification-test:
+	$(PYTHON) src/test/run-verification.py --seeds $(SEEDS) --stress-cycles $(STRESS_CYCLES) --stress-config "$(STRESS_INI)"
 
 init:
 	git submodule update --init
