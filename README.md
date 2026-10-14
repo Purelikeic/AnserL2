@@ -119,7 +119,7 @@ The integration acceptance freezes source/tester/runner/configuration and runs
 focused, foundation, PBOP stream, existing native/topology matrix and one complete
 module/Slice unit gate. External arbitration stops at the two cases above;
 arbitrary Snoop/CMO/victim/Retry combinations belong to later random coherence
-validation. The frozen stage passed as [PBOP integration acceptance](PBOPAcceptance.md):
+validation. The prior directed prefetch stage is historical evidence and is not a current acceptance gate.
 focused 134/134, foundation 22/22, six native profiles at five seeds each, five
 matrix cases, the production PBOP stream and one complete module/Slice unit gate
 at 208/208. Directed PBOP case expansion stops here; actual defects receive minimal
