@@ -21,11 +21,8 @@ endif
 .PHONY: compile unit unit-fast unit-focused test clean verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
 
 clean:
-	@echo "Cleaning rebuildable AnserL2 outputs; preserving final verification evidence"
-	@rm -rf out .bsp $(BUILD_DIR)/__pycache__
-	@find $(BUILD_DIR) -mindepth 1 -maxdepth 1 ! -name 'verification-p00rpqx9' -exec rm -rf {} +
-	@find $(BUILD_DIR)/verification-p00rpqx9 -type f \( -name 'waveform.vcd' -o -name 'waveform.vcd.tmp' \) -delete
-	@rm -rf l2-test/main/build l2-test/verilated
+	@echo "Cleaning AnserL2 build outputs"
+	@rm -rf $(BUILD_DIR)
 
 
 compile:
