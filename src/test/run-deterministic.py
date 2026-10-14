@@ -92,7 +92,7 @@ with (BUILD / "verification.lock").open("a") as lock:
                         mutation_code = mutations.returncode
             row = {"seed": int(seed), "exitCode": run.returncode, "traceCheckExitCode": check_code,
                    "log": str(log), "canonicalTrace": str(output / seed / "canonical.jsonl"),
-                   "waveform": str(output / seed / "waveform.vcd")}
+                   "waveform": str(output / seed / "waveform.fst")}
             if victim_profile:
                 row["victimCheckerMutationExitCode"] = mutation_code
             if run.returncode == 0 and check_code == 0:
