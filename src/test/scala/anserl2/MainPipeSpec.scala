@@ -735,6 +735,52 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "defer PBOP feedback until refill can finish after victim release" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      val task = dut.io.taskFromArb_s2.bits
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      task.opcode.poke(InternalOpcode.StashShared)
+      task.mshrTask.poke(true.B)
+      task.mshrId.poke(1.U)
+      task.fromL2pft.poke(true.B)
+      task.refill.poke(true.B)
+      task.victimReleased.poke(false.B)
+      task.pftResp.poke(true.B)
+      task.prefetchAddress.poke(0x1040.U)
+      task.prefetchSource.poke(prefetch.PrefetchSource.PBOP.U)
+      task.prefetchTraceTag.poke(true.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.SC)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.mshrDone.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      for (_ <- 0 until 5) {
+        dut.io.prefetchResp.valid.expect(false.B)
+        dut.io.mshrDone.valid.expect(false.B)
+        dut.clock.step()
+      }
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      task.victimReleased.poke(true.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.mshrDone.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.taskFromArb_s2.valid.poke(false.B)
+      dut.io.replResp_s3.valid.poke(false.B)
+      dut.io.prefetchResp.valid.expect(true.B)
+      dut.io.prefetchResp.bits.address.expect(0x1040.U)
+      dut.io.prefetchResp.bits.prefetchSource.expect(prefetch.PrefetchSource.PBOP.U)
+      dut.io.prefetchResp.bits.traceTag.expect(true.B)
+      dut.clock.step()
+      dut.io.prefetchResp.valid.expect(false.B)
+      dut.clock.step(3)
+      dut.io.prefetchResp.valid.expect(false.B)
+    }
+  }
+
   it should "capture a dirty victim into WriteBackBuffer" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>

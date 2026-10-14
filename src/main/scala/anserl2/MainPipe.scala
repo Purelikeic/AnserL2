@@ -588,7 +588,9 @@ class MainPipe(p: CacheParams) extends Module {
   }
   when (s3Advance && s4Ready) {
     s4.task := s3TxTask
-    s4.task.pftResp := task.pftResp && !needsMshr && !s3Pulse
+    // Victim capture is an intermediate replay. Its terminal token stays
+    // in the MSHR until victim release permits the final refill completion.
+    s4.task.pftResp := task.pftResp && !needsMshr && !s3Pulse && (!task.mshrTask || s3DoneEn)
     s4.data := s3CapData
     s4.pendUpRsp := s3PendUpRsp
     s4.pendUpDat := s3PendUpDat
