@@ -63,6 +63,7 @@ class MSHRInfo(p: CacheParams) extends Bundle {
   val wReleaseAck = Bool()
   val wReplResp = Bool()
   val wRsnoopAckLast = Bool()
+  val retryActive = Bool()
   val sRelease = Bool()
   val sCmoResp = Bool()
   val sCmoMetaW = Bool()

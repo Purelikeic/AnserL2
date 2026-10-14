@@ -49,7 +49,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     sameAddress(i) := info.valid && !info.bits.willFree &&
       info.bits.set === io.in.bits.set && info.bits.tag === io.in.bits.tag
     mergeCandidates(i) := sameAddress(i) && info.bits.isPrefetch &&
-      !info.bits.blockRefill && !info.bits.mergeA &&
+      !info.bits.retryActive && !info.bits.blockRefill && !info.bits.mergeA &&
       (io.in.bits.opcode === InternalOpcode.ReadShared) &&
       !info.bits.wGrantFirst
     duplicateCandidates(i) := sameAddress(i) && info.bits.isPrefetch && io.in.bits.fromL2pft && !io.in.bits.pftResp
@@ -59,6 +59,9 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   val duplicateHit = duplicateCandidates.asUInt.orR
   val mergeId = PriorityEncoder(mergeCandidates)
   val duplicateId = PriorityEncoder(duplicateCandidates)
+  val retryOwnerConflict = sameAddress.zip(io.mshrInfo).map { case (same, info) =>
+    same && info.bits.isPrefetch && info.bits.retryActive
+  }.reduce(_ || _)
   val addressConflict = sameAddress.asUInt.orR && !mergeHit && !duplicateHit
 
   val setOccupants = PopCount(io.mshrInfo.map(info =>
@@ -79,8 +82,8 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
 
   io.out.valid := chosenValid || canFlow
   io.out.bits := Mux(chosenValid, chosenTask, io.in.bits)
-  io.in.ready := mergeHit || duplicateHit ||
-    (!chosenValid && !full)
+  io.in.ready := !retryOwnerConflict && (mergeHit || duplicateHit ||
+    (!chosenValid && !full))
 
   val inFire = io.in.valid && io.in.ready
   val enqueue = inFire && !doFlow && !mergeHit && !duplicateHit

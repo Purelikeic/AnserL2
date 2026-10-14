@@ -71,6 +71,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val victimOpcodeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(DownstreamOpcode.Evict)))
   val victimLikelySharedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val reissueArmedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val retryReissueReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val retrySrcReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(d.nodeIdBits.W))))
   val retryPCrdReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(4.W))))
   val mergeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -165,6 +166,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     retryPendingReg(allocPtr) := false.B
     retryVictimReg(allocPtr) := false.B
     reissueArmedReg(allocPtr) := false.B
+    retryReissueReg(allocPtr) := false.B
     mergeReg(allocPtr) := false.B
     aliasMismatchReg(allocPtr) := allocTask.channel === TaskChannel.Req &&
       InternalOpcode.needsCompAck(allocTask.opcode) && allocDir.hit && allocDir.meta.client &&
@@ -199,6 +201,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       rcompackTxnReg(i) := 0.U
       retryPendingReg(i) := false.B
       reissueArmedReg(i) := false.B
+      retryReissueReg(i) := false.B
       mergeReg(i) := false.B
       aliasMismatchReg(i) := false.B
       replayDoneReg(i) := false.B
@@ -252,6 +255,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     refillDirtyReg(rxId) := refillDirtyReg(rxId) || io.chiRXDAT.bits.resp(2)
     when (io.chiRXDAT.bits.respErr === ChiRespErr.NDERR) { stateReg(rxId).w_replResp := true.B }
     stateReg(rxId).w_grantfirst := true.B
+    retryReissueReg(rxId) := false.B
     when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
       stateReg(rxId).w_grantlast := true.B
     }
@@ -301,6 +305,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         }
       }.elsewhen (!stateReg(rxRspId).w_grant) {
         stateReg(rxRspId).w_grantfirst := true.B
+        retryReissueReg(rxRspId) := false.B
         stateReg(rxRspId).w_grantlast := true.B
         stateReg(rxRspId).w_grant := true.B
         rcompackTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
@@ -334,6 +339,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         retryPCrdReg(i) === io.chiRXRSP.bits.pCrdType) {
         retryPendingReg(i) := false.B
         reissueArmedReg(i) := true.B
+        retryReissueReg(i) := true.B
         when (retryVictimReg(i)) {
           stateReg(i).s_release := false.B
         }.otherwise {
@@ -871,6 +877,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.wReplResp := stateReg(i).w_replResp
     io.msInfo(i).bits.wRsnoopAckLast := Mux(taskReg(i).channel === TaskChannel.Snp,
       stateReg(i).w_psnoopacklast, stateReg(i).w_rsnoopacklast)
+    io.msInfo(i).bits.retryActive := retryPendingReg(i) || reissueArmedReg(i) || retryReissueReg(i)
     io.msInfo(i).bits.sRelease := stateReg(i).s_release
     io.msInfo(i).bits.sCmoResp := stateReg(i).s_cmoresp
     io.msInfo(i).bits.sCmoMetaW := stateReg(i).s_cmometaw
