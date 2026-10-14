@@ -18,7 +18,15 @@ export CHISEL_FIRTOOL_PATH
 endif
 endif
 
-.PHONY: compile unit unit-fast unit-focused test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
+.PHONY: compile unit unit-fast unit-focused test clean verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
+
+clean:
+	@echo "Cleaning rebuildable AnserL2 outputs; preserving final verification evidence"
+	@rm -rf out .bsp $(BUILD_DIR)/__pycache__
+	@find $(BUILD_DIR) -mindepth 1 -maxdepth 1 ! -name 'verification-p00rpqx9' -exec rm -rf {} +
+	@find $(BUILD_DIR)/verification-p00rpqx9 -type f \( -name 'waveform.vcd' -o -name 'waveform.vcd.tmp' \) -delete
+	@rm -rf l2-test/main/build l2-test/verilated
+
 
 compile:
 	$(MILL) anserL2.compile
@@ -35,8 +43,9 @@ unit-fast:
 unit-focused:
 	$(PYTHON) src/test/run-units.py --only focused
 
-# Unit regression plus the default four-node Compact CHI CPU-core fixture.
-test: unit default-node-test
+# Mill unit regression only. Compact CHI node integration is a separate target.
+test:
+	$(MILL) anserL2.test
 
 # Default topology: one L1D/TL-C, one L1I/TL-UL, one PTW/TL-UL and one MMIO node.
 default-node-test: tester-foundation
