@@ -18,7 +18,7 @@ export CHISEL_FIRTOOL_PATH
 endif
 endif
 
-.PHONY: compile unit unit-fast unit-focused test clean verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
+.PHONY: compile unit unit-fast unit-focused test clean compactchi-test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
 
 clean:
 	@echo "Cleaning AnserL2 build outputs"
@@ -44,9 +44,17 @@ unit-focused:
 test:
 	$(MILL) anserL2.test
 
+# Direct C++ Compact CHI integration test; no Python post-processing.
+compactchi-test: verilog
+	$(MAKE) -C l2-test compactchi-test THREADS_BUILD=4 \
+		DUT_SV=$(BUILD_DIR)/L2Cache.sv \
+		COMPACTCHI_OBJ_DIR=$(BUILD_DIR)/compactchi-obj \
+		COMPACTCHI_SEEDS=$(DEFAULT_TEST_SEEDS) \
+		COMPACTCHI_CONFIG=$(CURDIR)/l2-test/main/CompactCHI/config/cchitest.ini \
+		COMPACTCHI_OUTPUT_DIR=$(BUILD_DIR)/compactchi-run
+
 # Default topology: one L1D/TL-C, one L1I/TL-UL, one PTW/TL-UL and one MMIO node.
-default-node-test: tester-foundation
-	$(MAKE) configured-node-test SEEDS="$(DEFAULT_TEST_SEEDS)"
+default-node-test: compactchi-test
 
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)
