@@ -1,5 +1,6 @@
 package anserl2
 
+import anserl2.compactchi.CompactChiTransaction
 import chisel3._
 
 /**
@@ -68,13 +69,12 @@ object MSHRState {
     */
   def allocState(task: TaskBundle, dir: DirResult): MSHRState = {
     val s = allDone
-    val isSnoop = task.channel === TaskChannel.Snp
-    val isCmo = InternalOpcode.isCmo(task.opcode)
+    val txClass = CompactChiTransaction.classify(task, dir)
+    val isSnoop = txClass.isSnoop
+    val isCmo = txClass.isCmo
     val isMakeUnique = task.opcode === InternalOpcode.MakeUnique
-    val wantsDownstreamReq = !task.cmoAll && (!isSnoop && (!dir.hit ||
-      ((task.opcode === InternalOpcode.ReadUnique || isMakeUnique) &&
-        dir.meta.state === CacheState.SC)) || isCmo)
-    val wantsDataBeats = !isSnoop && !isCmo && !isMakeUnique
+    val wantsDownstreamReq = txClass.needsDownstreamTxReq
+    val wantsDataBeats = txClass.needsDownstreamData
     val snoopsClient = dir.hit && dir.meta.client &&
       (isSnoop || InternalOpcode.isRead(task.opcode) || isMakeUnique || isCmo)
     val dirtyCmoVictim = isCmo && task.opcode =/= InternalOpcode.MakeInvalid &&
