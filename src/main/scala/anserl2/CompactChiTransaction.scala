@@ -1,6 +1,4 @@
-package anserl2.compactchi
-
-import anserl2._
+package anserl2
 import chisel3._
 
 /** Normalized obligations of one internal cache transaction. */

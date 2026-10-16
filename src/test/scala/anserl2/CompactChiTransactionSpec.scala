@@ -1,6 +1,5 @@
 package anserl2
 
-import anserl2.compactchi.CompactChiTransaction
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
@@ -9,7 +8,7 @@ class CompactChiTransactionHarness(p: CacheParams) extends Module {
   val io = IO(new Bundle {
     val task = Input(new TaskBundle(p))
     val dir = Input(new DirResult(p))
-    val cls = Output(new compactchi.CompactChiTransactionClass)
+    val cls = Output(new CompactChiTransactionClass)
   })
   io.cls := CompactChiTransaction.classify(io.task, io.dir)
 }

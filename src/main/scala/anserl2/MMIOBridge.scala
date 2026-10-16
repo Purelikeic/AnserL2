@@ -40,10 +40,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val writeTraceTag = RegInit(false.B)
   val mmioDownTxn = (BigInt(1) << (d.txnIdBits - 1)).U(d.txnIdBits.W)
   val mmioUpDBID = (BigInt(1) << (c.dbidBits - 1)).U(c.dbidBits.W)
-  if (c.txnIdBits > c.dbidBits) {
-    assert(!io.req.valid || io.req.bits.txnID < (BigInt(1) << c.dbidBits).U,
-      "MMIO request TxnID does not fit the Compact CHI response TxnID width")
-  }
+
 
   val isRead = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp
   val isWrite = io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||

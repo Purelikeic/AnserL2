@@ -606,7 +606,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         InternalOpcode.CleanInvalid -> DownstreamOpcode.CleanInvalid,
         InternalOpcode.MakeInvalid -> DownstreamOpcode.MakeInvalid))
   }
-  txReqTask.expCompAck := compactchi.DownstreamChiRequest.needsCompAck(txReqTask.chiOpcode)
+  txReqTask.expCompAck := DownstreamChiRequest.needsCompAck(txReqTask.chiOpcode)
   txReqTask.memAttr := Cat(Mux(victimValid,
     txReqTask.chiOpcode =/= DownstreamOpcode.Evict && !InternalOpcode.isCmo(taskReg(victimId).opcode),
     true.B), true.B, false.B, true.B)
@@ -634,7 +634,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val firstVictimOpcode = VictimWriteback.opcode(dirReg(victimFirstId).meta.state,
     taskReg(victimFirstId).opcode)
   val firstWriteEvict = firstVictimOpcode === DownstreamOpcode.WriteEvictOrEvict
-  victimRequest.expCompAck := compactchi.DownstreamChiRequest.needsCompAck(firstVictimOpcode)
+  victimRequest.expCompAck := DownstreamChiRequest.needsCompAck(firstVictimOpcode)
   victimRequest.likelyShared := firstWriteEvict && dirReg(victimFirstId).meta.state === CacheState.SC
   victimRequest.allowRetry := true.B
   victimRequest.pCrdType := 0.U
@@ -647,7 +647,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   txReqQueue.io.enq.bits := txReqTask
   when (io.chiTXREQTask.fire) {
     val firedId = io.chiTXREQTask.bits.mshrId
-    val isVictim = compactchi.DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode)
+    val isVictim = DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode)
     when (isVictim) {
       stateReg(firedId).s_victimreq := true.B
       stateReg(firedId).s_reissue := true.B
@@ -714,7 +714,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val replayTask = Wire(new TaskBundle(p))
   // Replay waits for all required downstream data and reverse-Snoop responses.
   val replayCandidates = VecInit((0 until p.mshrCount).map(i => {
-    val txClass = compactchi.CompactChiTransaction.classify(taskReg(i), dirReg(i))
+    val txClass = CompactChiTransaction.classify(taskReg(i), dirReg(i))
     val replayPending = Mux(txClass.isSnoop, !stateReg(i).s_snpresp,
       Mux(txClass.isCmo, !stateReg(i).s_cmoresp, !stateReg(i).s_refill))
     val responseReady = Mux(txClass.isSnoop, stateReg(i).w_psnoopacklast,
@@ -734,7 +734,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.useMetaSnapshot := true.B
   replayTask.meta := dirReg(replayId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
   replayTask.dirHit := dirReg(replayId).hit
-  val replayClass = compactchi.CompactChiTransaction.classify(taskReg(replayId), dirReg(replayId))
+  val replayClass = CompactChiTransaction.classify(taskReg(replayId), dirReg(replayId))
   replayTask.refill := stateReg(replayId).w_comp && !deniedReg(replayId) &&
     !replayClass.isCmo &&
     (!dirReg(replayId).hit || dataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)))
@@ -818,7 +818,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         dirReg(i).meta.state := CacheState.I
         dirReg(i).meta.client := false.B
         val victimExposed = io.chiTXREQTask.valid && io.chiTXREQTask.bits.mshrId === i.U &&
-          compactchi.DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode) ||
+          DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode) ||
           replayQueue.io.deq.valid && replayQueue.io.deq.bits.sendVictimReq &&
             replayQueue.io.deq.bits.mshrId === i.U
         when (!stateReg(i).s_victimreq && !victimExposed) {

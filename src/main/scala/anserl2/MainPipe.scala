@@ -89,7 +89,7 @@ class MainPipe(p: CacheParams) extends Module {
     dir.tag := task.tag
     dir.set := task.set
   }
-  val transactionClass = compactchi.CompactChiTransaction.classify(task, dir)
+  val transactionClass = CompactChiTransaction.classify(task, dir)
   val isSnoop = transactionClass.isSnoop
   val isCopySnoop = io.taskFromArb_s2.valid && task.copySnoopData && io.writeBackBufResp_s3.valid
   val isVictimCapture = io.taskFromArb_s2.valid && task.captureVictim

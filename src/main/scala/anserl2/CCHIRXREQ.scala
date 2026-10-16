@@ -21,7 +21,7 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   reqTask.set := CacheAddress.set(io.req.bits.addr, p)
   reqTask.off := io.req.bits.addr(5, 0)
   reqTask.channel := TaskChannel.Req
-  reqTask.opcode := compactchi.CompactChiRequest.internalOpcode(io.req.bits.opcode)
+  reqTask.opcode := CompactChiRequest.internalOpcode(io.req.bits.opcode)
   reqTask.size := io.req.bits.size
   reqTask.srcID := io.req.bits.srcID
   reqTask.tgtID := io.req.bits.tgtID
@@ -34,7 +34,7 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   reqTask.vaddr := io.vaddr
   reqTask.wayMask := Mux(io.req.bits.wayValid,
     UIntToOH(io.req.bits.way, p.ways), Fill(p.ways, 1.U(1.W)))
-  reqTask.txTarget := compactchi.CompactChiRequest.initialTxTarget(
+  reqTask.txTarget := CompactChiRequest.initialTxTarget(
     io.req.bits.opcode, io.req.bits.expCompStash)
 
   val pftTask = Wire(new TaskBundle(p))
@@ -54,11 +54,8 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   pftTask.pftResp := true.B
   pftTask.wayMask := Fill(p.ways, 1.U(1.W))
 
-  val reqSupported = compactchi.CompactChiRequest.isSupported(io.req.bits.opcode)
-  if (c.txnIdBits > c.dbidBits) {
-    assert(!io.req.valid || io.req.bits.txnID < (BigInt(1) << c.dbidBits).U,
-      "REQ TxnID cannot be represented by the upstream response TxnID/DBID width")
-  }
+  val reqSupported = CompactChiRequest.isSupported(io.req.bits.opcode)
+  require(c.txnIdBits <= ProtocolWidths.txnId, "REQ TxnID exceeds the internal TaskBundle width")
   assert(!io.req.valid || reqSupported, "unsupported Compact CHI RXREQ opcode")
   assert(!io.req.valid || !io.req.bits.excl, "exclusive Compact CHI RXREQ is unsupported")
 

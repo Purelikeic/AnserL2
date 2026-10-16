@@ -1,11 +1,11 @@
 package anserl2.compactchi
 
-import anserl2.CompactChiParams
 import chisel3._
 import chisel3.util.Decoupled
 
 /** Compact CHI REQ flit independent of any cache implementation parameters. */
 class CompactChiReqFlit(c: CompactChiParams, wayBits: Int) extends Bundle {
+  require(wayBits >= 0, "Compact CHI Way width cannot be negative")
   val txnID = UInt(c.txnIdBits.W)
   val srcID = UInt(c.upstreamNodeIdBits.W)
   val tgtID = UInt(c.downstreamNodeIdBits.W)
@@ -26,6 +26,7 @@ class CompactChiReqFlit(c: CompactChiParams, wayBits: Int) extends Bundle {
 
 /** Compact CHI EVT flit independent of any cache implementation parameters. */
 class CompactChiEvtFlit(c: CompactChiParams, wayBits: Int) extends Bundle {
+  require(wayBits >= 0, "Compact CHI Way width cannot be negative")
   val txnID = UInt(c.txnIdBits.W)
   val srcID = UInt(c.upstreamNodeIdBits.W)
   val tgtID = UInt(c.downstreamNodeIdBits.W)
@@ -65,7 +66,7 @@ class CompactChiUpDatFlit(c: CompactChiParams) extends Bundle {
 
 /** Compact CHI downstream RSP flit received by a Requester. */
 class CompactChiDownRspFlit(c: CompactChiParams) extends Bundle {
-  val txnID = UInt(c.dbidBits.W)
+  val txnID = UInt(c.txnIdBits.W)
   val srcID = UInt(c.downstreamNodeIdBits.W)
   val tgtID = UInt(c.upstreamNodeIdBits.W)
   val opcode = UInt(c.downRspOpcodeBits.W)
@@ -78,10 +79,10 @@ class CompactChiDownRspFlit(c: CompactChiParams) extends Bundle {
 
 /** Compact CHI downstream DAT flit received by a Requester. */
 class CompactChiDownDatFlit(c: CompactChiParams) extends Bundle {
-  val txnID = UInt(c.dbidBits.W)
+  val txnID = UInt(c.txnIdBits.W)
   val srcID = UInt(c.downstreamNodeIdBits.W)
   val tgtID = UInt(c.upstreamNodeIdBits.W)
-  val opcode = UInt(1.W)
+  val opcode = UInt(c.downDatOpcodeBits.W)
   val dbID = UInt(c.dbidBits.W)
   val respErr = UInt(c.respErrBits.W)
   val resp = UInt(c.respBits.W)
@@ -112,6 +113,4 @@ class CompactChiRequesterIO(c: CompactChiParams, wayBits: Int) extends Bundle {
   val rxRsp = Flipped(Decoupled(new CompactChiDownRspFlit(c)))
   val rxDat = Flipped(Decoupled(new CompactChiDownDatFlit(c)))
   val rxSnp = Flipped(Decoupled(new CompactChiSnpFlit(c)))
-  val snpRsp = Decoupled(new CompactChiUpRspFlit(c))
-  val snpDat = Decoupled(new CompactChiUpDatFlit(c))
 }

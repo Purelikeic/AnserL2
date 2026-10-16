@@ -1,6 +1,5 @@
 package anserl2
 
-import anserl2.compactchi.CompactChiTransaction
 import chisel3._
 
 /**
