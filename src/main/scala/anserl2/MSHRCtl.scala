@@ -714,15 +714,14 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val replayTask = Wire(new TaskBundle(p))
   // Replay waits for all required downstream data and reverse-Snoop responses.
   val replayCandidates = VecInit((0 until p.mshrCount).map(i => {
-    val isSnp = taskReg(i).channel === TaskChannel.Snp
-    val isCmo = InternalOpcode.isCmo(taskReg(i).opcode)
-    val replayPending = Mux(isSnp, !stateReg(i).s_snpresp,
-      Mux(isCmo, !stateReg(i).s_cmoresp, !stateReg(i).s_refill))
-    val responseReady = Mux(isSnp, stateReg(i).w_psnoopacklast,
+    val txClass = compactchi.CompactChiTransaction.classify(taskReg(i), dirReg(i))
+    val replayPending = Mux(txClass.isSnoop, !stateReg(i).s_snpresp,
+      Mux(txClass.isCmo, !stateReg(i).s_cmoresp, !stateReg(i).s_refill))
+    val responseReady = Mux(txClass.isSnoop, stateReg(i).w_psnoopacklast,
       // CompData supplies completion state with the first beat, while the last
       // beat and reverse-Snoop response protect data readiness.
       stateReg(i).w_complast && stateReg(i).w_comp && stateReg(i).w_rsnoopacklast &&
-        (!isCmo || stateReg(i).w_victimresp && stateReg(i).s_cbwrdata && !victimPendingReg(i)) &&
+        (!txClass.isCmo || stateReg(i).w_victimresp && stateReg(i).s_cbwrdata && !victimPendingReg(i)) &&
         (taskReg(i).opcode =/= InternalOpcode.MakeUnique || !victimPendingReg(i)))
     validReg(i) && !pendingWbf(i) && backoffReg(i) === 0.U && replayPending && responseReady
   }))
@@ -735,8 +734,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.useMetaSnapshot := true.B
   replayTask.meta := dirReg(replayId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
   replayTask.dirHit := dirReg(replayId).hit
+  val replayClass = compactchi.CompactChiTransaction.classify(taskReg(replayId), dirReg(replayId))
   replayTask.refill := stateReg(replayId).w_comp && !deniedReg(replayId) &&
-    !InternalOpcode.isCmo(taskReg(replayId).opcode) &&
+    !replayClass.isCmo &&
     (!dirReg(replayId).hit || dataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)))
   replayTask.refillDirty := refillDirtyReg(replayId)
   replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)) ||
