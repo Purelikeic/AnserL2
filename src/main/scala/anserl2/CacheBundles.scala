@@ -59,16 +59,16 @@ class MSHRInfo(p: CacheParams) extends Bundle {
   val aliasTask = Bool()
   val isPrefetch = Bool()
   val mergeA = Bool()
-  val wGrantFirst = Bool()
-  val wReleaseAck = Bool()
+  val wCompFirst = Bool()
+  val wVictimResp = Bool()
   val wReplResp = Bool()
   val wRsnoopAckLast = Bool()
   val retryActive = Bool()
-  val sRelease = Bool()
+  val sVictimReq = Bool()
   val sCmoResp = Bool()
   val sCmoMetaW = Bool()
   val replaceData = Bool()
-  val releaseToClean = Bool()
+  val victimToClean = Bool()
 }
 
 class NestedWriteback(p: CacheParams) extends Bundle {

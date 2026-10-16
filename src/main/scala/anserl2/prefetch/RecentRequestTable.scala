@@ -3,9 +3,8 @@ package anserl2.prefetch
 import chisel3._
 import chisel3.util._
 
-/** CPL2 direct-mapped RR table: XOR two adjacent index-width line-address
-  * chunks and compare a partial tag. Lookup takes two cycles and wins the
-  * single port over writes. No SRAM/database/third-party utility dependency. */
+/** Direct-mapped recent-request table with XOR-folded indexing.
+  * Lookup takes two cycles and wins the single port over writes. */
 class RecentRequestTable(addrBits: Int, params: BOPParameters = BOPParameters()) extends Module {
   require(addrBits >= 9)
   private val entries = params.effectiveEntries(addrBits)

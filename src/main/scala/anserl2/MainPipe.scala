@@ -59,7 +59,7 @@ class MainPipe(p: CacheParams) extends Module {
     val nestedwbDataValid = Input(Bool())
     val victimWrite = Output(Valid(new WBBWrite(p)))
     val victimDataReady = Output(Valid(UInt(p.mshrBits.W)))
-    val victimReleaseDone = Output(Valid(UInt(p.mshrBits.W)))
+    val victimDataDone = Output(Valid(UInt(p.mshrBits.W)))
     val cmoLineDone = Output(Bool())
     val dsReq_s3 = Output(Valid(new DSRequest(p)))
     val dsWdata_s3 = Output(new DSBlock(p))
@@ -82,9 +82,9 @@ class MainPipe(p: CacheParams) extends Module {
     dir.tag := task.tag
     dir.set := task.set
   }
-  when (task.snpHitRelease) {
-    dir.hit := task.snpHitReleaseMeta.state =/= CacheState.I.asUInt
-    dir.meta := task.snpHitReleaseMeta.asUInt.asTypeOf(new MetaEntry(p))
+  when (task.snpHitVictim) {
+    dir.hit := task.snpHitVictimMeta.state =/= CacheState.I.asUInt
+    dir.meta := task.snpHitVictimMeta.asUInt.asTypeOf(new MetaEntry(p))
     dir.way := task.way
     dir.tag := task.tag
     dir.set := task.set
@@ -97,19 +97,19 @@ class MainPipe(p: CacheParams) extends Module {
   val refillRetry = io.taskFromArb_s2.valid && task.mshrTask && task.refill &&
     io.replResp_s3.valid && io.replResp_s3.bits.retry
   val isReplay = io.taskFromArb_s2.valid && task.mshrTask && task.refill && io.replResp_s3.valid && !refillRetry
-  // CPL2 distinguishes mp_grant CMO completion from mp_cbwrdata. A CMO
+  // CMO completion and CopyBackWrData are independent MSHR obligations. A CMO
   // victim copyback retains the original opcode but is not a CompCMO task.
   val isMshrCmo = io.taskFromArb_s2.valid && task.mshrTask && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
-    !task.requestVictim && !task.releaseVictim &&
+    !task.sendVictimReq && !task.sendVictimData &&
     InternalOpcode.isCmo(task.opcode) && !task.refill
-  val isReqProbeReplay = io.taskFromArb_s2.valid && task.mshrTask && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
+  val isReqSnoopReplay = io.taskFromArb_s2.valid && task.mshrTask && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
     task.channel === TaskChannel.Req &&
-    !task.refill && !task.requestVictim && !InternalOpcode.isCmo(task.opcode) && !task.releaseVictim &&
+    !task.refill && !task.sendVictimReq && !InternalOpcode.isCmo(task.opcode) && !task.sendVictimData &&
     (InternalOpcode.isRead(task.opcode) || task.opcode === InternalOpcode.MakeUnique)
   val active = io.taskFromArb_s2.valid && !refillRetry &&
-    (io.dirResp_s3.valid || task.useMetaSnapshot || task.snpHitRelease || isCopySnoop || isVictimCapture ||
-      isReplay || isMshrCmo || isReqProbeReplay || isDrain ||
-      task.releaseVictim ||
+    (io.dirResp_s3.valid || task.useMetaSnapshot || task.snpHitVictim || isCopySnoop || isVictimCapture ||
+      isReplay || isMshrCmo || isReqSnoopReplay || isDrain ||
+      task.sendVictimData ||
       (task.mshrTask && isSnoop))
   val trainQueue = Module(new Queue(new prefetch.PrefetchTrain(p), 4))
   // Merge intent is already committed when its first replay reaches s3.
@@ -141,7 +141,7 @@ class MainPipe(p: CacheParams) extends Module {
   val flushInvalid = active && task.cmoAll && !dir.hit && !task.mshrTask
   val isEvent = task.opcode === InternalOpcode.Evict ||
     task.opcode === InternalOpcode.WriteBackFull
-  val snoopNeedsUpstream = isSnoop && !task.snpHitRelease && dir.hit && dir.meta.client
+  val snoopNeedsUpstream = isSnoop && !task.snpHitVictim && dir.hit && dir.meta.client
   val doDct = isSnoop && DownstreamSnoopTable.dctRequired(task.chiOpcode, dir.hit) &&
     !dir.error && !dir.meta.tagErr && !task.denied
   val reqNeedsUpstream = !isSnoop && dir.hit && dir.meta.client &&
@@ -149,7 +149,7 @@ class MainPipe(p: CacheParams) extends Module {
   val reqNeedsPermission = !isSnoop && dir.hit &&
     (task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique) &&
     dir.meta.state === CacheState.SC
-  val needsMshr = active && !task.mshrTask && !task.snpHitRelease && !isEvent && !flushInvalid &&
+  val needsMshr = active && !task.mshrTask && !task.snpHitVictim && !isEvent && !flushInvalid &&
     (snoopNeedsUpstream || doDct || reqNeedsUpstream || reqNeedsPermission || !isSnoop &&
       (isMiss || isMaintenance))
 
@@ -162,9 +162,9 @@ class MainPipe(p: CacheParams) extends Module {
   val cmoComplete = isMshrCmo
   val isStash = InternalOpcode.isStash(task.opcode)
   val stashRefillReady = isReplay && isStash && io.refillBufResp_s3.valid &&
-    (io.replResp_s3.bits.meta.state === CacheState.I || task.victimReleased)
+    (io.replResp_s3.bits.meta.state === CacheState.I || task.victimComplete)
   val localStashComplete = active && !needsMshr && !task.mshrTask && isStash
-  val permissionComplete = isReqProbeReplay && task.opcode === InternalOpcode.MakeUnique
+  val permissionComplete = isReqSnoopReplay && task.opcode === InternalOpcode.MakeUnique
   val localNoData = active && !needsMshr && !task.mshrTask &&
     (task.opcode === InternalOpcode.Evict ||
       task.opcode === InternalOpcode.WriteBackFull ||
@@ -177,31 +177,31 @@ class MainPipe(p: CacheParams) extends Module {
   val snoopError = task.denied || dir.error || dir.meta.tagErr
   val snoopNextState = Mux(snoopError, CacheState.I,
     DownstreamSnoopTable.finalState(task.chiOpcode, snoopState,
-      task.snpHitRelease, task.snpHitReleaseToClean))
+      task.snpHitVictim, task.snpHitVictimToClean))
   val snoopInvalidatesNow = snoopNextState === CacheState.I
   val snoopNeedsData = isSnoop && !task.denied && !dir.error &&
-    DownstreamSnoopTable.dataReturned(task.chiOpcode, dir.hit, snoopState, task.retToSrc, task.snpHitRelease)
+    DownstreamSnoopTable.dataReturned(task.chiOpcode, dir.hit, snoopState, task.retToSrc, task.snpHitVictim)
   val snoopResp = Mux(snoopError, 0.U,
     DownstreamSnoopTable.response(task.chiOpcode, dir.hit, snoopState,
-      task.retToSrc, task.snpHitRelease, task.snpHitReleaseToClean))
+      task.retToSrc, task.snpHitVictim, task.snpHitVictimToClean))
   val snoopFwdState = Mux(doDct, DownstreamSnoopTable.fwdState(task.chiOpcode, dir.hit, snoopState,
-    task.snpHitRelease, task.snpHitReleaseToClean), 0.U)
+    task.snpHitVictim, task.snpHitVictimToClean), 0.U)
 
   val refillDataAvailable = isReplay && (io.refillBufResp_s3.valid ||
     task.opcode === InternalOpcode.MakeUnique)
   val victimBlocksRefill = refillDataAvailable && !task.denied && !task.dirHit &&
-    io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimReleased
+    io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimComplete
   val dirtyVictimCapture = victimBlocksRefill && !io.replResp_s3.bits.meta.client
   val replayDataValid = refillDataAvailable && !victimBlocksRefill
   val installRefill = replayDataValid && !task.denied && task.opcode =/= InternalOpcode.MakeUnique
   val makeUniqueInstall = replayDataValid && task.opcode === InternalOpcode.MakeUnique && !task.denied
   val snoopWbbData = active && isSnoop &&
-    (task.mshrTask && task.replaceData || task.snpHitRelease && task.snpHitReleaseWithData) &&
+    (task.mshrTask && task.replaceData || task.snpHitVictim && task.snpHitVictimWithData) &&
     io.writeBackBufResp_s3.valid
-  val reqWbbData = isReqProbeReplay && task.replaceData && io.writeBackBufResp_s3.valid
-  val probeStorageRead = isReqProbeReplay && !task.replaceData && !task.denied &&
+  val reqWbbData = isReqSnoopReplay && task.replaceData && io.writeBackBufResp_s3.valid
+  val reqSnoopStorageRead = isReqSnoopReplay && !task.replaceData && !task.denied &&
     task.opcode =/= InternalOpcode.MakeUnique
-  val victimReleaseData = active && task.mshrTask && task.releaseVictim &&
+  val victimTxData = active && task.mshrTask && task.sendVictimData &&
     io.writeBackBufResp_s3.valid
   val dirtyCmoCapture = active && !task.mshrTask && needsMshr &&
     (task.opcode === InternalOpcode.CleanShared || task.opcode === InternalOpcode.CleanInvalid) &&
@@ -214,17 +214,17 @@ class MainPipe(p: CacheParams) extends Module {
     ((localStashComplete || stashRefillReady) && task.expCompStash) || permissionComplete ||
     makeUniqueInstall
   val deniedRead = active && task.mshrTask && task.denied && InternalOpcode.isRead(task.opcode) &&
-    !task.releaseVictim && !task.requestVictim && !task.copySnoopData && !task.captureVictim
+    !task.sendVictimData && !task.sendVictimReq && !task.copySnoopData && !task.captureVictim
   val s3UpDatWant = deniedRead || (replayDataValid && !isStash && task.opcode =/= InternalOpcode.MakeUnique) ||
     (reqWbbData && task.opcode =/= InternalOpcode.MakeUnique)
   val s3DeferUpDat = (active && !needsMshr && !task.mshrTask &&
-    InternalOpcode.isRead(task.opcode)) || probeStorageRead
+    InternalOpcode.isRead(task.opcode)) || reqSnoopStorageRead
   val snoopDsRead = active && isSnoop && !needsMshr && !snoopWbbData && (snoopNeedsData || doDct)
   val s3DeferDownDat = snoopDsRead && snoopNeedsData
   val s3DeferDct = snoopDsRead && doDct
   val s3DctWant = active && !needsMshr && snoopWbbData && doDct
   val s3DownRspWant = active && isSnoop && !needsMshr && !snoopNeedsData
-  val s3DownDatWant = snoopWbbData && snoopNeedsData || victimReleaseData
+  val s3DownDatWant = snoopWbbData && snoopNeedsData || victimTxData
 
   // s3 copy of the task with every transmit field resolved.
   val s3TxTask = Wire(new TaskBundle(p))
@@ -252,7 +252,7 @@ class MainPipe(p: CacheParams) extends Module {
     s3TxTask.fwdState := snoopFwdState
     s3TxTask.tgtID := task.srcID
   }
-  when (!victimReleaseData && (s3DownDatWant || s3DeferDownDat)) {
+  when (!victimTxData && (s3DownDatWant || s3DeferDownDat)) {
     s3TxTask.chiOpcode := Mux(fwdSnoopOpcode,
       DownstreamDataOpcode.SnpRespDataFwded, DownstreamDataOpcode.SnpRespData)
     s3TxTask.resp := snoopResp
@@ -268,7 +268,7 @@ class MainPipe(p: CacheParams) extends Module {
     Mux(reqWbbData, io.writeBackBufResp_s3.bits, io.refillBufResp_s3.bits),
     Mux(s3DownDatWant || s3DctWant, io.writeBackBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p)))))
   val s3DoneEn = task.mshrTask && !task.drainWriteBack && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
-    !task.releaseVictim && !task.requestVictim && !victimBlocksRefill
+    !task.sendVictimData && !task.sendVictimReq && !victimBlocksRefill
 
   // ---------------- stage registers ----------------
   val s4 = RegInit(0.U.asTypeOf(new MainPipeStage(p)))
@@ -302,7 +302,7 @@ class MainPipe(p: CacheParams) extends Module {
 
   val downReqFrom5 = s5_valid && s5.pendDownReq
   val downReqFrom4 = s4_valid && s4.pendDownReq && !downReqFrom5
-  val downReqFrom3 = active && task.requestVictim && !downReqFrom5 && !downReqFrom4
+  val downReqFrom3 = active && task.sendVictimReq && !downReqFrom5 && !downReqFrom4
   io.chiTXREQTask.valid := downReqFrom5 || downReqFrom4 || downReqFrom3
   io.chiTXREQTask.bits := Mux(downReqFrom5, s5.task, Mux(downReqFrom4, s4.task, s3TxTask))
   val downReqFire3 = downReqFrom3 && io.chiTXREQTask.ready
@@ -318,8 +318,8 @@ class MainPipe(p: CacheParams) extends Module {
   val downRspFire4 = downRspFrom4 && io.chiTXRSPTask.ready
   val downRspFire5 = downRspFrom5 && io.chiTXRSPTask.ready
 
-  // Home and DCT tasks retire independently. DCT is offered after its Home
-  // response is accepted, matching CPL2's s_snpresp -> s_dct ordering.
+  // Home and DCT tasks retire independently. DCT is offered only after the
+  // downstream Snoop response has been accepted.
   val downDatFrom5 = s5_valid && s5.pendDownDat
   val downDatFrom4 = s4_valid && s4.pendDownDat && !downDatFrom5 && !s4.datFromDS
   val downDatFrom3 = active && s3DownDatWant && !downDatFrom5 && !downDatFrom4
@@ -356,8 +356,8 @@ class MainPipe(p: CacheParams) extends Module {
   val dctFire5 = dctFrom5 && io.chiDCTTask.ready
 
   val downDatFire = downDatFire3 || downDatFire4 || downDatFire5
-  io.victimReleaseDone.valid := downDatFire && downDatSel.releaseVictim
-  io.victimReleaseDone.bits := downDatSel.mshrId
+  io.victimDataDone.valid := downDatFire && downDatSel.sendVictimData
+  io.victimDataDone.bits := downDatSel.mshrId
 
   // ---------------- s3 side effects ----------------
   val snoopInvalidates = snoopInvalidatesNow
@@ -366,20 +366,20 @@ class MainPipe(p: CacheParams) extends Module {
   val drainInstalls = isDrain && !task.denied && !io.nestedwbDataValid
   val nestedDirectoryHit = io.dirResp_s3.valid && io.dirResp_s3.bits.hit &&
     io.dirResp_s3.bits.tag === task.tag && io.dirResp_s3.bits.way === task.way
-  val cleanReleaseStore = victimReleaseData && task.opcode === InternalOpcode.CleanShared && !task.denied
-  val snoopInstalls = snoopWbbData && (!task.snpHitRelease || nestedDirectoryHit) &&
+  val cleanVictimStore = victimTxData && task.opcode === InternalOpcode.CleanShared && !task.denied
+  val snoopInstalls = snoopWbbData && (!task.snpHitVictim || nestedDirectoryHit) &&
     !task.denied && snoopNextState =/= CacheState.I
-  val probeInstalls = reqWbbData && !task.denied && task.opcode =/= InternalOpcode.MakeUnique
+  val reqSnoopInstalls = reqWbbData && !task.denied && task.opcode =/= InternalOpcode.MakeUnique
   val localRead = active && !needsMshr && !task.mshrTask && InternalOpcode.isRead(task.opcode)
-  io.dsReq_s3.valid := localRead || snoopDsRead || snoopInstalls || probeInstalls || probeStorageRead ||
-    dirtyVictimCapture || dirtyCmoCapture || isVictimCapture || drainInstalls || cleanReleaseStore || installRefill
+  io.dsReq_s3.valid := localRead || snoopDsRead || snoopInstalls || reqSnoopInstalls || reqSnoopStorageRead ||
+    dirtyVictimCapture || dirtyCmoCapture || isVictimCapture || drainInstalls || cleanVictimStore || installRefill
   val dsReqComputed = Wire(new DSRequest(p))
   dsReqComputed.set := task.set
   dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way,
     Mux(task.mshrTask, task.way, dir.way))
-  val dsWdataComputed = Mux(isDrain || reqWbbData || snoopWbbData || cleanReleaseStore, io.writeBackBufResp_s3.bits,
+  val dsWdataComputed = Mux(isDrain || reqWbbData || snoopWbbData || cleanVictimStore, io.writeBackBufResp_s3.bits,
     Mux(isReplay, io.refillBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p))))
-  dsReqComputed.wen := installRefill || drainInstalls || probeInstalls || snoopInstalls || cleanReleaseStore
+  dsReqComputed.wen := installRefill || drainInstalls || reqSnoopInstalls || snoopInstalls || cleanVictimStore
   when (io.dsReq_s3.valid) {
     dsReq_q := dsReqComputed
     dsWdata_q := dsWdataComputed
@@ -392,22 +392,22 @@ class MainPipe(p: CacheParams) extends Module {
   val localReqMetaWrite = active && !needsMshr && !task.mshrTask && dir.hit &&
     (task.opcode === InternalOpcode.ReadShared ||
       task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.MakeUnique)
-  val reqProbeMetaWrite = isReqProbeReplay && !task.denied
+  val reqSnoopMetaWrite = isReqSnoopReplay && !task.denied
   val snoopMetaWrite = active && isSnoop && dir.hit && !needsMshr &&
-    (!task.snpHitRelease || nestedDirectoryHit) &&
+    (!task.snpHitVictim || nestedDirectoryHit) &&
     (snoopError || task.mshrTask || DownstreamSnoopTable.metaWrite(task.chiOpcode, dir.hit, snoopState))
   val cmoMetaWrite = cmoComplete && dir.hit && !task.denied
   val errorInvalidate = active && task.denied &&
-    (task.mshrTask && dir.hit && !task.releaseVictim && !task.requestVictim && !task.copySnoopData && !task.captureVictim ||
+    (task.mshrTask && dir.hit && !task.sendVictimData && !task.sendVictimReq && !task.copySnoopData && !task.captureVictim ||
       isDrain && !io.nestedwbDataValid)
   val invalidateCmoAtAlloc = active && !task.mshrTask && dir.hit &&
     (task.opcode === InternalOpcode.CleanInvalid || task.opcode === InternalOpcode.MakeInvalid)
   val drainMetaWrite = drainInstalls
   io.metaWReq.valid := installRefill || makeUniqueInstall || snoopMetaWrite || cmoMetaWrite || isCmoMeta || invalidateCmoAtAlloc || errorInvalidate ||
-    localReqMetaWrite || reqProbeMetaWrite || drainMetaWrite || evictMetaWrite
+    localReqMetaWrite || reqSnoopMetaWrite || drainMetaWrite || evictMetaWrite
   io.metaWReq.bits.set := task.set
   io.metaWReq.bits.way := Mux(installRefill || makeUniqueInstall, io.replResp_s3.bits.way,
-    Mux(isDrain || reqProbeMetaWrite || isCmoMeta, task.way, dir.way))
+    Mux(isDrain || reqSnoopMetaWrite || isCmoMeta, task.way, dir.way))
   io.metaWReq.bits.meta := Mux(installRefill || makeUniqueInstall, io.replResp_s3.bits.meta, dir.meta)
   val localReqMetaState = Mux(task.opcode === InternalOpcode.MakeUnique, CacheState.UC,
     Mux(task.opcode === InternalOpcode.ReadShared,
@@ -456,7 +456,7 @@ class MainPipe(p: CacheParams) extends Module {
     when (task.opcode =/= InternalOpcode.CleanShared) { io.metaWReq.bits.meta.clientState := 0.U }
     io.metaWReq.bits.meta.dataErr := task.corrupt
   }.elsewhen (evictMetaWrite) {
-    // Evict releases the upstream copy; L2 keeps its state and stored data.
+    // Evict invalidates the upstream copy; L2 keeps its state and stored data.
     io.metaWReq.bits.meta.client := false.B
     io.metaWReq.bits.meta.clientState := 0.U
   }.elsewhen (localReqMetaWrite) {
@@ -466,7 +466,7 @@ class MainPipe(p: CacheParams) extends Module {
     io.metaWReq.bits.meta.clientID := task.srcID
     io.metaWReq.bits.meta.alias := task.alias
     io.metaWReq.bits.meta.accessed := true.B
-  }.elsewhen (reqProbeMetaWrite) {
+  }.elsewhen (reqSnoopMetaWrite) {
     io.metaWReq.bits.meta.state := Mux(task.opcode === InternalOpcode.MakeUnique, CacheState.UC,
       Mux(task.opcode === InternalOpcode.ReadOnce || dir.meta.state === CacheState.UD,
         dir.meta.state, Mux(task.opcode === InternalOpcode.ReadUnique, CacheState.UC, CacheState.SC)))
@@ -499,10 +499,10 @@ class MainPipe(p: CacheParams) extends Module {
   io.nestedwb.bits.set := task.set
   io.nestedwb.bits.tag := task.tag
   io.nestedwb.bits.cSetDirty := isDrain || isCopySnoop
-  // CPL2 c_set_dirty describes invalidating ReleaseData, while Compact
-  // Snoop data copy may retain SC/UC. Preserve the MSHR's received client state.
+  // Snoop data copied into the WBB may retain SC/UC even when an invalidating
+  // upstream data transfer would clear the client state.
   io.nestedwb.bits.cRetainClient := isCopySnoop
-  io.nestedwb.bits.bInvDirty := isSnoop && task.snpHitRelease && !task.snpHitReleaseToClean &&
+  io.nestedwb.bits.bInvDirty := isSnoop && task.snpHitVictim && !task.snpHitVictimToClean &&
     task.chiOpcode =/= DownstreamSnoopOpcode.SnpQuery &&
     task.chiOpcode =/= DownstreamSnoopOpcode.SnpStashShared &&
     task.chiOpcode =/= DownstreamSnoopOpcode.SnpStashUnique
@@ -520,7 +520,7 @@ class MainPipe(p: CacheParams) extends Module {
   // ---------------- stage advance ----------------
   val s3PendUpRsp = active && s3UpRspWant && !upRspFire3
   val s3PendUpDat = (active && s3UpDatWant && !upDatFire3) || s3DeferUpDat
-  val s3PendDownReq = active && task.requestVictim && !downReqFire3
+  val s3PendDownReq = active && task.sendVictimReq && !downReqFire3
   val s3PendDownRsp = active && s3DownRspWant && !downRspFire3
   val s3PendDownDat = (active && s3DownDatWant && !downDatFire3) || s3DeferDownDat
   val s3PendDct = s3DctWant && !dctFire3 || s3DeferDct
@@ -554,7 +554,7 @@ class MainPipe(p: CacheParams) extends Module {
   feedbackQueue.io.enq.bits.traceTag := prefetchDoneTask.prefetchTraceTag
   assert(!feedbackQueue.io.enq.valid || feedbackQueue.io.enq.ready, "prefetch completion lost its reserved feedback slot")
 
-  // The single completion port grants s5 > s4 > s3. A losing stage keeps
+  // The single completion port prioritizes s5 > s4 > s3. A losing stage keeps
   // its completion obligation as a data-free shell in the next stage.
   val s3Advance = active && (s3PendAny || s3VictimCapture || (s3DoneClaim && !s3Pulse))
   val s5Ready = !s5_valid || s5AllFired
@@ -563,7 +563,7 @@ class MainPipe(p: CacheParams) extends Module {
   val s4Ready = !s4_valid || s4Retires || s4Advances
   val s3Capture = active && (!s3Advance || s4Ready)
   io.snoopDataDone.valid := s3Capture && task.writeBackId >= p.mshrCount.U &&
-    (isCopySnoop && io.nestedwbDataValid || snoopWbbData && !task.snpHitRelease || reqWbbData)
+    (isCopySnoop && io.nestedwbDataValid || snoopWbbData && !task.snpHitVictim || reqWbbData)
   when (isCopySnoop) {
     assert(io.nestedwbDataValid, "Snoop data copy has no reserved MSHR destination")
   }
@@ -589,7 +589,7 @@ class MainPipe(p: CacheParams) extends Module {
   when (s3Advance && s4Ready) {
     s4.task := s3TxTask
     // Victim capture is an intermediate replay. Its terminal token stays
-    // in the MSHR until victim release permits the final refill completion.
+    // Keep the final refill completion in the MSHR until Victim data is sent.
     s4.task.pftResp := task.pftResp && !needsMshr && !s3Pulse && (!task.mshrTask || s3DoneEn)
     s4.data := s3CapData
     s4.pendUpRsp := s3PendUpRsp

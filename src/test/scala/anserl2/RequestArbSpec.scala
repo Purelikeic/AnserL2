@@ -182,9 +182,9 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.clock.step(3)
       dut.io.snpTask.valid.poke(true.B)
       dut.io.snpTask.bits.channel.poke(TaskChannel.Snp)
-      dut.io.snpTask.bits.snpHitRelease.poke(true.B)
-      dut.io.snpTask.bits.snpHitReleaseIdx.poke(0.U)
-      dut.io.snpTask.bits.snpHitReleaseMeta.state.poke(1.U)
+      dut.io.snpTask.bits.snpHitVictim.poke(true.B)
+      dut.io.snpTask.bits.snpHitVictimIdx.poke(0.U)
+      dut.io.snpTask.bits.snpHitVictimMeta.state.poke(1.U)
       dut.io.msInfo(0).valid.poke(true.B)
       dut.io.msInfo(0).bits.meta.state.poke(CacheState.UD)
       dut.io.msInfo(0).bits.replaceData.poke(true.B)
@@ -194,8 +194,8 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.snpTask.valid.poke(false.B)
       dut.clock.step()
       dut.io.taskToPipe_s2.valid.expect(true.B)
-      dut.io.taskToPipe_s2.bits.snpHitReleaseMeta.state.expect(3.U)
-      dut.io.taskToPipe_s2.bits.snpHitReleaseWithData.expect(true.B)
+      dut.io.taskToPipe_s2.bits.snpHitVictimMeta.state.expect(3.U)
+      dut.io.taskToPipe_s2.bits.snpHitVictimWithData.expect(true.B)
       dut.io.taskToPipe_s2.bits.way.expect(1.U)
     }
   }

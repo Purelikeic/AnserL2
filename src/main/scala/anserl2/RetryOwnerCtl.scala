@@ -5,17 +5,17 @@ import chisel3.util._
 
 class RoutedCredit(d: ChiParams, ownerBits: Int) extends Bundle {
   val owner = UInt(ownerBits.W)
-  val grant = new CHIDownstreamResp(d)
+  val pCrdGrant = new CHIDownstreamResp(d)
 }
 
-/** Associative retry/credit ownership. An unmatched early grant must not
+/** Associative retry/credit ownership. An unmatched early pCrdGrant must not
   * prevent other issuers' matching credits from making forward progress. */
 class RetryOwnerCtl(d: ChiParams, p: CacheParams) extends Module {
   private val ownerBits = p.mshrBits + p.sliceBits
   private val entries = 1 << ownerBits
   val io = IO(new Bundle {
     val retry = Input(Valid(new CHIDownstreamResp(d)))
-    val grant = Flipped(Decoupled(new CHIDownstreamResp(d)))
+    val pCrdGrant = Flipped(Decoupled(new CHIDownstreamResp(d)))
     val routed = Decoupled(new RoutedCredit(d, ownerBits))
     val ownerCount = Output(UInt(Widths.index(entries + 1).W))
     val creditCount = Output(UInt(Widths.index(entries + 1).W))
@@ -38,13 +38,13 @@ class RetryOwnerCtl(d: ChiParams, p: CacheParams) extends Module {
   val owner = Mux(held, heldOwner, candidateOwner(selectedCredit))
   io.routed.valid := held || candidates.asUInt.orR
   io.routed.bits.owner := owner
-  io.routed.bits.grant := credits(selectedCredit)
-  io.routed.bits.grant.txnID := owner
+  io.routed.bits.pCrdGrant := credits(selectedCredit)
+  io.routed.bits.pCrdGrant.txnID := owner
 
   val freeCredits = VecInit((0 until entries).map(g => !creditValid(g) ||
     io.routed.fire && selectedCredit === g.U))
   val creditAlloc = PriorityEncoder(freeCredits)
-  io.grant.ready := freeCredits.asUInt.orR
+  io.pCrdGrant.ready := freeCredits.asUInt.orR
   when (io.routed.valid && !io.routed.ready) {
     held := true.B
     heldOwner := owner
@@ -55,9 +55,9 @@ class RetryOwnerCtl(d: ChiParams, p: CacheParams) extends Module {
     creditValid(selectedCredit) := false.B
     held := false.B
   }
-  when (io.grant.fire) {
+  when (io.pCrdGrant.fire) {
     creditValid(creditAlloc) := true.B
-    credits(creditAlloc) := io.grant.bits
+    credits(creditAlloc) := io.pCrdGrant.bits
   }
   when (io.retry.valid) {
     val id = io.retry.bits.txnID(ownerBits - 1, 0)
@@ -68,8 +68,8 @@ class RetryOwnerCtl(d: ChiParams, p: CacheParams) extends Module {
     source(id) := io.retry.bits.srcID
     kind(id) := io.retry.bits.pCrdType
   }
-  when (io.grant.valid) {
-    assert(io.grant.bits.opcode === DownstreamResponseOpcode.PCrdGrant, "non-credit response in credit pool")
+  when (io.pCrdGrant.valid) {
+    assert(io.pCrdGrant.bits.opcode === DownstreamResponseOpcode.PCrdGrant, "non-credit response in credit pool")
   }
   assert(!held || creditValid(heldCredit) && valid(heldOwner), "held credit lost its reservation")
 }

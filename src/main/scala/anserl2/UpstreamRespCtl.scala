@@ -23,10 +23,10 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val setReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.setBits.W))))
   val tagReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.tagBits.W))))
 
-  val releaseValid = io.compAck.valid && io.compAck.bits.txnID < p.mshrCount.U
-  val releaseId = io.compAck.bits.txnID(p.mshrBits - 1, 0)
+  val retireValid = io.compAck.valid && io.compAck.bits.txnID < p.mshrCount.U
+  val retireId = io.compAck.bits.txnID(p.mshrBits - 1, 0)
   val freeMask = VecInit((0 until p.mshrCount).map(i => !validReg(i) ||
-    (releaseValid && releaseId === i.U))).asUInt
+    (retireValid && retireId === i.U))).asUInt
   val hasFree = freeMask.orR
   val allocId = PriorityEncoder(freeMask)
 
@@ -80,8 +80,8 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val allocFire = (io.rspIn.fire || io.datIn.fire) && chooseNeedsAck
   val allocSrc = Mux(chooseRsp, io.rspIn.bits.srcID, io.datIn.bits.task.srcID)
   val allocTxn = Mux(chooseRsp, io.rspIn.bits.txnID, io.datIn.bits.task.txnID)
-  when (releaseValid) {
-    validReg(releaseId) := false.B
+  when (retireValid) {
+    validReg(retireId) := false.B
   }
   when (allocFire) {
     validReg(selectedDbid) := true.B
@@ -98,8 +98,8 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   }
 
   when (io.compAck.valid) {
-    assert(releaseValid && validReg(releaseId), "CompAck does not match a live response context")
-    assert(srcReg(releaseId) === io.compAck.bits.srcID,
+    assert(retireValid && validReg(retireId), "CompAck does not match a live response context")
+    assert(srcReg(retireId) === io.compAck.bits.srcID,
       "CompAck source does not match response context")
   }
 }

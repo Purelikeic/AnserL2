@@ -136,18 +136,18 @@ class Directory(p: CacheParams) extends Module {
   val freshReplacement_s3 = RegEnable(!ownerHasWay, read_s2_valid)
   val chosenMeta = response_s3.meta
   val chosenWay = response_s3.way
-  val acquiringHit = request_s3.channel === TaskChannel.Req &&
+  val cacheableReqHit = request_s3.channel === TaskChannel.Req &&
     (InternalOpcode.needsCompAck(request_s3.opcode) || InternalOpcode.isStash(request_s3.opcode))
-  val releaseHit = request_s3.channel === TaskChannel.Evt
-  val updateHit = resultValid && response_s3.hit && (acquiringHit || releaseHit) && !request_s3.refill
+  val evtHit = request_s3.channel === TaskChannel.Evt
+  val updateHit = resultValid && response_s3.hit && (cacheableReqHit || evtHit) && !request_s3.refill
   val updateRefill = resultValid && request_s3.refill && freshReplacement_s3 && !replacement_s3.retry
   replacerWen := updateHit || updateRefill
   val isPrefetch = request_s3.refill && request_s3.refillPrefetch ||
-    !request_s3.refill && acquiringHit && InternalOpcode.isStash(request_s3.opcode) ||
-    releaseHit && chosenMeta.prefetch
-  // Compact Req read/Stash and Evt release substitute CPL2 A Acquire/Hint and C Release.
+    !request_s3.refill && cacheableReqHit && InternalOpcode.isStash(request_s3.opcode) ||
+    evtHit && chosenMeta.prefetch
+  // Compact CHI REQ and EVT activity feed the replacement policy directly.
   // Keep ReadOnce's existing non-persistent qualification outside promotion.
-  val reqType = ReplacementRequest(origin_s3(chosenWay), releaseHit, isPrefetch, request_s3.refill)
+  val reqType = ReplacementRequest(origin_s3(chosenWay), evtHit, isPrefetch, request_s3.refill)
   dueling.io.set := request_s3.set
   dueling.io.refillMiss := resultValid && request_s3.refill && freshReplacement_s3 && !response_s3.hit
   val nextRrpv = DRRIP.next(rrpv_s3, chosenWay, response_s3.hit,

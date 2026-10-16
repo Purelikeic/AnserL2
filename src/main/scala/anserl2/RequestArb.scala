@@ -82,14 +82,14 @@ class RequestArb(p: CacheParams) extends Module {
     task_s2_valid && task_s2.set === task.set || taskPipe_valid && taskPipe_q.set === task.set
   val evtSelected = !replaySelected && io.evtTask.valid && !pendingSet(io.evtTask.bits) && !txBlocked(io.evtTask.bits) &&
     !(io.evtTask.bits.writeBackFull && io.fromMSHRCtl.blockEVT) && !io.fromMainPipe.blockEVT
-  val snpOwnerConflict = !io.snpTask.bits.snpHitRelease && io.msInfo.map(s =>
+  val snpOwnerConflict = !io.snpTask.bits.snpHitVictim && io.msInfo.map(s =>
     s.valid && !s.bits.willFree && s.bits.set === io.snpTask.bits.set &&
-      (s.bits.tag === io.snpTask.bits.tag && s.bits.wGrantFirst ||
+      (s.bits.tag === io.snpTask.bits.tag && s.bits.wCompFirst ||
         s.bits.wReplResp && s.bits.meta.state =/= CacheState.I && s.bits.metaTag === io.snpTask.bits.tag))
     .reduce(_ || _)
   val snpSelected = !replaySelected && !evtSelected && io.snpTask.valid && !pendingSet(io.snpTask.bits) &&
     !snpOwnerConflict && !txBlocked(io.snpTask.bits) &&
-    !(io.fromMSHRCtl.blockSNP && !io.snpTask.bits.snpHitRelease) && !io.fromMainPipe.blockSNP
+    !(io.fromMSHRCtl.blockSNP && !io.snpTask.bits.snpHitVictim) && !io.fromMainPipe.blockSNP
   val reqConflict = io.msInfo.map(s => s.valid && !s.bits.willFree &&
     s.bits.set === io.reqTask.bits.set &&
     (io.reqTask.bits.cmoAll || s.bits.tag === io.reqTask.bits.tag ||
@@ -105,13 +105,13 @@ class RequestArb(p: CacheParams) extends Module {
   selectedTask := Mux(replaySelected, replayTask,
     Mux(evtSelected, io.evtTask.bits,
       Mux(snpSelected, io.snpTask.bits, io.reqTask.bits)))
-  when (snpSelected && io.snpTask.bits.snpHitRelease) {
-    val owner = io.msInfo(io.snpTask.bits.snpHitReleaseIdx)
+  when (snpSelected && io.snpTask.bits.snpHitVictim) {
+    val owner = io.msInfo(io.snpTask.bits.snpHitVictimIdx)
     // Ingress holds the owner identity; accept the current ownership snapshot
     // only at this pipeline boundary. Earlier nested operations may update it.
-    selectedTask.snpHitReleaseMeta := owner.bits.meta.asUInt.asTypeOf(new MetaSnapshot(p))
-    selectedTask.snpHitReleaseWithData := owner.bits.replaceData
-    selectedTask.snpHitReleaseToClean := owner.bits.releaseToClean
+    selectedTask.snpHitVictimMeta := owner.bits.meta.asUInt.asTypeOf(new MetaSnapshot(p))
+    selectedTask.snpHitVictimWithData := owner.bits.replaceData
+    selectedTask.snpHitVictimToClean := owner.bits.victimToClean
     selectedTask.way := owner.bits.way
     assert(owner.valid, "nested Snoop lost its reserved MSHR owner")
   }
@@ -168,10 +168,10 @@ class RequestArb(p: CacheParams) extends Module {
   io.refillBufRead_s2.bits.id := task_s2.mshrId
   io.writeBackBufRead_s2.valid := task_s2_valid &&
     (task_s2.mshrTask && (task_s2.drainWriteBack || task_s2.replaceData) ||
-      task_s2.snpHitRelease && task_s2.snpHitReleaseWithData)
-  io.writeBackBufRead_s2.bits.id := Mux(task_s2.snpHitRelease,
-    task_s2.snpHitReleaseIdx,
-    Mux(task_s2.drainWriteBack || task_s2.replaceData && !task_s2.releaseVictim,
+      task_s2.snpHitVictim && task_s2.snpHitVictimWithData)
+  io.writeBackBufRead_s2.bits.id := Mux(task_s2.snpHitVictim,
+    task_s2.snpHitVictimIdx,
+    Mux(task_s2.drainWriteBack || task_s2.replaceData && !task_s2.sendVictimData,
       task_s2.writeBackId, task_s2.mshrId))
 
   io.s1Entrance.valid := selectedFire &&

@@ -45,7 +45,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         dut.io.in.valid.poke(true.B)
         dut.io.mshrInfo(0).valid.poke(true.B)
         dut.io.mshrInfo(0).bits.isPrefetch.poke(true.B)
-        dut.io.mshrInfo(0).bits.wGrantFirst.poke(granted.B)
+        dut.io.mshrInfo(0).bits.wCompFirst.poke(granted.B)
         dut.io.mshrInfo(0).bits.set.poke(1.U)
         dut.io.mshrInfo(0).bits.tag.poke("h123".U)
         dut.io.aMergeTask.valid.expect(false.B)

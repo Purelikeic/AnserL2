@@ -3,8 +3,7 @@ package anserl2.prefetch
 import chisel3._
 import chisel3.util._
 
-/** CPL2 training delay queue. Full entries drop a newly accepted training
-  * sample, including a simultaneous full dequeue, rather than backpressuring
+/** Training delay queue. Full entries drop a newly accepted training sample, including a simultaneous full dequeue, rather than backpressuring
   * the demand path. The offered expired head stays immutable until consumed. */
 class DelayQueue(addrBits: Int, params: BOPParameters = BOPParameters()) extends Module {
   require(addrBits > 6)

@@ -69,7 +69,7 @@ class CHITXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.task.bits.chiOpcode.poke("h12".U)
       dut.io.task.bits.size.poke(5.U)
       dut.io.task.bits.memAttr.poke(13.U)
-      dut.io.task.bits.expCompData.poke(true.B)
+      dut.io.task.bits.expCompAck.poke(true.B)
       dut.io.task.bits.allowRetry.poke(true.B)
       dut.io.task.bits.pCrdType.poke(0.U)
       dut.io.req.ready.poke(false.B)

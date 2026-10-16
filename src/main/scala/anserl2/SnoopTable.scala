@@ -3,7 +3,7 @@ package anserl2
 import chisel3._
 import chisel3.util._
 
-/** Downstream CHI E.b Snoop rules from CoupledL2 MainPipe/MSHR. */
+/** Downstream CHI E.b Snoop state and response rules. */
 object DownstreamSnoopTable {
   val RespI = 0.U(3.W)
   val RespSC = 1.U(3.W)
@@ -28,8 +28,7 @@ object DownstreamSnoopTable {
     DownstreamSnoopOpcode.SnpUniqueStash, DownstreamSnoopOpcode.SnpCleanInvalid,
     DownstreamSnoopOpcode.SnpMakeInvalid, DownstreamSnoopOpcode.SnpMakeInvalidStash)
 
-  /** Adapt the CPL2 probe target (toN/toB/toT) to the Compact CHI
-    * invalid/shared/clean Snoop set. Keep this classifier with the state table. */
+  /** Map a downstream CHI Snoop onto the Compact CHI invalid/shared/clean set. */
   def reverseSnoop(op: UInt, state: CacheState.Type): UInt = {
     val discard = oneOf(op, DownstreamSnoopOpcode.SnpMakeInvalid,
       DownstreamSnoopOpcode.SnpMakeInvalidStash)

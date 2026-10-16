@@ -3,7 +3,7 @@ package anserl2
 import chisel3._
 import chisel3.util._
 
-/** CPL2 TXREQ boundary: reserved MainPipe entrance, then MSHR entrance. */
+/** Downstream TXREQ boundary with a reserved MainPipe entrance. */
 class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   require(d.addrBits == p.addrBits)
   require(p.lineOffsetBits == 6, "TXREQ address reconstruction assumes 64-byte lines")
@@ -49,7 +49,7 @@ class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   io.req.bits.addr := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(p.lineOffsetBits.W))
   io.req.bits.memAttr := task.memAttr
   io.req.bits.likelyShared := task.likelyShared
-  io.req.bits.expCompAck := task.expCompData
+  io.req.bits.expCompAck := task.expCompAck
   io.req.bits.allowRetry := task.allowRetry
   io.req.bits.pCrdType := task.pCrdType
   io.req.bits.traceTag := task.traceTag

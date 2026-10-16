@@ -3,10 +3,9 @@ package anserl2.prefetch
 import chisel3._
 import chisel3.util._
 
-/** CPL2 teacher learning phase: one candidate per eligible access, two-cycle
-  * RR feedback, strict greater-score winner/tie retention, round/score limits,
-  * and next-phase disable when the best score is below badScore. The exported
-  * phase record follows the XSCache committed-response convention. */
+/** Best-offset learning phase: one candidate per eligible access, two-cycle
+  * recent-request feedback, strict greater-score winner/tie retention, and
+  * round/score limits. */
 class OffsetScoreTable(addrBits: Int, params: BOPParameters = BOPParameters()) extends Module {
   val io = IO(new Bundle {
     val train = Flipped(Decoupled(UInt(addrBits.W)))

@@ -27,21 +27,21 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
     VecInit(Seq.fill(p.mshrCount)(false.B)))
   val reqBlock = io.msInfo.map(s => s.valid && !s.bits.willFree &&
     s.bits.set === set && s.bits.tag === tag &&
-    (s.bits.wGrantFirst || s.bits.aliasTask && !s.bits.wRsnoopAckLast) &&
-    (s.bits.blockRefill || s.bits.wReleaseAck)).reduce(_ || _)
+    (s.bits.wCompFirst || s.bits.aliasTask && !s.bits.wRsnoopAckLast) &&
+    (s.bits.blockRefill || s.bits.wVictimResp)).reduce(_ || _)
   val cmoBlock = io.msInfo.map(s => s.valid && !s.bits.willFree && s.bits.dirHit &&
     s.bits.meta.state =/= CacheState.I && !s.bits.sCmoResp &&
-    (!s.bits.sRelease || !s.bits.wRsnoopAckLast || !s.bits.sCmoMetaW)).reduce(_ || _)
+    (!s.bits.sVictimReq || !s.bits.wRsnoopAckLast || !s.bits.sCmoMetaW)).reduce(_ || _)
   val replaceBlock = io.msInfo.zipWithIndex.map { case (s, i) =>
     s.valid && !s.bits.willFree && s.bits.set === set && s.bits.metaTag === tag &&
       !s.bits.dirHit && s.bits.meta.state =/= CacheState.I && s.bits.sCmoResp &&
-      s.bits.wReplResp && (!s.bits.wRsnoopAckLast || s.bits.wReleaseAck || !previousRepl(i) ||
+      s.bits.wReplResp && (!s.bits.wRsnoopAckLast || s.bits.wVictimResp || !previousRepl(i) ||
         s.bits.meta.state === CacheState.UD && !s.bits.replaceData)
   }.reduce(_ || _)
   val nestMask = VecInit(io.msInfo.zipWithIndex.map { case (s, i) =>
     s.valid && s.bits.set === set && s.bits.metaTag === tag &&
       (!s.bits.dirHit || !s.bits.sCmoResp) && s.bits.meta.state =/= CacheState.I &&
-      previousRepl(i) && s.bits.wRsnoopAckLast && !s.bits.wReleaseAck &&
+      previousRepl(i) && s.bits.wRsnoopAckLast && !s.bits.wVictimResp &&
       (s.bits.meta.state =/= CacheState.UD || s.bits.replaceData)
   })
   val nestId = PriorityEncoder(nestMask)
@@ -67,11 +67,11 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
   task.fwdTxnID := queue.io.deq.bits.fwdTxnID
   task.retToSrc := queue.io.deq.bits.retToSrc
   task.wayMask := Fill(p.ways, 1.U(1.W))
-  task.snpHitRelease := nestMask.asUInt.orR
-  task.snpHitReleaseIdx := nestId
-  task.snpHitReleaseMeta := nestInfo.meta.asUInt.asTypeOf(new MetaSnapshot(p))
-  task.snpHitReleaseToClean := nestInfo.releaseToClean
-  task.snpHitReleaseWithData := nestInfo.replaceData
+  task.snpHitVictim := nestMask.asUInt.orR
+  task.snpHitVictimIdx := nestId
+  task.snpHitVictimMeta := nestInfo.meta.asUInt.asTypeOf(new MetaSnapshot(p))
+  task.snpHitVictimToClean := nestInfo.victimToClean
+  task.snpHitVictimWithData := nestInfo.replaceData
   task.way := nestInfo.way
   val fwdSnoop = queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpSharedFwd ||
     queue.io.deq.bits.opcode === DownstreamSnoopOpcode.SnpCleanFwd ||
@@ -106,12 +106,12 @@ class CHIRXSNP(d: ChiParams, p: CacheParams) extends Module {
   when (io.task.fire) { held := false.B }
   queue.io.deq.ready := io.task.fire
   // Lock from the raw nesting window, independent of willFree. Feeding the
-  // release lookahead back into this reservation would create a cycle.
-  // A CMO blocked before release must still be allowed to issue its WBF.
-  val cmoBeforeRelease = io.msInfo.map(s => s.valid && s.bits.dirHit &&
+  // The Victim lookahead must not feed back into this reservation.
+  // A CMO blocked before its Victim request must still be allowed to issue WBF.
+  val cmoVictimBlocked = io.msInfo.map(s => s.valid && s.bits.dirHit &&
     s.bits.meta.state =/= CacheState.I && !s.bits.sCmoResp &&
-    (!s.bits.sRelease || !s.bits.wRsnoopAckLast || !s.bits.sCmoMetaW)).reduce(_ || _)
-  io.nestedPending.valid := Mux(held, heldTask.snpHitRelease,
-    queue.io.deq.valid && nestMask.asUInt.orR && !cmoBeforeRelease && !wbfBlock)
-  io.nestedPending.bits := Mux(held, heldTask.snpHitReleaseIdx, nestId)
+    (!s.bits.sVictimReq || !s.bits.wRsnoopAckLast || !s.bits.sCmoMetaW)).reduce(_ || _)
+  io.nestedPending.valid := Mux(held, heldTask.snpHitVictim,
+    queue.io.deq.valid && nestMask.asUInt.orR && !cmoVictimBlocked && !wbfBlock)
+  io.nestedPending.bits := Mux(held, heldTask.snpHitVictimIdx, nestId)
 }

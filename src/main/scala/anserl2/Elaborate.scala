@@ -14,7 +14,7 @@ object Elaborate extends App {
     new L2Cache(CompactChiParams(), ChiParams(), CacheParams()),
     targetArgs,
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info",
-      // Same setting as CoupledL2 TestTop: tolerate legacy Chisel metadata
+      // Accept legacy Chisel Enum metadata emitted by this standalone design.
       // (including Enum annotations) when using a newer native firtool.
       "--disable-annotation-unknown")
   )

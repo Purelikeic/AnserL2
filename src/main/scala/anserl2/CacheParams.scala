@@ -8,7 +8,7 @@ final case class CacheParams(
   ways: Int = 8,
   lineBytes: Int = 64,
   beatBytes: Int = 32,
-  // Per-slice MSHR-owned refill/release data and downstream TXREQ capacity.
+  // MSHR-owned refill/Victim data and downstream TXREQ capacity per Slice.
   mshrCount: Int = 16,
   // Compact CHI WBF/Snoop receive reservations; kept separate from MSHR slots.
   wbbReserved: Int = 8,

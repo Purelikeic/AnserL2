@@ -66,11 +66,11 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   io.snoopDataToMSHR.bits := io.dataResp.bits
   io.snoopDataToMSHR.bits.txnID := ownerReg(datSlot)
 
-  val releases = VecInit((0 until p.wbbReserved).map(i =>
+  val retires = VecInit((0 until p.wbbReserved).map(i =>
     (rspMatch && rspSlot === i.U) ||
       (io.snoopDataDone.valid && inPool(io.snoopDataDone.bits) && poolSlot(io.snoopDataDone.bits) === i.U) ||
       (io.drainDone.valid && inPool(io.drainDone.bits) && poolSlot(io.drainDone.bits) === i.U)))
-  val freeMask = VecInit((0 until p.wbbReserved).map(i => !validReg(i) || releases(i))).asUInt
+  val freeMask = VecInit((0 until p.wbbReserved).map(i => !validReg(i) || retires(i))).asUInt
   io.freeCount := PopCount(freeMask)
 
   val snoopQueue = Module(new Queue(new CCHISnoopTask(c), 4))
@@ -119,7 +119,7 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
       io.dataResp.bits.respErr === CompactChiRespErr.DERR || io.dataResp.bits.respErr === CompactChiRespErr.NDERR
   }
   for (i <- 0 until p.wbbReserved) {
-    when (releases(i)) {
+    when (retires(i)) {
       validReg(i) := false.B
       maskReg(i) := 0.U
       drainSentReg(i) := false.B
@@ -165,11 +165,11 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   when (io.snoopDataDone.valid) {
     val slot = poolSlot(io.snoopDataDone.bits)
     assert(inPool(io.snoopDataDone.bits) && validReg(slot) && snoopReg(slot) && maskReg(slot) === fullMask,
-      "Snoop data released before MainPipe captured a complete line")
+      "Snoop data retired before MainPipe captured a complete line")
   }
   when (io.drainDone.valid) {
     val slot = poolSlot(io.drainDone.bits)
     assert(inPool(io.drainDone.bits) && validReg(slot) && !snoopReg(slot) && drainSentReg(slot),
-      "WBF reservation released without a drain")
+      "WBF reservation retired without a drain")
   }
 }

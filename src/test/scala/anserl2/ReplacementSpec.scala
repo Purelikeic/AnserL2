@@ -30,7 +30,7 @@ class VictimPolicyProbe extends Module {
     val state = Input(CacheState())
     val request = Input(UInt(4.W))
     val opcode = Output(UInt(7.W))
-    val cmoRelease = Output(Bool())
+    val cmoNeedsVictim = Output(Bool())
     val cmoCopyback = Output(Bool())
   })
   io.opcode := VictimWriteback.opcode(io.state, io.request)
@@ -41,7 +41,7 @@ class VictimPolicyProbe extends Module {
   dir.hit := io.state =/= CacheState.I
   dir.meta.state := io.state
   val progress = MSHRState.allocState(task, dir)
-  io.cmoRelease := !progress.s_release
+  io.cmoNeedsVictim := !progress.s_victimreq
   io.cmoCopyback := !progress.s_cbwrdata
 }
 
@@ -65,13 +65,13 @@ class ReplacementSpec extends AnyFlatSpec with ChiselScalatestTester {
         dut.io.state.poke(state)
         dut.io.request.poke(request)
         dut.io.opcode.expect(opcode)
-        dut.io.cmoRelease.expect(release.B)
+        dut.io.cmoNeedsVictim.expect(release.B)
         dut.io.cmoCopyback.expect(copyback.B)
       }
       for (state <- Seq(CacheState.I, CacheState.SC, CacheState.UC, CacheState.UD)) {
         dut.io.state.poke(state)
         dut.io.request.poke(InternalOpcode.MakeInvalid)
-        dut.io.cmoRelease.expect(false.B)
+        dut.io.cmoNeedsVictim.expect(false.B)
         dut.io.cmoCopyback.expect(false.B)
       }
     }

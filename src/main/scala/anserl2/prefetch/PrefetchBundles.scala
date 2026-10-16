@@ -10,8 +10,7 @@ object PrefetchSource {
   val External = 3
 }
 
-/** MainPipe training snapshot. Compact demand classification replaces the TL
-  * needHint training qualification; it does not implement early Hint scheduling.
+/** MainPipe training snapshot with Compact CHI demand classification.
   * Only cacheable demand misses or hits on prefetched blocks enter learning. */
 class PrefetchTrain(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)
@@ -35,9 +34,8 @@ class PrefetchRequest(p: CacheParams) extends Bundle {
   val traceTag = Bool()
 }
 
-/** Terminal feedback from the local Stash lifecycle. CPL2's teacher tables use
-  * delayed training addresses, not response-hit score bonuses. Feedback must not
-  * silently change the best-offset learning algorithm. */
+/** Terminal feedback from the local Stash lifecycle.
+  * Learning uses delayed training addresses rather than response-hit bonuses. */
 class PrefetchResponse(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)
   val vaddr = UInt(ProtocolWidths.vaddr.W)

@@ -138,8 +138,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // Transmit task admission accounting: every task already in the pipe
   // (s2/s3 by declared target, s4/s5 by pending target) plus the tasks
   // already queued reserve a slot in their target queue, so an in-flight
-  // task can never reach a full queue. MSHR replays are admitted with two
-  // slots of headroom (CoupledL2's blockMSHRReqEntrance rule).
+  // task can never reach a full queue. Reserve two slots for MSHR replay admission.
   def txQueueCount(target: Int): UInt = target match {
     case TxTarget.CchiRsp => cchiRspQueue.io.count
     case TxTarget.CchiDat => cchiDatQueue.io.count
@@ -227,7 +226,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mshrCtl.io.wbfInfo := writeBackCtl.io.info
   mshrCtl.io.replResp := directory.io.replResp
   mshrCtl.io.victimDataReady := mainPipe.io.victimDataReady
-  mshrCtl.io.victimReleaseDone := mainPipe.io.victimReleaseDone
+  mshrCtl.io.victimDataDone := mainPipe.io.victimDataDone
 
   mainPipe.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
   mainPipe.io.dirResp_s3 := directory.io.resp
@@ -293,7 +292,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mainPipe.io.nestedwbDataValid := mshrCtl.io.nestedwbDataId.valid
   for (i <- 0 until p.mshrCount) {
     val pending = Seq(requestArb.io.pending_s2, requestArb.io.taskToPipe_s2)
-      .map(t => t.valid && t.bits.snpHitRelease && t.bits.snpHitReleaseIdx === i.U)
+      .map(t => t.valid && t.bits.snpHitVictim && t.bits.snpHitVictimIdx === i.U)
     mshrCtl.io.nestedSnoopPending(i) :=
       (rxSnp.io.nestedPending.valid && rxSnp.io.nestedPending.bits === i.U) || pending.reduce(_ || _)
   }

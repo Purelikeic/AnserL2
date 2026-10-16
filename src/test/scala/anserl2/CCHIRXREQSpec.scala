@@ -96,4 +96,16 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.prefetchTask.ready.expect(true.B)
     }
   }
+
+  it should "block an unsupported request from entering the task path" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    val c = CompactChiParams()
+    test(new CCHIRXREQ(c, p)) { dut =>
+      clear(dut)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke("h05".U)
+      dut.io.task.valid.expect(false.B)
+      dut.io.req.ready.expect(false.B)
+    }
+  }
 }

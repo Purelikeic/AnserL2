@@ -3,14 +3,13 @@ package anserl2.utils
 import chisel3._
 import chisel3.util._
 
-/** XSCache utils/Replacer.scala request bits; Compact classification is done by Directory. */
+/** Compact CHI access classification bits used by the replacement policy. */
 object ReplacementRequest {
-  def apply(reused: Bool, release: Bool, prefetch: Bool, refill: Bool): UInt =
-    Cat(reused, release, prefetch, refill)
+  def apply(reused: Bool, eviction: Bool, prefetch: Bool, refill: Bool): UInt =
+    Cat(reused, eviction, prefetch, refill)
 }
 
-/** CPL2 Directory.scala origin write: use the old bit for this access, then write hit.
-  * A refill miss starts first-use; any eligible hit marks reuse (including a release). */
+/** Track whether the selected line has already been reused. */
 object OriginTracking {
   def next(origin: Vec[Bool], way: UInt, hit: Bool): Vec[Bool] = {
     val result = WireDefault(origin)
@@ -20,9 +19,7 @@ object OriginTracking {
 }
 
 private object RRIP {
-  /** XSCache StaticRRIP/BRRIP: two-bit arithmetic, selected-victim aging.
-    * BRRIP's random insertion is commented out in the reference; only cold
-    * release insertion differs. Invalid insertion and hits do not age peers. */
+  /** Two-bit RRIP update with a distinct insertion point for cold evictions. */
   def next(state: Vec[UInt], way: UInt, hit: Bool, invalid: Bool,
     coldInsertion: UInt, request: UInt): Vec[UInt] = {
     val result = Wire(Vec(state.length, UInt(2.W)))
@@ -30,11 +27,11 @@ private object RRIP {
     val demand = (request(2, 0) === 0.U && hit) ||
       request(2, 0) === 1.U || request === 12.U
     val prefetchRefill = request(2, 0) === 3.U
-    val coldRelease = request === 4.U || request(2, 0) === 6.U
+    val coldEviction = request === 4.U || request(2, 0) === 6.U
     for (i <- state.indices) {
       result(i) := Mux(way === i.U,
         Mux(demand, 0.U, Mux(prefetchRefill, 1.U,
-          Mux(coldRelease, coldInsertion, state(i)))),
+          Mux(coldEviction, coldInsertion, state(i)))),
         Mux(hit || invalid, state(i), state(i) + age))
     }
     result
@@ -57,9 +54,7 @@ object DRRIP {
     Mux(bimodal, BRRIP.next(state, way, hit, invalid, request),
       StaticRRIP.next(state, way, hit, invalid, request))
 
-  /** CPL2 Directory.scala complementary selection, including the overlapping
-    * boundary bit. Chisel zero-extends unequal halves before comparison.
-    * Tiny test geometries keep the existing all-SRRIP fallback. */
+  /** Complementary set selection for the two insertion policies. */
   def leaders(set: UInt, setBits: Int): (Bool, Bool) = {
     if (setBits < 2) (true.B, false.B)
     else {
@@ -70,8 +65,7 @@ object DRRIP {
     }
   }
 
-  /** CPL2 Directory PSEL: count leader refill misses, even a retry, independently
-    * of the successful RRPV write. The caller excludes an already reserved replay. */
+  /** Count leader-set refill misses independently of the successful RRPV write. */
   def nextPsel(psel: UInt, srripLeader: Bool, brripLeader: Bool, refillMiss: Bool): UInt =
     Mux(refillMiss && srripLeader && psel =/= 1023.U, psel + 1.U,
       Mux(refillMiss && brripLeader && psel =/= 0.U, psel - 1.U, psel))
@@ -93,9 +87,7 @@ class DRRIP(setBits: Int) extends Module {
 }
 
 object ReplacementWay {
-  /** XSCache maximal-RRPV/lowest-way tie; CPL2 Directory invalid preference and
-    * busy-way exclusion. AnserL2 also honors the request wayMask (CPL2's TODO).
-    * An invalid cache entry is preferred, whereas a disallowed/busy way is excluded. */
+  /** Maximal-RRPV, lowest-way selection with invalid-way preference and busy-way exclusion. */
   def select(state: Vec[UInt], wayMask: UInt, occupied: UInt, invalid: UInt): (Bool, UInt) = {
     val allowed = wayMask & ~occupied
     val invalidAllowed = invalid & allowed

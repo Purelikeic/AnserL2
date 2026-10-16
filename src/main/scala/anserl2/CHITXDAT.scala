@@ -41,8 +41,8 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
   io.dat.bits.opcode := taskReg.task.chiOpcode(d.datOpcodeBits - 1, 0)
   io.dat.bits.dbID := taskReg.task.dbID
   io.dat.bits.homeNID := taskReg.task.homeNID
-  // CPL2 TXDAT carries only OK/DERR. A producer marks unusable data
-  // corrupt; non-data errors are returned through the response path.
+  // TXDAT carries OK/DERR. A producer marks unusable data corrupt;
+  // non-data errors are returned through the response path.
   io.dat.bits.respErr := Mux(taskReg.task.corrupt, ChiRespErr.DERR, ChiRespErr.NoError)
   io.dat.bits.resp := taskReg.task.resp
   io.dat.bits.fwdState := taskReg.task.fwdState

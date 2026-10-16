@@ -3,7 +3,7 @@ package anserl2
 import chisel3._
 import chisel3.util.log2Ceil
 
-/** Widths taken from Compact CHI 0828 section 9.1 and the CPL2 defaults. */
+/** Widths taken from Compact CHI 0828 section 9.1. */
 final case class CompactChiParams(
   addrBits: Int = 48,
   upstreamNodeIdBits: Int = 7,
@@ -81,9 +81,6 @@ object DownstreamOpcode {
   val MakeInvalid = 0x0f.U(7.W)
   val CleanShared = 0x10.U(7.W)
   val CleanInvalid = 0x11.U(7.W)
-
-  def isRelease(opcode: UInt): Bool = opcode === Evict || opcode === WriteBackFull ||
-    opcode === WriteCleanFull || opcode === WriteEvictOrEvict
 }
 
 object DownstreamResponseOpcode {
@@ -95,8 +92,7 @@ object DownstreamResponseOpcode {
   val DBIDResp = 0x06.U(5.W)
   val PCrdGrant = 0x07.U(5.W)
   val SnpRespFwded = 0x09.U(5.W)
-  // Completion half of a separated response on the RSP channel (CPL2 chi
-  // opcode table, issue-C encoding).
+  // Completion half of a separated response on the RSP channel.
   val RespSepData = 0x0B.U(5.W)
 }
 
@@ -106,8 +102,7 @@ object DownstreamDataOpcode {
   val NonCopyBackWrData = 0x03.U(4.W)
   val SnpRespDataFwded = 0x06.U(4.W)
   val CompData = 0x04.U(4.W)
-  // Data half of a separated response on the DAT channel (CPL2 chi opcode
-  // table, issue-C encoding).
+  // Data half of a separated response on the DAT channel.
   val DataSepResp = 0x0B.U(4.W)
 }
 
