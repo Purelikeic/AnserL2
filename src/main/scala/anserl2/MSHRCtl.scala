@@ -606,7 +606,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         InternalOpcode.CleanInvalid -> DownstreamOpcode.CleanInvalid,
         InternalOpcode.MakeInvalid -> DownstreamOpcode.MakeInvalid))
   }
-  txReqTask.expCompAck := DownstreamChiRequest.needsCompAck(txReqTask.chiOpcode)
+  txReqTask.expCompAck := compactchi.DownstreamChiRequest.needsCompAck(txReqTask.chiOpcode)
   txReqTask.memAttr := Cat(Mux(victimValid,
     txReqTask.chiOpcode =/= DownstreamOpcode.Evict && !InternalOpcode.isCmo(taskReg(victimId).opcode),
     true.B), true.B, false.B, true.B)
@@ -634,7 +634,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val firstVictimOpcode = VictimWriteback.opcode(dirReg(victimFirstId).meta.state,
     taskReg(victimFirstId).opcode)
   val firstWriteEvict = firstVictimOpcode === DownstreamOpcode.WriteEvictOrEvict
-  victimRequest.expCompAck := DownstreamChiRequest.needsCompAck(firstVictimOpcode)
+  victimRequest.expCompAck := compactchi.DownstreamChiRequest.needsCompAck(firstVictimOpcode)
   victimRequest.likelyShared := firstWriteEvict && dirReg(victimFirstId).meta.state === CacheState.SC
   victimRequest.allowRetry := true.B
   victimRequest.pCrdType := 0.U
@@ -647,7 +647,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   txReqQueue.io.enq.bits := txReqTask
   when (io.chiTXREQTask.fire) {
     val firedId = io.chiTXREQTask.bits.mshrId
-    val isVictim = DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode)
+    val isVictim = compactchi.DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode)
     when (isVictim) {
       stateReg(firedId).s_victimreq := true.B
       stateReg(firedId).s_reissue := true.B
@@ -818,7 +818,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         dirReg(i).meta.state := CacheState.I
         dirReg(i).meta.client := false.B
         val victimExposed = io.chiTXREQTask.valid && io.chiTXREQTask.bits.mshrId === i.U &&
-          DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode) ||
+          compactchi.DownstreamChiRequest.isVictim(io.chiTXREQTask.bits.chiOpcode) ||
           replayQueue.io.deq.valid && replayQueue.io.deq.bits.sendVictimReq &&
             replayQueue.io.deq.bits.mshrId === i.U
         when (!stateReg(i).s_victimreq && !victimExposed) {
