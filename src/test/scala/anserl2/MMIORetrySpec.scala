@@ -160,8 +160,8 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
       response(dut, DownstreamResponseOpcode.RespSepData, mmioTxn, src = 8)
       response(dut, DownstreamResponseOpcode.RespSepData, mmioTxn + 1, src = 9)
-      readData(dut, mmioTxn, 1, 0x1111, src = 8)
-      readData(dut, mmioTxn + 1, 1, 0x2222, src = 9)
+      readData(dut, mmioTxn, 1, 0x1111, separated = true, src = 8)
+      readData(dut, mmioTxn + 1, 1, 0x2222, separated = true, src = 9)
       dut.io.upDat.ready.poke(true.B)
       val upstream = scala.collection.mutable.Set.empty[BigInt]
       cycles = 0
@@ -234,7 +234,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff, kind = 3, src = 8)
       assertReissue(dut, readReq)
       response(dut, DownstreamResponseOpcode.RespSepData, mmioTxn, src = 8)
-      readData(dut, mmioTxn, 1, 0x4444, src = 8)
+      readData(dut, mmioTxn, 1, 0x4444, separated = true, src = 8)
       dut.io.upDat.ready.poke(true.B)
       waitFor(dut)(dut.io.upDat.valid.peek().litToBoolean)
       dut.io.upDat.bits.txnID.expect(7.U)
