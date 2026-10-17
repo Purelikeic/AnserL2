@@ -69,6 +69,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val retryPendingReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val retryVictimReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val victimOpcodeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(DownstreamOpcode.Evict)))
+  val txReqOpcodeReg = RegInit(VecInit(Seq.fill(p.mshrCount)(DownstreamOpcode.ReadNotSharedDirty)))
   val victimLikelySharedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val reissueArmedReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val retryReissueReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -156,6 +157,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     captureVictimReg(allocPtr) := false.B
     victimTgtReg(allocPtr) := 0.U
     victimTxnReg(allocPtr) := 0.U
+    txReqOpcodeReg(allocPtr) := DownstreamOpcode.ReadNotSharedDirty
     rcompackTgtReg(allocPtr) := 0.U
     rcompackTxnReg(allocPtr) := 0.U
     readAckTraceReg(allocPtr) := allocTask.traceTag
@@ -195,6 +197,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       victimDataReadyReg(i) := false.B
       victimTgtReg(i) := 0.U
       victimTxnReg(i) := 0.U
+      txReqOpcodeReg(i) := DownstreamOpcode.ReadNotSharedDirty
       rcompackTgtReg(i) := 0.U
       rcompackTxnReg(i) := 0.U
       retryPendingReg(i) := false.B
@@ -595,16 +598,18 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     txReqTask.pCrdType := retryPCrdReg(victimId)
     txReqTask.chiOpcode := victimOpcodeReg(victimId)
   }.otherwise {
-    txReqTask.allowRetry := !reissueArmedReg(requestId)
-    txReqTask.pCrdType := Mux(reissueArmedReg(requestId), retryPCrdReg(requestId), 0.U)
-    txReqTask.chiOpcode := MuxLookup(taskReg(requestId).opcode,
+    val firstTxReqOpcode = MuxLookup(taskReg(requestId).opcode,
       DownstreamOpcode.ReadNotSharedDirty)(Seq(
         InternalOpcode.ReadUnique -> DownstreamOpcode.ReadUnique,
-      InternalOpcode.StashUnique -> DownstreamOpcode.ReadUnique,
+        InternalOpcode.StashUnique -> DownstreamOpcode.ReadUnique,
         InternalOpcode.MakeUnique -> DownstreamOpcode.MakeUnique,
         InternalOpcode.CleanShared -> DownstreamOpcode.CleanShared,
         InternalOpcode.CleanInvalid -> DownstreamOpcode.CleanInvalid,
         InternalOpcode.MakeInvalid -> DownstreamOpcode.MakeInvalid))
+    txReqTask.chiOpcode := Mux(reissueArmedReg(requestId),
+      txReqOpcodeReg(requestId), firstTxReqOpcode)
+    txReqTask.allowRetry := !reissueArmedReg(requestId)
+    txReqTask.pCrdType := Mux(reissueArmedReg(requestId), retryPCrdReg(requestId), 0.U)
   }
   txReqTask.expCompAck := DownstreamChiRequest.needsCompAck(txReqTask.chiOpcode)
   txReqTask.memAttr := Cat(Mux(victimValid,
@@ -654,6 +659,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       victimOpcodeReg(firedId) := io.chiTXREQTask.bits.chiOpcode
       reissueArmedReg(firedId) := false.B
     }.otherwise {
+      txReqOpcodeReg(firedId) := io.chiTXREQTask.bits.chiOpcode
       stateReg(firedId).s_txreq := true.B
       stateReg(firedId).s_reissue := true.B
       reissueArmedReg(firedId) := false.B

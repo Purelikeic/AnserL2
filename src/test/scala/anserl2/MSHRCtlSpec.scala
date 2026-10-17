@@ -445,6 +445,47 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "preserve the original downstream opcode across a Retry after Unique prefetch merge" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.StashUnique)
+      dut.io.mshrAlloc_s3.bits.task.fromL2pft.poke(true.B)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.ReadUnique)
+      dut.clock.step()
+      dut.io.chiTXREQTask.valid.expect(false.B)
+
+      dut.io.aMergeTask.bits.id.poke(0.U)
+      dut.io.aMergeTask.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.aMergeTask.bits.task.srcID.poke(3.U)
+      dut.io.aMergeTask.bits.task.txnID.poke(9.U)
+      dut.io.aMergeTask.bits.task.set.poke(0.U)
+      dut.io.aMergeTask.bits.task.tag.poke(3.U)
+      dut.io.aMergeTask.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.aMergeTask.valid.poke(false.B)
+
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.RetryAck)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(5.U)
+      dut.io.chiRXRSP.bits.pCrdType.poke(3.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.PCrdGrant)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      dut.io.chiTXREQTask.valid.expect(true.B)
+      dut.io.chiTXREQTask.bits.chiOpcode.expect(DownstreamOpcode.ReadUnique)
+      dut.io.chiTXREQTask.bits.allowRetry.expect(false.B)
+      dut.io.chiTXREQTask.bits.pCrdType.expect(3.U)
+    }
+  }
+
   it should "replace prefetch context with a merged demand request" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
