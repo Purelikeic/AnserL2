@@ -4,10 +4,12 @@ import chisel3._
 import chisel3.util._
 
 /** One-outstanding Non-cacheable read/write bridge for the Compact CHI boundary. */
-class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
+class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localIdBits: Int) extends Module {
+  require(localIdBits > 0 && d.txnIdBits > localIdBits && c.dbidBits > localIdBits)
   require(c.dataBits == 256 && d.dataBits == 256 && p.beatCount == 2,
     "MMIOBridge implements two 256-bit beats per 64-byte line")
   val io = IO(new Bundle {
+    val entryId = Input(UInt(localIdBits.W))
     val req = Flipped(Decoupled(new CCHIREQ(c, p)))
     val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
     val upRsp = Decoupled(new CCHITXRSPFlit(c))
@@ -46,8 +48,8 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val writeTxn = RegInit(0.U(d.dbidBits.W))
   val writeTraceTag = RegInit(false.B)
   val writeCompTraceTag = RegInit(false.B)
-  val mmioDownTxn = (BigInt(1) << (d.txnIdBits - 1)).U(d.txnIdBits.W)
-  val mmioUpDBID = (BigInt(1) << (c.dbidBits - 1)).U(c.dbidBits.W)
+  val mmioDownTxn = CompactChiIdLayout.mmioEncoded(io.entryId, d.txnIdBits, localIdBits)
+  val mmioUpDBID = CompactChiIdLayout.mmioEncoded(io.entryId, c.dbidBits, localIdBits)
 
 
   val isRead = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp
@@ -268,4 +270,70 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
 
   assert(!io.req.valid || isRead || isWrite,
     "MMIOBridge accepts only ReadNoSnp and WriteNoSnp requests")
+}
+
+
+/** Multi-entry MMIO shell. Each entry is single-outstanding; channel arbiters and
+  * response routing are shared at this level. */
+class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
+  require(c.dataBits == 256 && d.dataBits == 256 && p.beatCount == 2,
+    "MMIOBridge implements two 256-bit beats per 64-byte line")
+  val io = IO(new Bundle {
+    val req = Flipped(Decoupled(new CCHIREQ(c, p)))
+    val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
+    val upRsp = Decoupled(new CCHITXRSPFlit(c))
+    val upDat = Decoupled(new CCHITXDATFlit(c))
+    val downReq = Decoupled(new CHITXREQFlit(d))
+    val downRsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
+    val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
+    val downTxDat = Decoupled(new CHITXDATFlit(d))
+    val l2NodeId = Input(UInt(d.nodeIdBits.W))
+    val homeNodeId = Input(UInt(d.nodeIdBits.W))
+    val busy = Output(Bool())
+  })
+  val entries = Seq.tabulate(p.mmioBridgeSize)(i => Module(new MMIOBridgeEntry(c, d, p, p.mmioBits)))
+  val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), p.mmioBridgeSize))
+  val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), p.mmioBridgeSize))
+  val downReqArb = Module(new StableArbiter(new CHITXREQFlit(d), p.mmioBridgeSize))
+  val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), p.mmioBridgeSize))
+
+  val reqReady = VecInit(entries.map(_.io.req.ready))
+  val reqId = PriorityEncoder(reqReady)
+  io.req.ready := reqReady.asUInt.orR
+  val upDatMmio = CompactChiIdLayout.mmioValid(io.upDatIn.bits.txnID, c.dbidBits, p.mmioBits)
+  val downRspMmio = CompactChiIdLayout.mmioValid(io.downRsp.bits.txnID, d.txnIdBits, p.mmioBits)
+  val downDatMmio = CompactChiIdLayout.mmioValid(io.downDat.bits.txnID, d.txnIdBits, p.mmioBits)
+  for ((entry, i) <- entries.zipWithIndex) {
+    entry.io.entryId := i.U
+    entry.io.l2NodeId := io.l2NodeId
+    entry.io.homeNodeId := io.homeNodeId
+    entry.io.req.valid := io.req.valid && reqId === i.U
+    entry.io.req.bits := io.req.bits
+
+    upRspArb.io.in(i) <> entry.io.upRsp
+    upDatArb.io.in(i) <> entry.io.upDat
+    downReqArb.io.in(i) <> entry.io.downReq
+    downDatArb.io.in(i) <> entry.io.downTxDat
+
+    entry.io.upDatIn.valid := io.upDatIn.valid && io.upDatIn.bits.txnID(p.mmioBits - 1, 0) === i.U
+    entry.io.upDatIn.bits := io.upDatIn.bits
+    entry.io.downRsp.valid := io.downRsp.valid && io.downRsp.bits.txnID(p.mmioBits - 1, 0) === i.U
+    entry.io.downRsp.bits := io.downRsp.bits
+    entry.io.downDat.valid := io.downDat.valid && io.downDat.bits.txnID(p.mmioBits - 1, 0) === i.U
+    entry.io.downDat.bits := io.downDat.bits
+  }
+  io.upRsp <> upRspArb.io.out
+  io.upDat <> upDatArb.io.out
+  io.downReq <> downReqArb.io.out
+  io.downTxDat <> downDatArb.io.out
+  io.upDatIn.ready := upDatMmio && entries.zipWithIndex.map { case (entry, i) =>
+    entry.io.upDatIn.ready && io.upDatIn.bits.txnID(p.mmioBits - 1, 0) === i.U
+  }.reduce(_ || _)
+  io.downRsp.ready := entries.zipWithIndex.map { case (entry, i) =>
+    entry.io.downRsp.ready && io.downRsp.bits.txnID(p.mmioBits - 1, 0) === i.U
+  }.reduce(_ || _)
+  io.downDat.ready := entries.zipWithIndex.map { case (entry, i) =>
+    entry.io.downDat.ready && io.downDat.bits.txnID(p.mmioBits - 1, 0) === i.U
+  }.reduce(_ || _)
+  io.busy := entries.map(_.io.busy).reduce(_ || _)
 }

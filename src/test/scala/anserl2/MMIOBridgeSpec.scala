@@ -59,6 +59,41 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "allocate distinct MMIO IDs to two concurrent read entries" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 2)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(8.U)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      for ((txn, addr) <- Seq((3, 0x1000), (4, 0x2000))) {
+        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+        dut.io.req.bits.txnID.poke(txn.U)
+        dut.io.req.bits.addr.poke(addr.U)
+        dut.io.req.bits.size.poke(2.U)
+        dut.io.req.bits.srcID.poke(2.U)
+        dut.io.req.bits.tgtID.poke(1.U)
+        dut.io.req.bits.order.poke(0.U)
+        dut.io.req.bits.excl.poke(false.B)
+        dut.io.req.valid.poke(true.B)
+        dut.io.req.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.req.valid.poke(false.B)
+        dut.io.downReq.valid.expect(true.B)
+        dut.io.downReq.bits.txnID.expect((BigInt(1) << (d.txnIdBits - 1) | (if (txn == 3) 0 else 1)).U)
+        dut.clock.step()
+      }
+      dut.io.busy.expect(true.B)
+    }
+  }
+
   it should "cover every MMIO read size and separated completion errors" in {
     val c = CompactChiParams()
     val d = ChiParams()

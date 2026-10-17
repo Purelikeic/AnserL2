@@ -1,6 +1,7 @@
 package anserl2
 
 import chisel3._
+import chisel3.util.Cat
 
 /** Canonical namespace/local-ID layout used before any top-level truncation. */
 object CompactChiIdLayout {
@@ -17,6 +18,12 @@ object CompactChiIdLayout {
 
   def mmioValid(id: UInt, totalBits: Int): Bool =
     namespace(id, totalBits) && id === (BigInt(1) << (totalBits - 1)).U(totalBits.W)
+
+  def mmioValid(id: UInt, totalBits: Int, localBits: Int): Bool =
+    id(totalBits - 1) && id(totalBits - 2, localBits) === 0.U
+
+  def mmioEncoded(local: UInt, totalBits: Int, localBits: Int): UInt =
+    Cat(1.U(1.W), 0.U((totalBits - 1 - localBits).W), local)
 }
 
 /** Small reusable guard module; top-level route assertions use the same helper. */

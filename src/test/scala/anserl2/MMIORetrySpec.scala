@@ -102,6 +102,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
   private def assertReissue(dut: L2Cache, first: Map[String, BigInt]): Unit = {
     waitFor(dut)(dut.io.downReq.valid.peek().litToBoolean)
+    dut.io.downReq.valid.expect(true.B)
     for (_ <- 0 until 5) {
       first.foreach { case (name, value) =>
         val expected = name match {
@@ -145,8 +146,8 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
           }
           response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff)
         }
-        // The bridge cannot accept a new request while waiting for its credit/completion.
-        dut.io.req.ready.expect(false.B)
+        // A multi-entry bridge can accept another request while this entry waits for credit.
+        dut.io.req.ready.expect(true.B)
         assertReissue(dut, first)
         if (order == "retry-first") {
           response(dut, DownstreamResponseOpcode.RespSepData, mmioTxn, trace = true)
@@ -182,10 +183,12 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.resources.retryOwners.expect(2.U)
       response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff)
       // Cacheable owners have priority, but this credit must not also arm MMIO.
+      dut.io.downReq.ready.poke(true.B)
       waitFor(dut)(dut.io.downReq.valid.peek().litToBoolean)
       dut.io.downReq.bits.txnID.expect(cacheTxn.U)
       dut.io.downReq.bits.allowRetry.expect(false.B)
-      takeReq(dut)
+      dut.clock.step()
+      dut.io.downReq.ready.poke(false.B)
       for (_ <- 0 until 6) { dut.io.downReq.valid.expect(false.B); dut.clock.step() }
       dut.io.resources.retryOwners.expect(1.U)
       response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff)
