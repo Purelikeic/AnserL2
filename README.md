@@ -141,9 +141,12 @@ CHI frontend preserves the tester's existing TileLink targets and does not add
 a simulator-library dependency to the cache RTL.
 
 ECC is deferred and is not an acceptance gate. Non-ECC CHI error encoding and
-propagation follow CoupledL2 as a reference convention; the supplied Compact
-CHI draft leaves its RespErr section unspecified. MMIO uses an explicit
-AllowRetry=0 contract and supports split read completion and both downstream
-write completion forms.
+propagation follow the current RTL conventions; the supplied Compact CHI draft
+leaves its RespErr section unspecified. MMIO uses the downstream E.b Retry-capable
+contract: first requests use AllowRetry=1, RetryAck/PCrdType are retained through
+the shared RetryOwnerCtl, and reissues use AllowRetry=0. The bridge is single-
+outstanding and currently accepts Order=0 only; ReadReceipt sequencing is not
+implemented. Split read completion and both downstream write completion forms are
+supported.
 
 The default storage configuration follows the design documents: 128 sets, 4 ways, 64-byte lines, two 32-byte beats, 16 MSHRs, and 8 WriteBackBuffer reservation entries.
