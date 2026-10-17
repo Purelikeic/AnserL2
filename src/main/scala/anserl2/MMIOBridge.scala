@@ -5,6 +5,8 @@ import chisel3.util._
 
 /** One-outstanding Non-cacheable read/write bridge for the Compact CHI boundary. */
 class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
+  require(c.dataBits == 256 && d.dataBits == 256 && p.beatCount == 2,
+    "MMIOBridge implements two 256-bit beats per 64-byte line")
   val io = IO(new Bundle {
     val req = Flipped(Decoupled(new CCHIREQ(c, p)))
     val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
@@ -20,10 +22,15 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   })
 
   val Seq(sIdle, sWriteDBID, sCollectWrite, sSendReq, sWaitRead,
-    sWaitWriteDBID, sSendWriteData, sWaitWriteComp, sSendWriteComp) = Enum(9)
+    sWaitWriteDBID, sSendWriteData, sWaitWriteComp, sSendWriteComp, sWaitCredit) = Enum(10)
   val state = RegInit(sIdle)
   io.busy := state =/= sIdle
   val reqReg = RegInit(0.U.asTypeOf(new CCHIREQ(c, p)))
+  val requestSrc = RegInit(0.U(d.nodeIdBits.W))
+  val requestTgt = RegInit(0.U(d.nodeIdBits.W))
+  val retried = RegInit(false.B)
+  val retrySrc = RegInit(0.U(d.nodeIdBits.W))
+  val retryPCrdType = RegInit(0.U(4.W))
   val readDatValid = RegInit(false.B)
   val readDatReg = RegInit(0.U.asTypeOf(new CHIDownstreamData(d)))
   val readCompletion = RegInit(false.B)
@@ -51,7 +58,13 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     assert(io.req.bits.size <= 6.U, "MMIO request exceeds the cache-line size")
     assert(io.req.bits.opcode =/= CompactChiOpcode.Req.WriteNoSnpFull || io.req.bits.size === 6.U,
       "WriteNoSnpFull must cover a complete cache line")
+    assert(io.req.bits.order === 0.U, "MMIOBridge supports only unordered requests (Order=0)")
     reqReg := io.req.bits
+    requestSrc := io.l2NodeId
+    requestTgt := io.homeNodeId
+    retried := false.B
+    retrySrc := 0.U
+    retryPCrdType := 0.U
     writeMask := 0.U
     writeCompErr := 0.U
     writeCompletion := false.B
@@ -110,8 +123,8 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downReq.valid := state === sSendReq
   io.downReq.bits := 0.U.asTypeOf(new CHITXREQFlit(d))
   io.downReq.bits.txnID := mmioDownTxn
-  io.downReq.bits.srcID := io.l2NodeId
-  io.downReq.bits.tgtID := io.homeNodeId
+  io.downReq.bits.srcID := requestSrc
+  io.downReq.bits.tgtID := requestTgt
   io.downReq.bits.opcode := Mux(requestIsWrite,
     Mux(reqReg.opcode === CompactChiOpcode.Req.WriteNoSnpFull,
       DownstreamOpcode.WriteNoSnpFull, DownstreamOpcode.WriteNoSnpPtl),
@@ -122,9 +135,9 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downReq.bits.order := reqReg.order
   io.downReq.bits.memAttr := reqReg.memAttr
   io.downReq.bits.traceTag := reqReg.traceTag
-  // No-retry contract: the MMIO bridge owns a reserved downstream TxnID and
-  // runs with AllowRetry=0; a RetryAck would be a protocol error (asserted).
-  io.downReq.bits.allowRetry := false.B
+  // All request fields come from the saved context; only Retry fields change.
+  io.downReq.bits.allowRetry := !retried
+  io.downReq.bits.pCrdType := Mux(retried, retryPCrdType, 0.U)
   when (io.downReq.fire) {
     state := Mux(requestIsWrite, sWaitWriteDBID, sWaitRead)
   }
@@ -133,21 +146,41 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val writeCompletionNow = io.downRsp.fire && waitingWriteResponse &&
     (io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp ||
       io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)
-  io.downRsp.ready := waitingWriteResponse || state === sWaitRead
+  val isRetryAck = io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck
+  val isPCrdGrant = io.downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
+  io.downRsp.ready := waitingWriteResponse || state === sWaitRead || state === sWaitCredit
   when (io.downRsp.fire) {
     assert(io.downRsp.bits.txnID === mmioDownTxn &&
-      io.downRsp.bits.srcID === io.homeNodeId && io.downRsp.bits.tgtID === io.l2NodeId,
+      io.downRsp.bits.srcID === requestTgt && io.downRsp.bits.tgtID === requestSrc,
       "MMIO downstream response does not match the saved request context")
-    assert(!reqReg.traceTag || io.downRsp.bits.traceTag,
-      "MMIO downstream response cleared a required TraceTag")
-    when (state === sWaitRead) {
-      assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData,
-        "MMIO read received an unexpected downstream response")
+    when (isRetryAck) {
+      assert(!retried && (state === sWaitRead || state === sWaitWriteDBID),
+        "MMIO RetryAck is not for a first-attempt request")
+      assert(!readDatValid && readMask === 0.U && !readCompletion && !writeCompletion,
+        "MMIO RetryAck followed acceptance of the request")
+      retrySrc := io.downRsp.bits.srcID
+      retryPCrdType := io.downRsp.bits.pCrdType
+      retried := true.B
+      state := sWaitCredit
+    }.elsewhen (isPCrdGrant) {
+      assert(state === sWaitCredit && io.downRsp.bits.srcID === retrySrc &&
+        io.downRsp.bits.pCrdType === retryPCrdType,
+        "MMIO received a credit without a matching RetryAck")
+      when (state === sWaitCredit && io.downRsp.bits.srcID === retrySrc &&
+        io.downRsp.bits.pCrdType === retryPCrdType) { state := sSendReq }
     }.otherwise {
-      assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDResp ||
-        io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp ||
-        io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp,
-        "MMIO write received an unexpected downstream response")
+      assert(!reqReg.traceTag || io.downRsp.bits.traceTag,
+        "MMIO downstream response cleared a required TraceTag")
+      when (state === sWaitRead) {
+        assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData,
+          "MMIO read received an unexpected downstream response")
+      }.otherwise {
+        assert(waitingWriteResponse &&
+          (io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDResp ||
+            io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp ||
+            io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp),
+          "MMIO write received an unexpected downstream response")
+      }
     }
   }
   when (io.downRsp.fire && state === sWaitRead &&
@@ -165,8 +198,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     sendBeat := Mux(reqReg.size === 6.U, 0.U, reqReg.addr(5))
     state := sSendWriteData
   }
-  assert(!(io.downRsp.fire && io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck),
-    "MMIO downstream request was retried despite AllowRetry=0")
+
   when (writeCompletionNow) {
     writeCompletion := true.B
     writeCompErr := io.downRsp.bits.respErr
@@ -177,7 +209,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downTxDat.valid := state === sSendWriteData
   io.downTxDat.bits := 0.U.asTypeOf(new CHITXDATFlit(d))
   io.downTxDat.bits.txnID := writeTxn
-  io.downTxDat.bits.srcID := io.l2NodeId
+  io.downTxDat.bits.srcID := requestSrc
   io.downTxDat.bits.tgtID := writeTgt
   io.downTxDat.bits.opcode := DownstreamDataOpcode.NonCopyBackWrData
   io.downTxDat.bits.dataID := Mux(sendBeat === 0.U, 0.U, 2.U)
@@ -198,7 +230,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downDat.ready := state === sWaitRead && !readDatValid
   when (io.downDat.fire) {
     assert(io.downDat.bits.txnID === mmioDownTxn &&
-      io.downDat.bits.srcID === io.homeNodeId && io.downDat.bits.tgtID === io.l2NodeId,
+      io.downDat.bits.srcID === requestTgt && io.downDat.bits.tgtID === requestSrc,
       "MMIO downstream data does not match the saved request context")
     assert(!reqReg.traceTag || io.downDat.bits.traceTag,
       "MMIO downstream data cleared a required TraceTag")

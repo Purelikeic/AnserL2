@@ -302,18 +302,20 @@ class L2Cache(
   val downRspMMIO = downstreamRspMmioValid
   val downDatMMIO = downstreamDatMmioValid
   val credits = Module(new RetryOwnerCtl(d, p))
-  credits.io.retry.valid := io.downRsp.fire && !downRspMMIO &&
+  credits.io.retry.valid := io.downRsp.fire &&
     io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck
   credits.io.retry.bits := io.downRsp.bits
   credits.io.pCrdGrant.valid := io.downRsp.valid && isPCrdGrant
   credits.io.pCrdGrant.bits := io.downRsp.bits
   val creditSlice = credits.io.routed.bits.owner(downstreamLocalBits + sliceBits - 1, downstreamLocalBits)
+  val creditMMIO = credits.io.routed.bits.owner(downstreamLocalBits + sliceBits)
   val dispatchCredit = credits.io.routed.valid && !(io.downRsp.valid && !isPCrdGrant)
   credits.io.routed.ready := !(io.downRsp.valid && !isPCrdGrant) &&
-    Mux1H(UIntToOH(creditSlice, sliceCount), slices.map(_.io.downRsp.ready))
+    Mux(creditMMIO, mmio.io.downRsp.ready,
+      Mux1H(UIntToOH(creditSlice, sliceCount), slices.map(_.io.downRsp.ready)))
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     slice.io.downRsp.valid := (io.downRsp.valid && !downRspMMIO && !isPCrdGrant && downstreamRspCacheValid && downRspSlice === i.U) ||
-      (dispatchCredit && creditSlice === i.U)
+      (dispatchCredit && !creditMMIO && creditSlice === i.U)
     slice.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.pCrdGrant, io.downRsp.bits)
     slice.io.downRsp.bits.txnID := Mux(dispatchCredit,
       credits.io.routed.bits.owner(downstreamLocalBits - 1, 0),
@@ -322,8 +324,11 @@ class L2Cache(
     slice.io.downDat.bits := io.downDat.bits
     slice.io.downDat.bits.txnID := io.downDat.bits.txnID(downstreamLocalBits - 1, 0)
   }
-  mmio.io.downRsp.valid := io.downRsp.valid && downRspMMIO && !isPCrdGrant
-  mmio.io.downRsp.bits := io.downRsp.bits
+  mmio.io.downRsp.valid := (io.downRsp.valid && downRspMMIO && !isPCrdGrant) ||
+    (dispatchCredit && creditMMIO)
+  mmio.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.pCrdGrant, io.downRsp.bits)
+  mmio.io.downRsp.bits.txnID := Mux(dispatchCredit,
+    (BigInt(1) << (d.txnIdBits - 1)).U(d.txnIdBits.W), io.downRsp.bits.txnID)
   mmio.io.downDat.valid := io.downDat.valid && downDatMMIO
   mmio.io.downDat.bits := io.downDat.bits
   io.downRsp.ready := Mux(isPCrdGrant, credits.io.pCrdGrant.ready,

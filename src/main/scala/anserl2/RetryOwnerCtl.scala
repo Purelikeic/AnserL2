@@ -11,8 +11,13 @@ class RoutedCredit(d: ChiParams, ownerBits: Int) extends Bundle {
 /** Associative retry/credit ownership. An unmatched early pCrdGrant must not
   * prevent other issuers' matching credits from making forward progress. */
 class RetryOwnerCtl(d: ChiParams, p: CacheParams) extends Module {
-  private val ownerBits = p.mshrBits + p.sliceBits
-  private val entries = 1 << ownerBits
+  private val cacheOwnerBits = p.mshrBits + p.sliceBits
+  private val cacheEntries = 1 << cacheOwnerBits
+  // Owner index cacheEntries is reserved for the canonical MMIO TxnID.
+  // Early credits are shared: they acquire an owner only after SrcID/PCrdType match.
+  private val entries = cacheEntries + 1 // One additional single-outstanding MMIO owner.
+  private val ownerBits = cacheOwnerBits + 1
+  require(d.txnIdBits > ownerBits, "downstream TxnID must separate Cacheable and MMIO owners")
   val io = IO(new Bundle {
     val retry = Input(Valid(new CHIDownstreamResp(d)))
     val pCrdGrant = Flipped(Decoupled(new CHIDownstreamResp(d)))
@@ -60,9 +65,12 @@ class RetryOwnerCtl(d: ChiParams, p: CacheParams) extends Module {
     credits(creditAlloc) := io.pCrdGrant.bits
   }
   when (io.retry.valid) {
-    val id = io.retry.bits.txnID(ownerBits - 1, 0)
-    assert(io.retry.bits.txnID < entries.U &&
-      io.retry.bits.txnID(p.mshrBits - 1, 0) < p.mshrCount.U, "RetryAck owner is not cacheable")
+    val mmio = CompactChiIdLayout.mmioValid(io.retry.bits.txnID, d.txnIdBits)
+    val cacheable = io.retry.bits.txnID < cacheEntries.U &&
+      io.retry.bits.txnID(p.mshrBits - 1, 0) < p.mshrCount.U
+    val id = Mux(mmio, cacheEntries.U(ownerBits.W),
+      io.retry.bits.txnID(cacheOwnerBits - 1, 0))
+    assert(mmio || cacheable, "RetryAck owner has an invalid Cacheable/MMIO ID")
     assert(!valid(id) || io.routed.fire && owner === id, "duplicate RetryAck context")
     valid(id) := true.B
     source(id) := io.retry.bits.srcID

@@ -6,6 +6,59 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  private def init(dut: MMIOBridge): Unit = {
+    dut.io.l2NodeId.poke(1.U)
+    dut.io.homeNodeId.poke(8.U)
+    dut.io.req.valid.poke(false.B)
+    dut.io.upDatIn.valid.poke(false.B)
+    dut.io.downRsp.valid.poke(false.B)
+    dut.io.downDat.valid.poke(false.B)
+    dut.io.upRsp.ready.poke(true.B)
+    dut.io.upDat.ready.poke(true.B)
+    dut.io.downTxDat.ready.poke(true.B)
+    dut.io.downReq.ready.poke(false.B)
+  }
+
+  it should "hold the original downstream request even if live node configuration changes" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      init(dut)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+      dut.io.req.bits.txnID.poke(7.U)
+      dut.io.req.bits.addr.poke(0x1000.U)
+      dut.io.req.bits.size.poke(2.U)
+      dut.io.req.bits.order.poke(0.U)
+      dut.io.req.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+      dut.io.l2NodeId.poke(2.U)
+      dut.io.homeNodeId.poke(9.U)
+      for (_ <- 0 until 4) {
+        dut.io.downReq.valid.expect(true.B)
+        dut.io.downReq.bits.srcID.expect(1.U)
+        dut.io.downReq.bits.tgtID.expect(8.U)
+        dut.io.downReq.bits.allowRetry.expect(true.B)
+        dut.clock.step()
+      }
+    }
+  }
+
+  it should "reject ordered MMIO until ReadReceipt sequencing is implemented" in {
+    assertThrows[ChiselAssertionError] {
+      test(new MMIOBridge(CompactChiParams(), ChiParams(), CacheParams(capacityBytes = 1024, ways = 2))) { dut =>
+        init(dut)
+        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+        dut.io.req.bits.addr.poke(0x1000.U)
+        dut.io.req.bits.size.poke(2.U)
+        dut.io.req.bits.order.poke(2.U)
+        dut.io.req.valid.poke(true.B)
+        dut.clock.step()
+      }
+    }
+  }
+
   it should "cover every MMIO read size and separated completion errors" in {
     val c = CompactChiParams()
     val d = ChiParams()
@@ -41,7 +94,8 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         dut.clock.step()
         dut.io.req.valid.poke(false.B)
         dut.io.downReq.bits.size.expect(size.U)
-        dut.io.downReq.bits.allowRetry.expect(false.B)
+        dut.io.downReq.bits.allowRetry.expect(true.B)
+        dut.io.downReq.bits.pCrdType.expect(0.U)
         dut.io.downReq.bits.traceTag.expect(true.B)
         dut.clock.step()
         val beats = if (size == 6) Seq(1, 0) else Seq(1)

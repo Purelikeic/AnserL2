@@ -86,6 +86,63 @@ class RetryOwnerCtlSpec extends AnyFlatSpec with ChiselScalatestTester {
       dut.io.routed.valid.expect(false.B)
     }
   }
+  it should "share credits between Cacheable and MMIO owners with simultaneous RetryAck and PCrdGrant" in {
+    test(new RetryOwnerCtl(ChiParams(), p)) { dut =>
+      dut.io.routed.ready.poke(false.B)
+      dut.io.retry.valid.poke(true.B)
+      dut.io.retry.bits.txnID.poke(2048.U)
+      dut.io.retry.bits.srcID.poke(8.U)
+      dut.io.retry.bits.pCrdType.poke(3.U)
+      dut.io.pCrdGrant.valid.poke(true.B)
+      dut.io.pCrdGrant.bits.opcode.poke(DownstreamResponseOpcode.PCrdGrant)
+      dut.io.pCrdGrant.bits.txnID.poke(4095.U)
+      dut.io.pCrdGrant.bits.srcID.poke(8.U)
+      dut.io.pCrdGrant.bits.pCrdType.poke(3.U)
+      dut.clock.step()
+      dut.io.retry.valid.poke(false.B)
+      dut.io.pCrdGrant.valid.poke(false.B)
+      dut.io.routed.bits.owner.expect((1 << (p.mshrBits + p.sliceBits)).U)
+      dut.clock.step() // Lock the MMIO route while it is stalled.
+      dut.io.retry.valid.poke(true.B)
+      dut.io.retry.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.retry.valid.poke(false.B)
+      dut.io.routed.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.routed.valid.expect(false.B)
+      dut.io.ownerCount.expect(1.U)
+      dut.io.creditCount.expect(0.U)
+      dut.io.pCrdGrant.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.pCrdGrant.valid.poke(false.B)
+      dut.io.routed.valid.expect(true.B)
+      dut.io.routed.bits.owner.expect(0.U)
+      dut.clock.step()
+      dut.io.ownerCount.expect(0.U)
+      dut.io.creditCount.expect(0.U)
+    }
+  }
+
+  it should "provide one credit slot per Cacheable owner plus the MMIO owner" in {
+    test(new RetryOwnerCtl(ChiParams(), p)) { dut =>
+      dut.io.retry.valid.poke(false.B)
+      dut.io.routed.ready.poke(false.B)
+      dut.io.pCrdGrant.valid.poke(true.B)
+      dut.io.pCrdGrant.bits.opcode.poke(DownstreamResponseOpcode.PCrdGrant)
+      val capacity = (1 << (p.mshrBits + p.sliceBits)) + 1
+      for (n <- 0 until capacity) {
+        dut.io.pCrdGrant.ready.expect(true.B)
+        dut.io.pCrdGrant.bits.srcID.poke((n + 8).U)
+        dut.io.pCrdGrant.bits.pCrdType.poke(3.U)
+        dut.clock.step()
+      }
+      dut.io.pCrdGrant.valid.poke(false.B)
+      dut.io.pCrdGrant.ready.expect(false.B)
+      dut.io.creditCount.expect(capacity.U)
+      dut.io.routed.valid.expect(false.B)
+    }
+  }
+
   it should "hold an early pCrdGrant until its RetryAck identifies an owner" in {
     test(new RetryOwnerCtl(ChiParams(), p)) { dut =>
       dut.io.retry.valid.poke(false.B)
