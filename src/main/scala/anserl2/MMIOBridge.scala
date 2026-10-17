@@ -38,6 +38,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val writeTgt = RegInit(0.U(d.nodeIdBits.W))
   val writeTxn = RegInit(0.U(d.dbidBits.W))
   val writeTraceTag = RegInit(false.B)
+  val writeCompTraceTag = RegInit(false.B)
   val mmioDownTxn = (BigInt(1) << (d.txnIdBits - 1)).U(d.txnIdBits.W)
   val mmioUpDBID = (BigInt(1) << (c.dbidBits - 1)).U(c.dbidBits.W)
 
@@ -70,7 +71,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     CompactChiOpcode.Rsp.DBIDResp, CompactChiOpcode.Rsp.Comp)
   io.upRsp.bits.respErr := Mux(state === sSendWriteComp, writeCompErr, 0.U)
   io.upRsp.bits.dbID := Mux(state === sWriteDBID, mmioUpDBID, 0.U)
-  io.upRsp.bits.traceTag := reqReg.traceTag
+  io.upRsp.bits.traceTag := Mux(state === sSendWriteComp, writeCompTraceTag, reqReg.traceTag)
   when (state === sWriteDBID && io.upRsp.fire) {
     state := sCollectWrite
   }
@@ -134,9 +135,11 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
       io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)
   io.downRsp.ready := waitingWriteResponse || state === sWaitRead
   when (io.downRsp.fire) {
-    assert(io.downRsp.bits.txnID === mmioDownTxn && io.downRsp.bits.srcID === io.homeNodeId &&
-      io.downRsp.bits.tgtID === io.l2NodeId && io.downRsp.bits.traceTag === reqReg.traceTag,
+    assert(io.downRsp.bits.txnID === mmioDownTxn &&
+      io.downRsp.bits.srcID === io.homeNodeId && io.downRsp.bits.tgtID === io.l2NodeId,
       "MMIO downstream response does not match the saved request context")
+    assert(!reqReg.traceTag || io.downRsp.bits.traceTag,
+      "MMIO downstream response cleared a required TraceTag")
     when (state === sWaitRead) {
       assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData,
         "MMIO read received an unexpected downstream response")
@@ -167,6 +170,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   when (writeCompletionNow) {
     writeCompletion := true.B
     writeCompErr := io.downRsp.bits.respErr
+    writeCompTraceTag := io.downRsp.bits.traceTag
     when (state === sWaitWriteComp) { state := sSendWriteComp }
   }
 
@@ -179,6 +183,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.downTxDat.bits.dataID := Mux(sendBeat === 0.U, 0.U, 2.U)
   io.downTxDat.bits.data := writeData(sendBeat)
   io.downTxDat.bits.byteEnable := writeByteEn(sendBeat)
+  io.downTxDat.bits.ccID := reqReg.addr(5, 4)
   io.downTxDat.bits.traceTag := writeTraceTag
   when (io.downTxDat.fire) {
     when (reqReg.size =/= 6.U || sendBeat === 1.U) {
@@ -192,9 +197,11 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
 
   io.downDat.ready := state === sWaitRead && !readDatValid
   when (io.downDat.fire) {
-    assert(io.downDat.bits.txnID === mmioDownTxn && io.downDat.bits.srcID === io.homeNodeId &&
-      io.downDat.bits.tgtID === io.l2NodeId && io.downDat.bits.traceTag === reqReg.traceTag,
+    assert(io.downDat.bits.txnID === mmioDownTxn &&
+      io.downDat.bits.srcID === io.homeNodeId && io.downDat.bits.tgtID === io.l2NodeId,
       "MMIO downstream data does not match the saved request context")
+    assert(!reqReg.traceTag || io.downDat.bits.traceTag,
+      "MMIO downstream data cleared a required TraceTag")
     assert(io.downDat.bits.opcode === DownstreamDataOpcode.CompData ||
       io.downDat.bits.opcode === DownstreamDataOpcode.DataSepResp,
       "MMIO read received an unexpected downstream data opcode")
@@ -217,7 +224,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   io.upDat.bits.resp := readDatReg.resp
   io.upDat.bits.dataID := Mux(readDatReg.dataID === 2.U, 1.U, 0.U)
   io.upDat.bits.data := readDatReg.data
-  io.upDat.bits.traceTag := reqReg.traceTag
+  io.upDat.bits.traceTag := readDatReg.traceTag
   when (io.upDat.fire) {
     readDatValid := false.B
     val nextReadMask = readMask | Mux(readDatReg.dataID === 2.U, 2.U, 1.U)

@@ -131,6 +131,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         for (_ <- 0 until 5) {
           dut.io.downTxDat.valid.expect(true.B)
           dut.io.downTxDat.bits.dataID.expect(2.U)
+          dut.io.downTxDat.bits.ccID.expect(2.U)
           dut.io.downTxDat.bits.data.expect(123.U)
           dut.io.downTxDat.bits.byteEnable.expect(15.U)
           dut.io.downTxDat.bits.traceTag.expect(true.B)
@@ -272,7 +273,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.downDat.bits.txnID.poke(2048.U)
       dut.io.downDat.bits.srcID.poke(2.U)
       dut.io.downDat.bits.tgtID.poke(1.U)
-      dut.io.downDat.bits.traceTag.poke(false.B)
+      dut.io.downDat.bits.traceTag.poke(true.B)
       dut.io.downDat.bits.dataID.poke(0.U)
       dut.io.downDat.bits.data.poke("hdeadbeef".U)
       dut.io.downDat.bits.resp.poke(0.U)
@@ -283,6 +284,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.upDat.bits.txnID.expect(7.U)
       dut.io.upDat.bits.tgtID.expect(3.U)
       dut.io.upDat.bits.data.expect("hdeadbeef".U)
+      dut.io.upDat.bits.traceTag.expect(true.B)
     }
   }
 
