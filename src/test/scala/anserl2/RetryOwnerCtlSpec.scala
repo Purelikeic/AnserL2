@@ -174,4 +174,62 @@ class RetryOwnerCtlSpec extends AnyFlatSpec with ChiselScalatestTester {
       dut.io.creditCount.expect(0.U)
     }
   }
+
+  it should "cover the first and last of sixteen MMIO owners and reuse a released owner" in {
+    val wideP = CacheParams(mshrCount = 2)
+    val cacheEntries = 1 << (wideP.mshrBits + wideP.sliceBits)
+    val firstMmioTxn = BigInt(1) << (ChiParams().txnIdBits - 1)
+    val lastMmioTxn = firstMmioTxn + 15
+    test(new RetryOwnerCtl(ChiParams(), wideP, mmioEntries = 16)) { dut =>
+      dut.io.routed.ready.poke(true.B)
+      dut.io.retry.valid.poke(true.B)
+      dut.io.retry.bits.txnID.poke(firstMmioTxn.U)
+      dut.io.retry.bits.srcID.poke(8.U)
+      dut.io.retry.bits.pCrdType.poke(3.U)
+      dut.clock.step()
+      dut.io.retry.bits.txnID.poke(lastMmioTxn.U)
+      dut.clock.step()
+      dut.io.retry.valid.poke(false.B)
+      dut.io.ownerCount.expect(2.U)
+
+      dut.io.pCrdGrant.bits.opcode.poke(DownstreamResponseOpcode.PCrdGrant)
+      dut.io.pCrdGrant.bits.txnID.poke("hfff".U)
+      dut.io.pCrdGrant.bits.srcID.poke(8.U)
+      dut.io.pCrdGrant.bits.pCrdType.poke(3.U)
+      dut.io.pCrdGrant.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.pCrdGrant.valid.poke(false.B)
+      dut.io.routed.valid.expect(true.B)
+      dut.io.routed.bits.owner.expect(cacheEntries.U)
+      dut.io.routed.bits.pCrdGrant.txnID.expect(cacheEntries.U)
+      dut.clock.step()
+      dut.io.ownerCount.expect(1.U)
+
+      dut.io.pCrdGrant.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.pCrdGrant.valid.poke(false.B)
+      dut.io.routed.valid.expect(true.B)
+      dut.io.routed.bits.owner.expect((cacheEntries + 15).U)
+      dut.io.routed.bits.pCrdGrant.txnID.expect((cacheEntries + 15).U)
+      dut.clock.step()
+      dut.io.ownerCount.expect(0.U)
+
+      // The last entry's owner slot is reusable after its credit is consumed.
+      dut.io.retry.valid.poke(true.B)
+      dut.io.retry.bits.txnID.poke(lastMmioTxn.U)
+      dut.io.retry.bits.srcID.poke(10.U)
+      dut.io.retry.bits.pCrdType.poke(5.U)
+      dut.clock.step()
+      dut.io.retry.valid.poke(false.B)
+      dut.io.pCrdGrant.bits.srcID.poke(10.U)
+      dut.io.pCrdGrant.bits.pCrdType.poke(5.U)
+      dut.io.pCrdGrant.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.pCrdGrant.valid.poke(false.B)
+      dut.io.routed.valid.expect(true.B)
+      dut.io.routed.bits.owner.expect((cacheEntries + 15).U)
+      dut.clock.step()
+      dut.io.ownerCount.expect(0.U)
+    }
+  }
 }

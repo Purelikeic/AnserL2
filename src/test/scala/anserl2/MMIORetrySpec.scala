@@ -82,11 +82,11 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     values
   }
   private def readData(dut: L2Cache, txn: BigInt, beat: Int, value: Int,
-    separated: Boolean = false): Unit = {
+    separated: Boolean = false, src: Int = 8): Unit = {
     dut.io.downDat.bits.opcode.poke(if (separated) DownstreamDataOpcode.DataSepResp
       else DownstreamDataOpcode.CompData)
     dut.io.downDat.bits.txnID.poke(txn.U)
-    dut.io.downDat.bits.srcID.poke(8.U)
+    dut.io.downDat.bits.srcID.poke(src.U)
     dut.io.downDat.bits.tgtID.poke(1.U)
     dut.io.downDat.bits.homeNID.poke(8.U)
     dut.io.downDat.bits.dbID.poke(21.U)
@@ -117,6 +117,131 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.downReq.ready.poke(true.B)
     dut.clock.step()
     dut.io.downReq.ready.poke(false.B)
+  }
+
+  it should "complete two MMIO entries after out-of-order Retry credits" in {
+    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+      prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
+      .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      init(dut)
+      request(dut, CompactChiOpcode.Req.ReadNoSnp, 7, 0x1020, 2)
+      val entry0Req = takeReq(dut)
+      dut.io.homeNodeId.poke(9.U)
+      request(dut, CompactChiOpcode.Req.ReadNoSnp, 8, 0x2020, 2)
+      val entry1Req = takeReq(dut)
+      entry0Req("txnID") shouldBe mmioTxn
+      entry1Req("txnID") shouldBe mmioTxn + 1
+
+      // Cache a credit for entry 1 before either RetryAck is observed.
+      response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff, kind = 4, src = 9)
+      response(dut, DownstreamResponseOpcode.RetryAck, mmioTxn, kind = 3, src = 8)
+      response(dut, DownstreamResponseOpcode.RetryAck, mmioTxn + 1, kind = 4, src = 9)
+      dut.io.resources.retryOwners.expect(2.U)
+      // The second credit arrives first; both grants use the raw, non-owner TxnID.
+      response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff, kind = 3, src = 8)
+
+      val reissued = scala.collection.mutable.Map.empty[BigInt, BigInt]
+      dut.io.downReq.ready.poke(false.B)
+      var cycles = 0
+      while (reissued.size < 2 && cycles < 30) {
+        if (dut.io.downReq.valid.peek().litToBoolean) {
+          val txn = dut.io.downReq.bits.txnID.peek().litValue
+          reissued(txn) = dut.io.downReq.bits.pCrdType.peek().litValue
+          dut.io.downReq.bits.allowRetry.expect(false.B)
+          dut.io.downReq.ready.poke(true.B)
+          dut.clock.step()
+          dut.io.downReq.ready.poke(false.B)
+        } else {
+          dut.clock.step()
+        }
+        cycles += 1
+      }
+      reissued shouldBe Map(mmioTxn -> BigInt(3), mmioTxn + 1 -> BigInt(4))
+
+      response(dut, DownstreamResponseOpcode.RespSepData, mmioTxn, src = 8)
+      response(dut, DownstreamResponseOpcode.RespSepData, mmioTxn + 1, src = 9)
+      readData(dut, mmioTxn, 1, 0x1111, src = 8)
+      readData(dut, mmioTxn + 1, 1, 0x2222, src = 9)
+      dut.io.upDat.ready.poke(true.B)
+      val upstream = scala.collection.mutable.Set.empty[BigInt]
+      cycles = 0
+      while (upstream.size < 2 && cycles < 30) {
+        if (dut.io.upDat.valid.peek().litToBoolean) upstream += dut.io.upDat.bits.txnID.peek().litValue
+        dut.clock.step()
+        cycles += 1
+      }
+      upstream shouldBe Set(BigInt(7), BigInt(8))
+      waitFor(dut)(dut.io.resources.retryOwners.peek().litValue == 0 &&
+        dut.io.resources.credits.peek().litValue == 0 &&
+        dut.io.resources.controllers.peek().litValue == 0)
+    }
+  }
+
+  it should "let a retrying read coexist with another MMIO write completion" in {
+    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+      prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
+      .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      init(dut)
+      request(dut, CompactChiOpcode.Req.ReadNoSnp, 7, 0x1020, 2)
+      val readReq = takeReq(dut)
+      request(dut, CompactChiOpcode.Req.WriteNoSnpFull, 8, 0x2000)
+      waitFor(dut)(dut.io.upRsp.valid.peek().litToBoolean)
+      dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.DBIDResp)
+      val upDbid = dut.io.upRsp.bits.dbID.peek().litValue
+      dut.io.upRsp.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.upRsp.ready.poke(false.B)
+      for (beat <- 0 until 2) {
+        dut.io.upDatIn.bits.opcode.poke(CompactChiOpcode.Dat.NonCopyBackWrData)
+        dut.io.upDatIn.bits.txnID.poke(upDbid.U)
+        dut.io.upDatIn.bits.srcID.poke(3.U)
+        dut.io.upDatIn.bits.tgtID.poke(1.U)
+        dut.io.upDatIn.bits.traceTag.poke(false.B)
+        dut.io.upDatIn.bits.dataID.poke(beat.U)
+        dut.io.upDatIn.bits.data.poke((0x3000 + beat).U)
+        dut.io.upDatIn.bits.byteEnable.poke("hffffffff".U)
+        dut.io.upDatIn.valid.poke(true.B)
+        waitFor(dut)(dut.io.upDatIn.ready.peek().litToBoolean)
+        dut.clock.step()
+        dut.io.upDatIn.valid.poke(false.B)
+      }
+      val writeReq = takeReq(dut)
+      readReq("txnID") shouldBe mmioTxn
+      writeReq("txnID") shouldBe mmioTxn + 1
+
+      response(dut, DownstreamResponseOpcode.RetryAck, mmioTxn, kind = 3, src = 8)
+      response(dut, DownstreamResponseOpcode.DBIDResp, mmioTxn + 1, src = 8, dbid = 12)
+      dut.io.downTxDat.ready.poke(false.B)
+      waitFor(dut)(dut.io.downTxDat.valid.peek().litToBoolean)
+      dut.io.downTxDat.bits.txnID.expect(12.U)
+      response(dut, DownstreamResponseOpcode.Comp, mmioTxn + 1, src = 8)
+      for (beat <- 0 until 2) {
+        waitFor(dut)(dut.io.downTxDat.valid.peek().litToBoolean)
+        dut.io.downTxDat.bits.dataID.expect((beat * 2).U)
+        dut.io.downTxDat.bits.data.expect((0x3000 + beat).U)
+        dut.io.downTxDat.ready.poke(true.B)
+        dut.clock.step()
+        dut.io.downTxDat.ready.poke(false.B)
+      }
+      waitFor(dut)(dut.io.upRsp.valid.peek().litToBoolean)
+      dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
+      dut.io.upRsp.bits.txnID.expect(8.U)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.upRsp.ready.poke(false.B)
+      dut.io.resources.retryOwners.expect(1.U)
+
+      response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff, kind = 3, src = 8)
+      assertReissue(dut, readReq)
+      response(dut, DownstreamResponseOpcode.RespSepData, mmioTxn, src = 8)
+      readData(dut, mmioTxn, 1, 0x4444, src = 8)
+      dut.io.upDat.ready.poke(true.B)
+      waitFor(dut)(dut.io.upDat.valid.peek().litToBoolean)
+      dut.io.upDat.bits.txnID.expect(7.U)
+      dut.clock.step()
+      waitFor(dut)(dut.io.resources.retryOwners.peek().litValue == 0 &&
+        dut.io.resources.controllers.peek().litValue == 0)
+    }
   }
 
   for (order <- Seq("retry-first", "credit-first", "adjacent" , "mismatch")) {

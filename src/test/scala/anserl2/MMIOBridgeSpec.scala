@@ -94,6 +94,78 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "complete two concurrent read entries independently" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 2)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      init(dut)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.upDat.ready.poke(false.B)
+      val requests = Seq((3, 0x1000, 0x1111), (4, 0x2000, 0x2222))
+      val downIds = requests.indices.map(i => BigInt(1) << (d.txnIdBits - 1) | i)
+      for (((txn, addr, _), id) <- requests.zip(downIds)) {
+        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+        dut.io.req.bits.txnID.poke(txn.U)
+        dut.io.req.bits.addr.poke(addr.U)
+        dut.io.req.bits.size.poke(2.U)
+        dut.io.req.bits.srcID.poke(2.U)
+        dut.io.req.bits.tgtID.poke(1.U)
+        dut.io.req.bits.order.poke(0.U)
+        dut.io.req.bits.excl.poke(false.B)
+        dut.io.req.valid.poke(true.B)
+        dut.io.req.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.req.valid.poke(false.B)
+        dut.io.downReq.bits.txnID.expect(id.U)
+        dut.clock.step()
+      }
+      dut.io.busy.expect(true.B)
+
+      for (id <- downIds) {
+        dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.RespSepData)
+        dut.io.downRsp.bits.txnID.poke(id.U)
+        dut.io.downRsp.bits.srcID.poke(8.U)
+        dut.io.downRsp.bits.tgtID.poke(1.U)
+        dut.io.downRsp.bits.traceTag.poke(false.B)
+        dut.io.downRsp.bits.respErr.poke(0.U)
+        dut.io.downRsp.valid.poke(true.B)
+        dut.io.downRsp.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.downRsp.valid.poke(false.B)
+      }
+      for (((_, _, data), id) <- requests.zip(downIds)) {
+        dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+        dut.io.downDat.bits.txnID.poke(id.U)
+        dut.io.downDat.bits.srcID.poke(8.U)
+        dut.io.downDat.bits.tgtID.poke(1.U)
+        dut.io.downDat.bits.dataID.poke(2.U)
+        dut.io.downDat.bits.data.poke(data.U)
+        dut.io.downDat.bits.respErr.poke(0.U)
+        dut.io.downDat.bits.traceTag.poke(false.B)
+        dut.io.downDat.valid.poke(true.B)
+        dut.io.downDat.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.downDat.valid.poke(false.B)
+      }
+
+      dut.io.upDat.ready.poke(true.B)
+      val seen = scala.collection.mutable.Set.empty[BigInt]
+      var cycles = 0
+      while (seen.size < 2 && cycles < 20) {
+        if (dut.io.upDat.valid.peek().litToBoolean) {
+          val txn = dut.io.upDat.bits.txnID.peek().litValue
+          seen += txn
+          dut.io.upDat.bits.data.expect((if (txn == 3) 0x1111 else 0x2222).U)
+        }
+        dut.clock.step()
+        cycles += 1
+      }
+      seen shouldBe Set(BigInt(3), BigInt(4))
+      dut.io.busy.expect(false.B)
+    }
+  }
+
   it should "cover every MMIO read size and separated completion errors" in {
     val c = CompactChiParams()
     val d = ChiParams()
