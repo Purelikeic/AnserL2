@@ -6,6 +6,8 @@ import chisel3.util._
 /** Converts Compact CHI RXEVT messages into internal event tasks. */
 class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
   require(c.addrBits == p.addrBits)
+  require(c.upstreamNodeIdBits <= ProtocolWidths.nodeId,
+    "L2 cache internal Client ID storage is narrower than Compact CHI UpstreamNodeID")
 
   val io = IO(new Bundle {
     val evt = Flipped(Decoupled(new CCHIEVT(c, p)))

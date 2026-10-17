@@ -5,6 +5,8 @@ import chisel3.util._
 
 /** Serializes one no-data completion into a Compact CHI RSP flit. */
 class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
+  require(c.downRspOpcodeBits >= 3,
+    "L2 CCHITXRSP requires 3 DnRSP Opcode bits for CompCMO")
   val io = IO(new Bundle {
     val task = Flipped(Decoupled(new TaskBundle(p)))
     val rsp = Decoupled(new CCHITXRSPFlit(c))

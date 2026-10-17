@@ -6,6 +6,8 @@ import chisel3.util._
 /** Converts Compact CHI RXREQ and local prefetch requests into TaskBundle. */
 class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   require(c.addrBits == p.addrBits, "Compact CHI and cache address widths must match")
+  require(c.upstreamNodeIdBits <= ProtocolWidths.nodeId,
+    "L2 cache internal Client ID storage is narrower than Compact CHI UpstreamNodeID")
 
   val io = IO(new Bundle {
     val req = Flipped(Decoupled(new CCHIREQ(c, p)))
