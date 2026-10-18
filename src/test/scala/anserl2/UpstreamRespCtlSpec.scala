@@ -136,6 +136,38 @@ class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     }
   }
 
+  it should "reuse one response DBID across early and final refill data" in {
+    val c = CompactChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new UpstreamRespCtl(c, p)) { dut =>
+      dut.io.rspIn.valid.poke(false.B)
+      dut.io.rspOut.ready.poke(true.B)
+      dut.io.datIn.valid.poke(true.B)
+      dut.io.datOut.ready.poke(true.B)
+      dut.io.datIn.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.datIn.bits.task.mshrTask.poke(true.B)
+      dut.io.datIn.bits.task.mshrId.poke(0.U)
+      dut.io.datIn.bits.task.srcID.poke(3.U)
+      dut.io.datIn.bits.task.txnID.poke(10.U)
+      dut.io.datIn.bits.task.partialData.poke(true.B)
+      dut.io.datOut.bits.task.dbID.expect(0.U)
+      dut.clock.step()
+
+      dut.io.datIn.bits.task.partialData.poke(false.B)
+      dut.io.datOut.valid.expect(true.B)
+      dut.io.datOut.bits.task.dbID.expect(0.U)
+      dut.io.info(0).valid.expect(true.B)
+      dut.clock.step()
+      dut.io.datIn.valid.poke(false.B)
+      dut.io.compAck.valid.poke(true.B)
+      dut.io.compAck.bits.srcID.poke(3.U)
+      dut.io.compAck.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.compAck.valid.poke(false.B)
+      dut.io.info(0).valid.expect(false.B)
+    }
+  }
+
   it should "pass a non-acknowledged Evict without consuming context" in {
     val c = CompactChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)

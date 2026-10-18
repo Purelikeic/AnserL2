@@ -22,6 +22,8 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val txnReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(c.txnIdBits.W))))
   val setReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.setBits.W))))
   val tagReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.tagBits.W))))
+  val partialDbidReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.mshrBits.W))))
+  val partialValidReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
 
   val retireValid = io.compAck.valid && io.compAck.bits.txnID < p.mshrCount.U
   val retireId = io.compAck.bits.txnID(p.mshrBits - 1, 0)
@@ -41,10 +43,13 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val chooseDat = Mux(heldChoice, !heldRsp, !chooseRsp && io.datIn.valid)
   val chooseNeedsAck = Mux(chooseRsp, needsAck(io.rspIn.bits.opcode),
     Mux(chooseDat, needsAck(io.datIn.bits.task.opcode), false.B))
-  val canAccept = !chooseNeedsAck || hasFree
-  io.block := !hasFree
+  val partialReuse = chooseDat && io.datIn.bits.task.mshrTask && !io.datIn.bits.task.partialData &&
+    partialValidReg(io.datIn.bits.task.mshrId)
+  val canAccept = !chooseNeedsAck || hasFree || partialReuse
+  io.block := !hasFree && !partialReuse
   io.freeCount := PopCount(freeMask)
-  val selectedDbid = Mux(heldChoice, heldDbid, allocId)
+  val selectedDbid = Mux(partialReuse, partialDbidReg(io.datIn.bits.task.mshrId),
+    Mux(heldChoice, heldDbid, allocId))
   when ((io.rspOut.valid && !io.rspOut.ready) || (io.datOut.valid && !io.datOut.ready)) {
     heldChoice := true.B
     heldRsp := chooseRsp
@@ -77,11 +82,16 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     io.datOut.bits.task.dbID := 0.U
   }
 
-  val allocFire = (io.rspIn.fire || io.datIn.fire) && chooseNeedsAck
+  val allocFire = (io.rspIn.fire || io.datIn.fire) && chooseNeedsAck && !partialReuse
   val allocSrc = Mux(chooseRsp, io.rspIn.bits.srcID, io.datIn.bits.task.srcID)
   val allocTxn = Mux(chooseRsp, io.rspIn.bits.txnID, io.datIn.bits.task.txnID)
   when (retireValid) {
     validReg(retireId) := false.B
+    for (i <- 0 until p.mshrCount) {
+      when (partialValidReg(i) && partialDbidReg(i) === retireId) {
+        partialValidReg(i) := false.B
+      }
+    }
   }
   when (allocFire) {
     validReg(selectedDbid) := true.B
@@ -89,6 +99,13 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     txnReg(selectedDbid) := allocTxn
     setReg(selectedDbid) := Mux(chooseRsp, io.rspIn.bits.set, io.datIn.bits.task.set)
     tagReg(selectedDbid) := Mux(chooseRsp, io.rspIn.bits.tag, io.datIn.bits.task.tag)
+    when (chooseDat && io.datIn.bits.task.partialData) {
+      partialDbidReg(io.datIn.bits.task.mshrId) := selectedDbid
+      partialValidReg(io.datIn.bits.task.mshrId) := true.B
+    }
+  }
+  when (io.datIn.fire && partialReuse) {
+    partialValidReg(io.datIn.bits.task.mshrId) := false.B
   }
 
   for (i <- 0 until p.mshrCount) {

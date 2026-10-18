@@ -100,6 +100,12 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val memAttr = UInt(4.W)
   val likelyShared = Bool()
   val writeBackId = UInt(p.wbbBits.W)
+  // Valid data beats carried by an upstream/downstream DAT task. Zero means
+  // the legacy full-line task; partial refill replay sets exactly one bit.
+  val beatMask = UInt(p.beatCount.W)
+  val partialData = Bool()
+  val earlyRefill = Bool()
+  val replProbe = Bool()
   val txTarget = UInt(TxTarget.width.W)
   val chiOpcode = UInt(8.W)
   // Original Compact requester metadata is independent of lower completion tags.

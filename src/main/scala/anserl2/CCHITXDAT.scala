@@ -16,28 +16,27 @@ class CCHITXDAT(c: CompactChiParams, p: CacheParams) extends Module {
 
   val active = RegInit(false.B)
   val taskReg = RegInit(0.U.asTypeOf(new TaskWithData(p)))
-  val beat = RegInit(false.B)
+  val pendingMask = RegInit(0.U(p.beatCount.W))
+  val fullMask = Fill(p.beatCount, 1.U(1.W))
 
   io.task.ready := !active
   when (io.task.fire) {
     active := true.B
     taskReg := io.task.bits
-    beat := false.B
-  }
-  when (io.dat.fire) {
-    when (beat) {
-      active := false.B
-    }.otherwise {
-      beat := true.B
-    }
+    pendingMask := Mux(io.task.bits.task.beatMask.orR, io.task.bits.task.beatMask, fullMask)
   }
 
   val firstDataId = Mux(taskReg.task.off(5), 1.U, 0.U)
   val secondDataId = Mux(taskReg.task.off(5), 0.U, 1.U)
   val firstLane = Mux(taskReg.task.off(5), 1.U, 0.U)
   val secondLane = Mux(taskReg.task.off(5), 0.U, 1.U)
-  val currentDataId = Mux(beat, secondDataId, firstDataId)
-  val currentLane = Mux(beat, secondLane, firstLane)
+  val currentDataId = Mux(pendingMask(firstDataId), firstDataId, secondDataId)
+  val currentLane = Mux(currentDataId === firstDataId, firstLane, secondLane)
+  when (io.dat.fire) {
+    val nextMask = pendingMask & ~UIntToOH(currentDataId, p.beatCount)
+    pendingMask := nextMask
+    active := nextMask.orR
+  }
 
   if (ProtocolWidths.txnId > c.txnIdBits) {
     assert(!active || taskReg.task.txnID < (BigInt(1) << c.txnIdBits).U,

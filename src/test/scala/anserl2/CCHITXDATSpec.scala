@@ -64,4 +64,26 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.dat.bits.data.expect("hbbbb".U)
     }
   }
+
+  it should "send a single critical refill beat without waiting for the other beat" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    val c = CompactChiParams()
+    test(new CCHITXDAT(c, p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.task.valid.poke(true.B)
+      dut.io.task.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.task.bits.task.off.poke(0.U)
+      dut.io.task.bits.task.beatMask.poke(2.U)
+      dut.io.task.bits.data.data(0).poke("h1111".U)
+      dut.io.task.bits.data.data(1).poke("h2222".U)
+      dut.io.dat.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.task.valid.poke(false.B)
+      dut.io.dat.valid.expect(true.B)
+      dut.io.dat.bits.dataID.expect(1.U)
+      dut.io.dat.bits.data.expect("h2222".U)
+      dut.clock.step()
+      dut.io.dat.valid.expect(false.B)
+    }
+  }
 }

@@ -550,6 +550,46 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "send the critical refill beat before the full line replay" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.mshrAlloc_s3.bits.task.off.poke("b100000".U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.io.chiRXDAT.bits.data.poke("h2222".U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      driveReplResp(dut, 0, CacheState.I)
+
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(true.B)
+      dut.io.mshrTask.bits.partialData.expect(true.B)
+      dut.io.mshrTask.bits.beatMask.expect(2.U)
+      dut.clock.step()
+
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.io.chiRXDAT.bits.data.poke("h1111".U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(false.B)
+      dut.io.mshrTask.bits.partialData.expect(false.B)
+      dut.io.mshrTask.bits.beatMask.expect(1.U)
+    }
+  }
+
   it should "delay refill installation until a clean victim is released" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>

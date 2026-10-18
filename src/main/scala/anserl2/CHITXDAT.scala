@@ -16,23 +16,28 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
 
   val active = RegInit(false.B)
   val taskReg = RegInit(0.U.asTypeOf(new TaskWithData(p)))
-  val beat = RegInit(false.B)
+  val pendingMask = RegInit(0.U(p.beatCount.W))
+  val fullMask = Fill(p.beatCount, 1.U(1.W))
+
   io.task.ready := !active
   when (io.task.fire) {
     active := true.B
     taskReg := io.task.bits
-    beat := false.B
-  }
-  when (io.dat.fire) {
-    when (beat) { active := false.B }.otherwise { beat := true.B }
+    pendingMask := Mux(io.task.bits.task.beatMask.orR, io.task.bits.task.beatMask, fullMask)
   }
 
-  val firstId = Mux(taskReg.task.off(5), 2.U, 0.U)
-  val secondId = Mux(taskReg.task.off(5), 0.U, 2.U)
+  val firstBeat = Mux(taskReg.task.off(5), 1.U, 0.U)
+  val secondBeat = Mux(taskReg.task.off(5), 0.U, 1.U)
   val firstLane = Mux(taskReg.task.off(5), 1.U, 0.U)
   val secondLane = Mux(taskReg.task.off(5), 0.U, 1.U)
-  val dataId = Mux(beat, secondId, firstId)
-  val lane = Mux(beat, secondLane, firstLane)
+  val currentBeat = Mux(pendingMask(firstBeat), firstBeat, secondBeat)
+  val currentLane = Mux(currentBeat === firstBeat, firstLane, secondLane)
+  val dataId = Mux(currentBeat === 1.U, 2.U, 0.U)
+  when (io.dat.fire) {
+    val nextMask = pendingMask & ~UIntToOH(currentBeat, p.beatCount)
+    pendingMask := nextMask
+    active := nextMask.orR
+  }
 
   io.dat.valid := active
   io.dat.bits.txnID := taskReg.task.txnID
@@ -49,7 +54,7 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
   io.dat.bits.ccID := taskReg.task.off(5, 4)
   io.dat.bits.traceTag := taskReg.task.traceTag
   io.dat.bits.dataID := dataId
-  io.dat.bits.data := taskReg.data.data(lane)
+  io.dat.bits.data := taskReg.data.data(currentLane)
   io.dat.bits.byteEnable := Mux(taskReg.task.chiOpcode === DownstreamDataOpcode.CopyBackWrData &&
     taskReg.task.resp === 0.U, 0.U, Fill(d.byteEnableBits, 1.U))
 }

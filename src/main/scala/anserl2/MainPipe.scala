@@ -195,8 +195,8 @@ class MainPipe(p: CacheParams) extends Module {
   val victimBlocksRefill = refillDataAvailable && !task.denied && !task.dirHit &&
     io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimComplete
   val dirtyVictimCapture = victimBlocksRefill && !io.replResp_s3.bits.meta.client
-  val replayDataValid = refillDataAvailable && !victimBlocksRefill
-  val installRefill = replayDataValid && !task.denied && task.opcode =/= InternalOpcode.MakeUnique
+  val replayDataValid = refillDataAvailable && !victimBlocksRefill && !task.replProbe
+  val installRefill = replayDataValid && !task.denied && !task.earlyRefill && task.opcode =/= InternalOpcode.MakeUnique
   val makeUniqueInstall = replayDataValid && task.opcode === InternalOpcode.MakeUnique && !task.denied
   val snoopWbbData = active && isSnoop &&
     (task.mshrTask && task.replaceData || task.snpHitVictim && task.snpHitVictimWithData) &&
@@ -244,6 +244,7 @@ class MainPipe(p: CacheParams) extends Module {
     s3TxTask.corrupt := task.corrupt || dir.error
   }
   when (s3UpDatWant || s3DeferUpDat) {
+    s3TxTask.beatMask := Mux(task.beatMask.orR, task.beatMask, Fill(p.beatCount, 1.U(1.W)))
     s3TxTask.resp := Mux(task.denied, 0.U,
       Mux(task.opcode === InternalOpcode.ReadUnique, 2.U,
         Mux(task.opcode === InternalOpcode.ReadShared, 1.U, 0.U)))
@@ -271,7 +272,7 @@ class MainPipe(p: CacheParams) extends Module {
     Mux(reqWbbData, io.writeBackBufResp_s3.bits, io.refillBufResp_s3.bits),
     Mux(s3DownDatWant || s3DctWant, io.writeBackBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p)))))
   val s3DoneEn = task.mshrTask && !task.drainWriteBack && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
-    !task.sendVictimData && !task.sendVictimReq && !task.invalidateVictim && !victimBlocksRefill
+    !task.sendVictimData && !task.sendVictimReq && !task.invalidateVictim && !task.earlyRefill && !task.replProbe && !victimBlocksRefill
 
   // ---------------- stage registers ----------------
   val s4 = RegInit(0.U.asTypeOf(new MainPipeStage(p)))
@@ -329,6 +330,7 @@ class MainPipe(p: CacheParams) extends Module {
   io.chiTXDATTask.valid := downDatFrom5 || downDatFrom4 || downDatFrom3
   val downDatSel = Mux(downDatFrom5, s5.task, Mux(downDatFrom4, s4.task, s3TxTask))
   io.chiTXDATTask.bits.task := downDatSel
+  io.chiTXDATTask.bits.task.beatMask := Fill(p.beatCount, 1.U(1.W))
   io.chiTXDATTask.bits.task.corrupt := downDatSel.corrupt ||
     (downDatFrom5 && s5.datFromDS && io.dsError_s5)
   val downDatData = Mux(downDatFrom5, Mux(s5.datFromDS, io.dsRdata_s5, s5.data),
@@ -345,6 +347,7 @@ class MainPipe(p: CacheParams) extends Module {
   io.chiDCTTask.valid := dctFrom5 || dctFrom4 || dctFrom3
   val dctSel = Mux(dctFrom5, s5.task, Mux(dctFrom4, s4.task, s3TxTask))
   io.chiDCTTask.bits.task := dctSel
+  io.chiDCTTask.bits.task.beatMask := Fill(p.beatCount, 1.U(1.W))
   io.chiDCTTask.bits.task.chiOpcode := DownstreamDataOpcode.CompData
   io.chiDCTTask.bits.task.tgtID := dctSel.fwdNID
   io.chiDCTTask.bits.task.txnID := dctSel.fwdTxnID

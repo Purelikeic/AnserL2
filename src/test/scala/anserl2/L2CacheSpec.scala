@@ -61,6 +61,18 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.downDat.bits.dataID.poke(0.U)
       dut.io.downDat.bits.data.poke("h1111".U)
       dut.clock.step()
+      dut.io.downDat.valid.poke(false.B)
+      var sawEarly = false
+      for (_ <- 0 until 10) {
+        if (dut.io.upDat.valid.peek().litToBoolean) {
+          sawEarly = true
+          dut.io.upDat.bits.dataID.expect(0.U)
+          dut.io.upDat.bits.data.expect("h1111".U)
+        }
+        dut.clock.step()
+      }
+      sawEarly shouldBe true
+      dut.io.downDat.valid.poke(true.B)
       dut.io.downDat.bits.dataID.poke(2.U)
       dut.io.downDat.bits.data.poke("h2222".U)
       dut.clock.step()
