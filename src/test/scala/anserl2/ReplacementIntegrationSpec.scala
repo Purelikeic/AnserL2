@@ -143,13 +143,14 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
       idle()
     }
 
-    def response(txn: BigInt, dbid: Int, opcode: UInt): Unit = {
+    def response(txn: BigInt, dbid: Int, opcode: UInt,
+                 respErr: UInt = ChiRespErr.NoError): Unit = {
       dut.io.downRsp.valid.poke(true.B)
       dut.io.downRsp.bits.opcode.poke(opcode)
       dut.io.downRsp.bits.txnID.poke(txn.U)
       dut.io.downRsp.bits.srcID.poke(8.U)
       dut.io.downRsp.bits.dbID.poke(dbid.U)
-      dut.io.downRsp.bits.respErr.poke(0.U)
+      dut.io.downRsp.bits.respErr.poke(respErr)
       dut.io.downRsp.bits.traceTag.poke(true.B)
       until(dut.io.downRsp.ready.peek().litToBoolean)
       tick()
@@ -157,7 +158,8 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
     }
 
     def release(address: BigInt, txn: BigInt, opcode: UInt, dbid: Int,
-                words: Seq[BigInt], resp: Int, compOnly: Boolean, upstreamTxn: Int): Unit = {
+                words: Seq[BigInt], resp: Int, compOnly: Boolean, upstreamTxn: Int,
+                respErr: UInt = ChiRespErr.NoError): Unit = {
       dut.io.downReq.ready.poke(false.B)
       until(dut.io.downReq.valid.peek().litToBoolean)
       for (_ <- 0 until 3) {
@@ -179,7 +181,8 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
         tick()
       }
       val before = copyback.size
-      response(txn, dbid, if (compOnly) DownstreamResponseOpcode.Comp else DownstreamResponseOpcode.CompDBIDResp)
+      response(txn, dbid, if (compOnly) DownstreamResponseOpcode.Comp else DownstreamResponseOpcode.CompDBIDResp,
+        respErr)
       if (compOnly) {
         until(dut.io.downTxRsp.valid.peek().litToBoolean)
         for (_ <- 0 until 3) {
@@ -257,6 +260,35 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
       ports.hit(addresses(4), 7, words(4), state = 1)
       ports.requests.count(_.op == DownstreamOpcode.WriteEvictOrEvict.litValue) shouldBe 2
       ports.requests.count(_.op == DownstreamOpcode.WriteBackFull.litValue) shouldBe 1
+    }
+  }
+
+  it should "invalidate a dirty victim after WriteBackFull NDERR and route its next read downstream" in {
+    test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
+      val ports = new Ports(dut)
+      val addresses = Seq(0x1000, 0x1200, 0x1400).map(BigInt(_))
+      val words = addresses.indices.map(i => Seq(BigInt(0x2100 + i), (BigInt(1) << 240) + i + 1))
+
+      // Fill both ways, then make the third demand replace dirty B.
+      ports.acquire(addresses(0), 1, words(0), dirty = true)
+      ports.readDone(1, words(0))
+      ports.acquire(addresses(1), 2, words(1), dirty = false)
+      ports.readDone(2, words(1))
+      val aTxn = ports.acquire(addresses(2), 3, words(2), dirty = false, replacing = true)
+      ports.release(addresses(0), aTxn, DownstreamOpcode.WriteBackFull, 71,
+        words(0), 6, compOnly = false, upstreamTxn = 3, respErr = ChiRespErr.NDERR)
+
+      // A is denied; its zero data response is separate from B's victim cleanup.
+      ports.until(ports.upstream.count(_.txn == 3) == 2)
+      ports.upstream.filter(_.txn == 3).map(_.data).toSeq shouldBe Seq(0, 0)
+      ports.idle()
+
+      // The stale B data remains in DataStorage, but its directory entry is I.
+      // A new B read must therefore acquire fresh data through the lower level.
+      val before = ports.requests.size
+      ports.acquire(addresses(0), 4, words(0), dirty = false)
+      ports.requests.size should be > before
+      ports.readDone(4, words(0))
     }
   }
 

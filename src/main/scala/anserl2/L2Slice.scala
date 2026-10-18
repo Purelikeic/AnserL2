@@ -227,6 +227,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   mshrCtl.io.replResp := directory.io.replResp
   mshrCtl.io.victimDataReady := mainPipe.io.victimDataReady
   mshrCtl.io.victimDataDone := mainPipe.io.victimDataDone
+  mshrCtl.io.victimInvalidateDone := mainPipe.io.victimInvalidateDone
 
   mainPipe.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
   mainPipe.io.dirResp_s3 := directory.io.resp

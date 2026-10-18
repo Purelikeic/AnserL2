@@ -15,6 +15,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.replResp.valid.poke(false.B)
     dut.io.victimDataReady.valid.poke(false.B)
     dut.io.victimDataDone.valid.poke(false.B)
+    dut.io.victimInvalidateDone.valid.poke(false.B)
     dut.io.chiTXREQTask.ready.poke(true.B)
     dut.io.chiTXRSP.ready.poke(true.B)
     dut.io.mshrTask.ready.poke(true.B)
@@ -1068,6 +1069,101 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.msInfo(0).valid.expect(false.B)
       dut.io.free(0).poke(false.B)
+    }
+  }
+
+  it should "deallocate a failed WriteBackFull victim before denied replay" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step() // initial replay is accepted
+      driveReplResp(dut, 0, CacheState.UD)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.clock.step() // WriteBackFull is sent
+
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.respErr.poke(ChiRespErr.NDERR)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+
+      // A's denied state must not turn B's victim data into an error response.
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.sendVictimData.expect(true.B)
+      dut.io.mshrTask.bits.denied.expect(false.B)
+      dut.io.mshrTask.bits.corrupt.expect(false.B)
+      dut.clock.step() // hand CopyBackWrData to MainPipe
+      dut.io.victimDataDone.valid.poke(true.B)
+      dut.io.victimDataDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataDone.valid.poke(false.B)
+
+      // The old B mapping is cleaned by its own task before A is replayed.
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.invalidateVictim.expect(true.B)
+      dut.io.mshrTask.bits.denied.expect(false.B)
+      dut.io.mshrTask.bits.meta.state.expect(CacheState.UD.litValue)
+      dut.clock.step()
+      dut.io.victimInvalidateDone.valid.poke(true.B)
+      dut.io.victimInvalidateDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimInvalidateDone.valid.poke(false.B)
+
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.invalidateVictim.expect(false.B)
+      dut.io.mshrTask.bits.denied.expect(true.B)
+      dut.io.mshrTask.bits.meta.state.expect(CacheState.I.litValue)
+      dut.io.mshrTask.bits.meta.client.expect(false.B)
+    }
+  }
+
+  it should "hold a failed victim owner while CopyBackWrData is backpressured" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      allocReadMiss(dut, id = 0, set = 0, tag = 3)
+      feedBeats(dut, 0, dbID = 7, homeNID = 5)
+      dut.clock.step()
+      driveReplResp(dut, 0, CacheState.UD)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.respErr.poke(ChiRespErr.NDERR)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.io.chiRXRSP.bits.srcID.poke(9.U)
+      dut.io.chiRXRSP.bits.dbID.poke(12.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+
+      dut.io.mshrTask.ready.poke(false.B)
+      for (_ <- 0 until 3) {
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.sendVictimData.expect(true.B)
+        dut.io.msInfo(0).valid.expect(true.B)
+        dut.clock.step()
+      }
+      dut.io.mshrTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.victimDataDone.valid.poke(true.B)
+      dut.io.victimDataDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataDone.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.invalidateVictim.expect(true.B)
     }
   }
 

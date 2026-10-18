@@ -60,6 +60,7 @@ class MainPipe(p: CacheParams) extends Module {
     val victimWrite = Output(Valid(new WBBWrite(p)))
     val victimDataReady = Output(Valid(UInt(p.mshrBits.W)))
     val victimDataDone = Output(Valid(UInt(p.mshrBits.W)))
+    val victimInvalidateDone = Output(Valid(UInt(p.mshrBits.W)))
     val cmoLineDone = Output(Bool())
     val dsReq_s3 = Output(Valid(new DSRequest(p)))
     val dsWdata_s3 = Output(new DSBlock(p))
@@ -94,6 +95,7 @@ class MainPipe(p: CacheParams) extends Module {
   val isCopySnoop = io.taskFromArb_s2.valid && task.copySnoopData && io.writeBackBufResp_s3.valid
   val isVictimCapture = io.taskFromArb_s2.valid && task.captureVictim
   val isCmoMeta = io.taskFromArb_s2.valid && task.cmoMetaOnly
+  val isVictimInvalidate = io.taskFromArb_s2.valid && task.invalidateVictim
   val isDrain = io.taskFromArb_s2.valid && task.mshrTask && task.drainWriteBack && io.writeBackBufResp_s3.valid
   val refillRetry = io.taskFromArb_s2.valid && task.mshrTask && task.refill &&
     io.replResp_s3.valid && io.replResp_s3.bits.retry
@@ -101,11 +103,11 @@ class MainPipe(p: CacheParams) extends Module {
   // CMO completion and CopyBackWrData are independent MSHR obligations. A CMO
   // victim copyback retains the original opcode but is not a CompCMO task.
   val isMshrCmo = io.taskFromArb_s2.valid && task.mshrTask && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
-    !task.sendVictimReq && !task.sendVictimData &&
+    !task.sendVictimReq && !task.sendVictimData && !task.invalidateVictim &&
     transactionClass.isCmo && !task.refill
   val isReqSnoopReplay = io.taskFromArb_s2.valid && task.mshrTask && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
     task.channel === TaskChannel.Req &&
-    !task.refill && !task.sendVictimReq && !transactionClass.isCmo && !task.sendVictimData &&
+    !task.refill && !task.sendVictimReq && !transactionClass.isCmo && !task.sendVictimData && !task.invalidateVictim &&
     (transactionClass.isRead || task.opcode === InternalOpcode.MakeUnique)
   val active = io.taskFromArb_s2.valid && !refillRetry &&
     (io.dirResp_s3.valid || task.useMetaSnapshot || task.snpHitVictim || isCopySnoop || isVictimCapture ||
@@ -215,7 +217,7 @@ class MainPipe(p: CacheParams) extends Module {
     ((localStashComplete || stashRefillReady) && task.expCompStash) || permissionComplete ||
     makeUniqueInstall
   val deniedRead = active && task.mshrTask && task.denied && transactionClass.isRead &&
-    !task.sendVictimData && !task.sendVictimReq && !task.copySnoopData && !task.captureVictim
+    !task.sendVictimData && !task.sendVictimReq && !task.copySnoopData && !task.captureVictim && !task.invalidateVictim
   val s3UpDatWant = deniedRead || (replayDataValid && !isStash && task.opcode =/= InternalOpcode.MakeUnique) ||
     (reqWbbData && task.opcode =/= InternalOpcode.MakeUnique)
   val s3DeferUpDat = (active && !needsMshr && !task.mshrTask &&
@@ -269,7 +271,7 @@ class MainPipe(p: CacheParams) extends Module {
     Mux(reqWbbData, io.writeBackBufResp_s3.bits, io.refillBufResp_s3.bits),
     Mux(s3DownDatWant || s3DctWant, io.writeBackBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p)))))
   val s3DoneEn = task.mshrTask && !task.drainWriteBack && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
-    !task.sendVictimData && !task.sendVictimReq && !victimBlocksRefill
+    !task.sendVictimData && !task.sendVictimReq && !task.invalidateVictim && !victimBlocksRefill
 
   // ---------------- stage registers ----------------
   val s4 = RegInit(0.U.asTypeOf(new MainPipeStage(p)))
@@ -404,7 +406,7 @@ class MainPipe(p: CacheParams) extends Module {
   val invalidateCmoAtAlloc = active && !task.mshrTask && dir.hit &&
     (task.opcode === InternalOpcode.CleanInvalid || task.opcode === InternalOpcode.MakeInvalid)
   val drainMetaWrite = drainInstalls
-  io.metaWReq.valid := installRefill || makeUniqueInstall || snoopMetaWrite || cmoMetaWrite || isCmoMeta || invalidateCmoAtAlloc || errorInvalidate ||
+  io.metaWReq.valid := isVictimInvalidate || installRefill || makeUniqueInstall || snoopMetaWrite || cmoMetaWrite || isCmoMeta || invalidateCmoAtAlloc || errorInvalidate ||
     localReqMetaWrite || reqSnoopMetaWrite || drainMetaWrite || evictMetaWrite
   io.metaWReq.bits.set := task.set
   io.metaWReq.bits.way := Mux(installRefill || makeUniqueInstall, io.replResp_s3.bits.way,
@@ -413,7 +415,7 @@ class MainPipe(p: CacheParams) extends Module {
   val localReqMetaState = Mux(task.opcode === InternalOpcode.MakeUnique, CacheState.UC,
     Mux(task.opcode === InternalOpcode.ReadShared,
       Mux(dir.meta.state === CacheState.UD, CacheState.UD, CacheState.SC), dir.meta.state))
-  when (errorInvalidate) {
+  when (isVictimInvalidate || errorInvalidate) {
     io.metaWReq.bits.meta.state := CacheState.I
     io.metaWReq.bits.meta.client := false.B
     io.metaWReq.bits.meta.clientState := 0.U
@@ -485,6 +487,12 @@ class MainPipe(p: CacheParams) extends Module {
     io.metaWReq.bits.meta.client := false.B
     io.metaWReq.bits.meta.dataErr := task.corrupt
   }
+  // Directory writes are accepted in s3; this is separate from target replay completion.
+  io.victimInvalidateDone.valid := active && isVictimInvalidate
+  io.victimInvalidateDone.bits := task.mshrId
+  assert(!isVictimInvalidate || task.mshrTask && task.useMetaSnapshot && !task.denied,
+    "Victim cleanup must use its own metadata snapshot, not the target error context")
+
   io.tagWReq.valid := installRefill || makeUniqueInstall
   io.tagWReq.bits.set := task.set
   io.tagWReq.bits.way := io.replResp_s3.bits.way

@@ -96,6 +96,7 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val victimComplete = Bool()
   val sendVictimData = Bool()
   val sendVictimReq = Bool()
+  val invalidateVictim = Bool() // deallocate a failed replacement Victim before releasing its owner
   val memAttr = UInt(4.W)
   val likelyShared = Bool()
   val writeBackId = UInt(p.wbbBits.W)
