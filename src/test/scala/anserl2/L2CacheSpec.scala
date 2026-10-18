@@ -345,4 +345,129 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.resources.retryOwners, dut.io.resources.credits).foreach(_.expect(0.U))
     }
   }
+
+  it should "measure local ReadUnique hit latency after a UC refill" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
+      mshrCount = 2, wbbReserved = 2)
+    test(new L2Cache(CompactChiParams(), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(2.U)
+      dut.io.flush.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+      var cycle = 3
+
+      def issue(txn: Int): Int = {
+        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadUnique)
+        dut.io.req.bits.addr.poke("h80".U)
+        dut.io.req.bits.size.poke(6.U)
+        dut.io.req.bits.srcID.poke(2.U)
+        dut.io.req.bits.tgtID.poke(1.U)
+        dut.io.req.bits.txnID.poke(txn.U)
+        dut.io.req.bits.excl.poke(false.B)
+        dut.io.req.bits.expCompData.poke(true.B)
+        dut.io.req.bits.wayValid.poke(false.B)
+        dut.io.req.valid.poke(true.B)
+        while (!dut.io.req.ready.peek().litToBoolean) { dut.clock.step(); cycle += 1 }
+        val start = cycle
+        dut.clock.step(); cycle += 1
+        dut.io.req.valid.poke(false.B)
+        start
+      }
+
+      val refillStart = issue(1)
+      var downTxn = BigInt(-1)
+      var guard = 0
+      while (downTxn < 0 && guard < 40) {
+        if (dut.io.downReq.valid.peek().litToBoolean) {
+          downTxn = dut.io.downReq.bits.txnID.peek().litValue
+        }
+        dut.clock.step(); cycle += 1; guard += 1
+      }
+      downTxn should be >= BigInt(0)
+      for (beat <- 0 until 2) {
+        dut.io.downDat.valid.poke(true.B)
+        dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+        dut.io.downDat.bits.txnID.poke(downTxn.U)
+        dut.io.downDat.bits.dbID.poke(7.U)
+        dut.io.downDat.bits.homeNID.poke(5.U)
+        dut.io.downDat.bits.dataID.poke((beat * 2).U)
+        dut.io.downDat.bits.data.poke((0x1000 + beat).U)
+        dut.io.downDat.bits.resp.poke(2.U) // install the line as UC
+        dut.io.downDat.bits.respErr.poke(0.U)
+        dut.clock.step(); cycle += 1
+      }
+      dut.io.downDat.valid.poke(false.B)
+
+      var responseDbid = BigInt(-1)
+      guard = 0
+      while (responseDbid < 0 && guard < 80) {
+        if (dut.io.upDat.valid.peek().litToBoolean) {
+          responseDbid = dut.io.upDat.bits.dbID.peek().litValue
+        }
+        dut.clock.step(); cycle += 1; guard += 1
+      }
+      responseDbid should be >= BigInt(0)
+      dut.io.upRspIn.valid.poke(true.B)
+      dut.io.upRspIn.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)
+      dut.io.upRspIn.bits.srcID.poke(2.U)
+      dut.io.upRspIn.bits.txnID.poke(responseDbid.U)
+      dut.io.upRspIn.bits.respErr.poke(0.U)
+      dut.clock.step(); cycle += 1
+      dut.io.upRspIn.valid.poke(false.B)
+      while (dut.io.resources.mshrs.peek().litValue != 0 ||
+        dut.io.resources.responses.peek().litValue != 0) {
+        dut.clock.step(); cycle += 1
+      }
+
+      // ReadUnique creates an upstream client, so retire that client with Evict
+      // before measuring the local UC hit path.
+      dut.io.upRsp.ready.poke(false.B)
+      dut.io.evt.bits.opcode.poke(CompactChiOpcode.Evt.Evict)
+      dut.io.evt.bits.addr.poke("h80".U)
+      dut.io.evt.bits.srcID.poke(2.U)
+      dut.io.evt.bits.tgtID.poke(1.U)
+      dut.io.evt.bits.txnID.poke(3.U)
+      dut.io.evt.bits.wayValid.poke(false.B)
+      dut.io.evt.bits.traceTag.poke(false.B)
+      dut.io.evt.valid.poke(true.B)
+      while (!dut.io.evt.ready.peek().litToBoolean) { dut.clock.step(); cycle += 1 }
+      dut.clock.step(); cycle += 1
+      dut.io.evt.valid.poke(false.B)
+      guard = 0
+      while (!dut.io.upRsp.valid.peek().litToBoolean && guard < 30) {
+        dut.clock.step(); cycle += 1; guard += 1
+      }
+      dut.io.upRsp.valid.expect(true.B)
+      dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.clock.step(); cycle += 1
+
+      val hitStart = issue(2)
+      var hitDataCycle = -1
+      var hitGuard = 0
+      while (hitDataCycle < 0 && hitGuard < 30) {
+        dut.io.downReq.valid.expect(false.B)
+        if (dut.io.upDat.valid.peek().litToBoolean) hitDataCycle = cycle
+        dut.clock.step(); cycle += 1; hitGuard += 1
+      }
+      hitDataCycle should be >= 0
+      (hitDataCycle - hitStart) shouldBe 6
+      refillStart should be >= 3
+    }
+  }
 }
