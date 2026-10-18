@@ -4,3 +4,5 @@ build/
 .bsp/
 .idea/
 .DS_Store
+.bloop/
+.vscode/
