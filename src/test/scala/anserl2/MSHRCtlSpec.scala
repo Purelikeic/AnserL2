@@ -550,6 +550,96 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "probe replacement before early replay and retry the probe" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.mshrAlloc_s3.bits.task.off.poke(0.U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.io.chiRXDAT.bits.data.poke("h1111".U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.replProbe.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(false.B)
+      dut.clock.step()
+      dut.io.mshrTask.valid.expect(false.B)
+
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.I)
+      dut.io.replResp.bits.retry.poke(true.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.replProbe.expect(true.B)
+      dut.clock.step()
+
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.retry.poke(false.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.replProbe.expect(false.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(true.B)
+      dut.io.mshrTask.bits.beatMask.expect(1.U)
+      dut.clock.step()
+
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.io.chiRXDAT.bits.data.poke("h2222".U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(false.B)
+      dut.io.mshrTask.bits.beatMask.expect(2.U)
+    }
+  }
+
+  it should "prioritize replacement probes across multiple partial refills" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      for (id <- 0 until 2) {
+        driveAlloc(dut, id, 3 + id, hit = false)
+        dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+        dut.io.mshrAlloc_s3.bits.task.off.poke(0.U)
+        dut.io.mshrAlloc_s3.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.mshrAlloc_s3.valid.poke(false.B)
+      }
+      for (id <- 0 until 2) {
+        dut.io.chiRXDAT.valid.poke(true.B)
+        dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+        dut.io.chiRXDAT.bits.txnID.poke(id.U)
+        dut.io.chiRXDAT.bits.dbID.poke((7 + id).U)
+        dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+        dut.io.chiRXDAT.bits.dataID.poke(0.U)
+        dut.io.chiRXDAT.bits.data.poke((0x1111 + id).U)
+        dut.clock.step()
+        dut.io.chiRXDAT.valid.poke(false.B)
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.replProbe.expect(true.B)
+        dut.io.mshrTask.bits.mshrId.expect(id.U)
+        dut.clock.step()
+      }
+    }
+  }
+
   it should "send the critical refill beat before the full line replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
