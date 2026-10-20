@@ -34,8 +34,9 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   reqTask.expCompStash := io.req.bits.expCompStash
   reqTask.alias := io.req.bits.tagAlias.orR
   reqTask.vaddr := io.vaddr
-  reqTask.wayMask := Mux(io.req.bits.wayValid,
-    UIntToOH(io.req.bits.way, p.ways), Fill(p.ways, 1.U(1.W)))
+  // WayValid/Way are reserved for future Way persistence. Replacement is
+  // currently owned entirely by the L2's DRRIP policy.
+  reqTask.wayMask := Fill(p.ways, 1.U(1.W))
   reqTask.txTarget := CompactChiRequest.initialTxTarget(
     io.req.bits.opcode, io.req.bits.expCompStash)
 

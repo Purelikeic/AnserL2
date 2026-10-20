@@ -22,7 +22,8 @@ class CCHIRXEVTSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.task.bits.opcode.expect(InternalOpcode.Evict)
       dut.io.task.bits.writeBackFull.expect(false.B)
       dut.io.task.bits.srcID.expect(3.U)
-      dut.io.task.bits.wayMask.expect("b10".U)
+      dut.io.task.bits.wayMask.expect("b11".U)
+
 
       dut.io.evt.bits.opcode.poke(CompactChiOpcode.Evt.WriteBackFull)
       dut.io.task.bits.opcode.expect(InternalOpcode.WriteBackFull)

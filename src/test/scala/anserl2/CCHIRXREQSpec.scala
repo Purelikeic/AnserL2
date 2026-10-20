@@ -40,6 +40,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.task.bits.traceTag.expect(true.B)
       dut.io.task.bits.alias.expect(true.B)
       dut.io.task.bits.txTarget.expect(3.U)
+      dut.io.task.bits.wayMask.expect("b11".U)
     }
   }
 

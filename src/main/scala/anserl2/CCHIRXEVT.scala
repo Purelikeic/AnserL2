@@ -27,8 +27,9 @@ class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
   task.txnID := io.evt.bits.txnID
   task.upstreamTraceTag := io.evt.bits.traceTag
   task.traceTag := io.evt.bits.traceTag
-  task.wayMask := Mux(io.evt.bits.wayValid,
-    UIntToOH(io.evt.bits.way, p.ways), Fill(p.ways, 1.U(1.W)))
+  // WayValid/Way are reserved for future Way persistence. Replacement is
+  // currently owned entirely by the L2's DRRIP policy.
+  task.wayMask := Fill(p.ways, 1.U(1.W))
   task.txTarget := (1 << TxTarget.CchiRsp).U(TxTarget.width.W)
   task.writeBackFull := io.evt.bits.opcode === CompactChiOpcode.Evt.WriteBackFull
 
