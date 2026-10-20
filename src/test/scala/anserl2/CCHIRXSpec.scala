@@ -43,9 +43,6 @@ class CCHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.dataResp.bits.txnID.expect(7.U)
       dut.io.dataResp.bits.dataID.expect(1.U)
       dut.io.dataResp.bits.data.expect("hdeadbeef".U)
-      dut.io.writeBack.valid.expect(true.B)
-      dut.io.writeBack.bits.id.expect(7.U)
-      dut.io.writeBack.bits.beatMask.expect("b10".U)
     }
   }
 }

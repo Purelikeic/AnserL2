@@ -142,7 +142,6 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       dut.io.aMergeTask.valid.expect(true.B)
       dut.io.out.valid.expect(false.B) // merge is the sole consumer of this request
       dut.io.aMergeTask.bits.id.expect(0.U)
-      dut.io.hasMergeA.expect(true.B)
     }
   }
 }

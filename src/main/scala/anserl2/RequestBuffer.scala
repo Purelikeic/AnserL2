@@ -6,8 +6,6 @@ import chisel3.util._
 class ReqEntry(p: CacheParams) extends Bundle {
   val valid = Bool()
   val task = new TaskBundle(p)
-  val waitMP = UInt(4.W)
-  val waitMS = UInt(p.mshrCount.W)
 }
 
 /** Four-entry request buffer with a one-entry arbitration holding register. */
@@ -22,11 +20,6 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     val taskFromArb_s2 = Input(Valid(new TaskBundle(p)))
     val s1Entrance = Input(Valid(new PipeEntranceStatus(p)))
     val aMergeTask = Output(Valid(new AMergeTask(p)))
-    val ATag = Output(UInt(p.tagBits.W))
-    val ASet = Output(UInt(p.setBits.W))
-    val hasHitPfInMSHR = Output(Valid(UInt(2.W)))
-    val hasPfLateInMSHR = Output(Valid(UInt(2.W)))
-    val hasMergeA = Output(Bool())
     val empty = Output(Bool())
     val occupancy = Output(UInt(Widths.index(entries + 1).W))
     val held = Output(Bool())
@@ -37,9 +30,6 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   val chosenId = RegInit(0.U(Widths.index(entries).W))
   val chosenTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
   io.held := chosenValid
-
-  io.ATag := io.in.bits.tag
-  io.ASet := io.in.bits.set
 
   val sameAddress = Wire(Vec(p.mshrCount, Bool()))
   val mergeCandidates = Wire(Vec(p.mshrCount, Bool()))
@@ -96,8 +86,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
           info.bits.meta.state =/= CacheState.I && info.bits.metaTag === entry.task.tag)).reduce(_ || _)
     val entrySetBlocked = io.mainPipeBlock.asUInt.orR ||
       (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set)
-    selectedEntryValid(i) := entry.valid && entry.waitMP === 0.U &&
-      entry.waitMS === 0.U && !entryMshrConflict && !entrySetBlocked
+    selectedEntryValid(i) := entry.valid && !entryMshrConflict && !entrySetBlocked
   }
   val selectedEntry = PriorityEncoder(selectedEntryValid)
   val selectedEntryFire = !chosenValid && selectedEntryValid.asUInt.orR
@@ -129,11 +118,5 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   io.aMergeTask.valid := io.in.valid && mergeHit
   io.aMergeTask.bits.id := mergeId
   io.aMergeTask.bits.task := io.in.bits
-  io.hasMergeA := io.in.valid && mergeHit
-  io.hasHitPfInMSHR.valid := io.in.valid && mergeHit
-  io.hasHitPfInMSHR.bits := mergeId
-  io.hasPfLateInMSHR.valid := io.in.valid && duplicateHit
-  io.hasPfLateInMSHR.bits := duplicateId
-
   assert(!(io.aMergeTask.valid && !io.in.ready), "merge must not be backpressured")
 }
