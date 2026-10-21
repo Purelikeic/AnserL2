@@ -77,7 +77,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), 2))
   val taskQueueDepth = math.max(4, p.mshrCount)
   val cchiRspQueue = Module(new Queue(new TaskBundle(p), taskQueueDepth))
-  val cchiDatQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
+  // An empty data queue must not add a cycle. flow bypasses only while empty;
+  // a busy queue still registers the task.
+  val cchiDatQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth, flow = true))
   val chiRspQueue = Module(new Queue(new TaskBundle(p), taskQueueDepth))
   val chiDatQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))
   val dctQueue = Module(new Queue(new TaskWithData(p), taskQueueDepth))

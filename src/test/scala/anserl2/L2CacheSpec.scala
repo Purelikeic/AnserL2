@@ -474,11 +474,18 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       var hitGuard = 0
       while (hitDataCycle < 0 && hitGuard < 30) {
         dut.io.downReq.valid.expect(false.B)
-        if (dut.io.upDat.valid.peek().litToBoolean) hitDataCycle = cycle
+        if (dut.io.upDat.valid.peek().litToBoolean) {
+          hitDataCycle = cycle
+          dut.io.upDat.bits.opcode.expect(CompactChiOpcode.Dat.CompData)
+          dut.io.upDat.bits.dataID.expect(0.U)
+          dut.io.upDat.bits.data.expect(0x1000.U)
+        }
         dut.clock.step(); cycle += 1; hitGuard += 1
       }
       hitDataCycle should be >= 0
-      (hitDataCycle - hitStart) shouldBe 6
+      // Idle cchiDatQueue flows, and CCHITXDAT offers the critical beat
+      // in the accept cycle. The two bubbles used to make this 6.
+      (hitDataCycle - hitStart) shouldBe 4
       refillStart should be >= 3
     }
   }

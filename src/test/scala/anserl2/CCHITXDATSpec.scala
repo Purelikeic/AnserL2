@@ -23,6 +23,9 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.task.bits.data.data(0).poke("h1111".U)
       dut.io.task.bits.data.data(1).poke("h2222".U)
       dut.io.dat.ready.poke(false.B)
+      dut.io.dat.valid.expect(true.B)
+      dut.io.dat.bits.dataID.expect(0.U)
+      dut.io.dat.bits.data.expect("h1111".U)
       dut.clock.step()
 
       dut.io.task.valid.poke(false.B)
@@ -58,10 +61,18 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.task.bits.data.data(0).poke("haaaa".U)
       dut.io.task.bits.data.data(1).poke("hbbbb".U)
       dut.io.dat.ready.poke(true.B)
-      dut.clock.step()
-      dut.io.task.valid.poke(false.B)
+      dut.io.dat.valid.expect(true.B)
       dut.io.dat.bits.dataID.expect(1.U)
       dut.io.dat.bits.data.expect("hbbbb".U)
+      dut.clock.step()
+      dut.io.task.valid.poke(false.B)
+      dut.io.task.ready.expect(false.B)
+      dut.io.dat.valid.expect(true.B)
+      dut.io.dat.bits.dataID.expect(0.U)
+      dut.io.dat.bits.data.expect("haaaa".U)
+      dut.clock.step()
+      dut.io.dat.valid.expect(false.B)
+      dut.io.task.ready.expect(true.B)
     }
   }
 
@@ -77,13 +88,13 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.task.bits.data.data(0).poke("h1111".U)
       dut.io.task.bits.data.data(1).poke("h2222".U)
       dut.io.dat.ready.poke(true.B)
-      dut.clock.step()
-      dut.io.task.valid.poke(false.B)
       dut.io.dat.valid.expect(true.B)
       dut.io.dat.bits.dataID.expect(1.U)
       dut.io.dat.bits.data.expect("h2222".U)
       dut.clock.step()
+      dut.io.task.valid.poke(false.B)
       dut.io.dat.valid.expect(false.B)
+      dut.io.task.ready.expect(true.B)
     }
   }
 }
