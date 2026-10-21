@@ -446,6 +446,43 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.clock.step(); cycle += 1
       }
 
+      // The requester already owns the line. CPL2 grants this reread locally.
+      val selfStart = issue(9)
+      var selfDataCycle = -1
+      var selfGuard = 0
+      var selfSnoop = false
+      var selfDbid = BigInt(-1)
+      while (selfDataCycle < 0 && selfGuard < 30) {
+        dut.io.downReq.valid.expect(false.B)
+        selfSnoop ||= dut.io.upSnp.valid.peek().litToBoolean
+        if (dut.io.upDat.valid.peek().litToBoolean) {
+          selfDataCycle = cycle
+          selfDbid = dut.io.upDat.bits.dbID.peek().litValue
+          dut.io.upDat.bits.dataID.expect(0.U)
+          dut.io.upDat.bits.data.expect(0x1000.U)
+        }
+        dut.clock.step(); cycle += 1; selfGuard += 1
+      }
+      selfDataCycle should be >= 0
+      selfSnoop shouldBe false
+      selfDbid should be >= BigInt(0)
+      (selfDataCycle - selfStart) shouldBe 4
+      selfGuard = 0
+      while (dut.io.upDat.valid.peek().litToBoolean && selfGuard < 4) {
+        dut.clock.step(); cycle += 1; selfGuard += 1
+      }
+      dut.io.upRspIn.valid.poke(true.B)
+      dut.io.upRspIn.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)
+      dut.io.upRspIn.bits.srcID.poke(2.U)
+      dut.io.upRspIn.bits.txnID.poke(selfDbid.U)
+      dut.io.upRspIn.bits.respErr.poke(0.U)
+      dut.clock.step(); cycle += 1
+      dut.io.upRspIn.valid.poke(false.B)
+      while (dut.io.resources.mshrs.peek().litValue != 0 ||
+        dut.io.resources.responses.peek().litValue != 0) {
+        dut.clock.step(); cycle += 1
+      }
+
       // ReadUnique creates an upstream client, so retire that client with Evict
       // before measuring the local UC hit path.
       dut.io.upRsp.ready.poke(false.B)
