@@ -561,6 +561,14 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
 
+      // The probe launches as soon as the miss owns an MSHR entry; it no
+      // longer waits for the critical refill beat.
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.replProbe.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(false.B)
+      dut.clock.step()
+      dut.io.mshrTask.valid.expect(false.B)
+
       dut.io.chiRXDAT.valid.poke(true.B)
       dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
@@ -570,12 +578,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.chiRXDAT.bits.data.poke("h1111".U)
       dut.clock.step()
       dut.io.chiRXDAT.valid.poke(false.B)
-
-      dut.io.mshrTask.valid.expect(true.B)
-      dut.io.mshrTask.bits.replProbe.expect(true.B)
-      dut.io.mshrTask.bits.earlyRefill.expect(false.B)
-      dut.clock.step()
-      dut.io.mshrTask.valid.expect(false.B)
+      dut.io.mshrTask.valid.expect(false.B) // the probe is already in flight
 
       dut.io.replResp.valid.poke(true.B)
       dut.io.replResp.bits.mshrId.poke(0.U)
@@ -614,6 +617,9 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
+      // Hold the replay port so both probes are visible at once and the
+      // priority between the two misses is checked.
+      dut.io.mshrTask.ready.poke(false.B)
       for (id <- 0 until 2) {
         driveAlloc(dut, id, 3 + id, hit = false)
         dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
@@ -622,6 +628,16 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.clock.step()
         dut.io.mshrAlloc_s3.valid.poke(false.B)
       }
+      // Both misses probe before any refill beat arrives, oldest first.
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.replProbe.expect(true.B)
+      dut.io.mshrTask.bits.mshrId.expect(0.U)
+      dut.io.mshrTask.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.replProbe.expect(true.B)
+      dut.io.mshrTask.bits.mshrId.expect(1.U)
+      dut.clock.step()
       for (id <- 0 until 2) {
         dut.io.chiRXDAT.valid.poke(true.B)
         dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
@@ -632,10 +648,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.chiRXDAT.bits.data.poke((0x1111 + id).U)
         dut.clock.step()
         dut.io.chiRXDAT.valid.poke(false.B)
-        dut.io.mshrTask.valid.expect(true.B)
-        dut.io.mshrTask.bits.replProbe.expect(true.B)
-        dut.io.mshrTask.bits.mshrId.expect(id.U)
-        dut.clock.step()
+        dut.io.mshrTask.valid.expect(false.B) // probes already launched
       }
     }
   }
@@ -677,6 +690,138 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrTask.bits.earlyRefill.expect(false.B)
       dut.io.mshrTask.bits.partialData.expect(false.B)
       dut.io.mshrTask.bits.beatMask.expect(1.U)
+    }
+  }
+
+  it should "send the critical refill beat past a pending victim once its Snoop is acknowledged" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.mshrAlloc_s3.bits.task.off.poke("b100000".U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.io.chiRXDAT.bits.data.poke("h2222".U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+
+      // The replacement picked a dirty line still owned by an upstream client:
+      // its reverse Snoop must be acknowledged before the beat can leave.
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.UD)
+      dut.io.replResp.bits.meta.client.poke(true.B)
+      dut.io.replResp.bits.meta.clientID.poke(3.U)
+      dut.io.replResp.bits.retry.poke(false.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(false.B) // the victim is pending and so is its Snoop
+
+      dut.io.snpResp.valid.poke(true.B)
+      dut.io.snpResp.bits.txnID.poke(0.U)
+      dut.io.snpResp.bits.resp.poke(0.U)
+      dut.clock.step()
+      dut.io.snpResp.valid.poke(false.B)
+      // Capturing the client's data is a separate obligation; it must not
+      // hold the critical beat behind the Victim writeback.
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.captureVictim.expect(true.B)
+      dut.clock.step()
+
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(true.B)
+      dut.io.mshrTask.bits.partialData.expect(true.B)
+      dut.io.mshrTask.bits.beatMask.expect(2.U)
+      dut.clock.step()
+
+      // Only the missing beat now separates the entry from the full-line replay.
+      dut.io.mshrTask.valid.expect(false.B)
+    }
+  }
+
+  it should "arm a client victim only once across repeated replacement results" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.mshrAlloc_s3.bits.task.off.poke("b100000".U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+
+      // Both refill beats complete the read, so the Victim request is the only
+      // obligation left once the captured data is ready.
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+
+      // First replacement result: a dirty line still owned by an upstream
+      // client. Arming its Victim clears the reverse-Snoop acknowledgement.
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.UD)
+      dut.io.replResp.bits.meta.client.poke(true.B)
+      dut.io.replResp.bits.meta.clientID.poke(3.U)
+      dut.io.replResp.bits.retry.poke(false.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(false.B)
+
+      // The client acknowledges the reverse Snoop.
+      dut.io.snpResp.valid.poke(true.B)
+      dut.io.snpResp.bits.txnID.poke(0.U)
+      dut.io.snpResp.bits.resp.poke(0.U)
+      dut.clock.step()
+      dut.io.snpResp.valid.poke(false.B)
+      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(true.B)
+
+      // Capturing the victim data releases the first Victim request.
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataReady.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.clock.step()
+      dut.io.msInfo(0).bits.sVictimReq.expect(true.B)
+      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(true.B)
+
+      // The replay re-enters the Directory with the owner snapshot and returns
+      // the same occupied meta. It must not re-arm the victim or drop the
+      // Snoop acknowledgement that already arrived.
+      dut.io.replResp.valid.poke(true.B)
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.UD)
+      dut.io.replResp.bits.meta.client.poke(true.B)
+      dut.io.replResp.bits.meta.clientID.poke(3.U)
+      dut.io.replResp.bits.retry.poke(false.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+      dut.io.msInfo(0).bits.sVictimReq.expect(true.B)
+      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(true.B)
+      dut.io.mshrTask.valid.expect(false.B)
     }
   }
 

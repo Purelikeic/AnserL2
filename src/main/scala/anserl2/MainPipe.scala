@@ -196,7 +196,9 @@ class MainPipe(p: CacheParams) extends Module {
 
   val refillDataAvailable = isReplay && (io.refillBufResp_s3.valid ||
     task.opcode === InternalOpcode.MakeUnique)
-  val victimBlocksRefill = refillDataAvailable && !task.denied && !task.dirHit &&
+  // The early critical beat is data-only and never installs, so a pending
+  // Victim must not hold it back; the full-line replay keeps the protection.
+  val victimBlocksRefill = refillDataAvailable && !task.earlyRefill && !task.denied && !task.dirHit &&
     io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimComplete
   val dirtyVictimCapture = victimBlocksRefill && !io.replResp_s3.bits.meta.client
   val replayDataValid = refillDataAvailable && !victimBlocksRefill && !task.replProbe

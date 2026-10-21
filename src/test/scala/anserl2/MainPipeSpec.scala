@@ -754,6 +754,37 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "send the early critical beat without installing while the victim is unreleased" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      dut.io.taskFromArb_s2.bits.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
+      dut.io.taskFromArb_s2.bits.refill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.earlyRefill.poke(true.B)
+      dut.io.taskFromArb_s2.bits.partialData.poke(true.B)
+      dut.io.taskFromArb_s2.bits.beatMask.poke(2.U)
+      dut.io.taskFromArb_s2.bits.useMetaSnapshot.poke(true.B)
+      dut.io.taskFromArb_s2.bits.set.poke(1.U)
+      dut.io.taskFromArb_s2.bits.way.poke(1.U)
+      dut.io.taskFromArb_s2.bits.dirHit.poke(false.B)
+      dut.io.taskFromArb_s2.bits.victimComplete.poke(false.B)
+      dut.io.replResp_s3.valid.poke(true.B)
+      dut.io.replResp_s3.bits.way.poke(1.U)
+      dut.io.replResp_s3.bits.meta.state.poke(CacheState.UD)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.refillBufResp_s3.bits.data(1).poke("h2222".U)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.task.beatMask.expect(2.U)
+      dut.io.cchiTXDATTask.bits.data.data(1).expect("h2222".U)
+      dut.io.dsReq_s3.valid.expect(false.B) // the victim way is not touched
+      dut.io.metaWReq.valid.expect(false.B)
+      dut.io.tagWReq.valid.expect(false.B)
+      dut.io.mshrDone.valid.expect(false.B)
+    }
+  }
+
   it should "defer PBOP feedback until refill can finish after victim release" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>

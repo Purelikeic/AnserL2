@@ -543,8 +543,13 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       dirReg(replId).tag := io.replResp.bits.tag
       dirReg(replId).meta := io.replResp.bits.meta
     }
+    // Only the first result for a replacement may arm its Victim. The replay
+    // re-enters the Directory with the owner snapshot and returns the same
+    // occupied meta; re-arming would restart the Victim request and clear an
+    // already acknowledged reverse Snoop.
     when (!deniedReg(replId) && !io.replResp.bits.error && !dirReg(replId).hit &&
-      io.replResp.bits.meta.state =/= CacheState.I && !victimCompleteReg(replId)) {
+      io.replResp.bits.meta.state =/= CacheState.I &&
+      !victimPendingReg(replId) && !victimCompleteReg(replId)) {
       victimPendingReg(replId) := true.B
       replayDoneReg(replId) := false.B
       stateReg(replId).s_victimreq := false.B
@@ -777,11 +782,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   victimInvalidateTask.dirHit := true.B
 
   val replProbeCandidates = VecInit((0 until p.mshrCount).map(i => {
-    val criticalMask = UIntToOH(taskReg(i).off(5), p.beatCount)
     validReg(i) && !replProbeSentReg(i) && !deniedReg(i) && !taskReg(i).fromL2pft && !mergeReg(i) &&
       (taskReg(i).opcode === InternalOpcode.ReadShared || taskReg(i).opcode === InternalOpcode.ReadUnique) &&
-      !stateReg(i).w_replResp &&
-      (dataMaskReg(i) & criticalMask).orR
+      !stateReg(i).w_replResp
   }))
   val replProbeValid = replProbeCandidates.asUInt.orR
   val replProbeId = PriorityEncoder(replProbeCandidates)
@@ -797,11 +800,13 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replProbeTask.dirHit := false.B
   replProbeTask.txTarget := 0.U
 
+  // The critical beat does not wait for the Victim writeback: it needs the
+  // reverse Snoop acknowledged, not the victim way released.
   val earlyCandidates = VecInit((0 until p.mshrCount).map(i => {
     val criticalMask = UIntToOH(taskReg(i).off(5), p.beatCount)
     validReg(i) && !earlySentReg(i) && !pendingWbf(i) && !io.nestedSnoopPending(i) &&
       InternalOpcode.isRead(taskReg(i).opcode) && !deniedReg(i) && stateReg(i).w_comp &&
-      stateReg(i).w_replResp && !victimPendingReg(i) && !stateReg(i).s_refill &&
+      stateReg(i).w_replResp && stateReg(i).w_rsnoopacklast && !stateReg(i).s_refill &&
       (dataMaskReg(i) & criticalMask).orR && dataMaskReg(i) =/= Fill(p.beatCount, 1.U(1.W))
   }))
   val earlyValid = earlyCandidates.asUInt.orR
