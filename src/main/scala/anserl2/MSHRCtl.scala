@@ -184,7 +184,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     mergeReg(allocPtr) := false.B
     aliasMismatchReg(allocPtr) := allocTask.channel === TaskChannel.Req &&
       InternalOpcode.needsCompAck(allocTask.opcode) && allocDir.hit && allocDir.meta.client &&
-      allocDir.meta.alias =/= allocTask.alias
+      Alias.mismatch(allocDir.meta.alias, allocTask.alias, p)
     replayDoneReg(allocPtr) := false.B
     retryCountReg(allocPtr) := 0.U
     backoffReg(allocPtr) := 0.U

@@ -150,7 +150,7 @@ class MainPipe(p: CacheParams) extends Module {
   // CPL2 does not probe the requester that already owns the line. A different
   // client, or the same client with a different alias, still needs a snoop.
   val selfClient = dir.meta.client && dir.meta.clientID === task.srcID &&
-    dir.meta.alias === task.alias
+    Alias.equal(dir.meta.alias, task.alias, p)
   val reqNeedsUpstream = !isSnoop && dir.hit && dir.meta.client && !selfClient &&
     (transactionClass.isRead || task.opcode === InternalOpcode.MakeUnique)
   val reqNeedsPermission = !isSnoop && dir.hit &&

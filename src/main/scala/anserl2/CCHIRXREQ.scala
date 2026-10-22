@@ -8,6 +8,8 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   require(c.addrBits == p.addrBits, "Compact CHI and cache address widths must match")
   require(c.upstreamNodeIdBits <= ProtocolWidths.nodeId,
     "L2 cache internal Client ID storage is narrower than Compact CHI UpstreamNodeID")
+  require(c.tagAliasBits == p.aliasBits,
+    "Compact CHI TagAlias_Width must match the cache alias width")
 
   val io = IO(new Bundle {
     val req = Flipped(Decoupled(new CCHIREQ(c, p)))
@@ -32,7 +34,8 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   reqTask.traceTag := io.req.bits.traceTag
   reqTask.expCompData := io.req.bits.expCompData
   reqTask.expCompStash := io.req.bits.expCompStash
-  reqTask.alias := io.req.bits.tagAlias.orR
+  // TagAlias_Width may be zero; the internal field then reserves one zero bit.
+  if (p.aliasBits == 0) reqTask.alias := 0.U else reqTask.alias := io.req.bits.tagAlias
   reqTask.vaddr := io.vaddr
   // WayValid/Way are reserved for future Way persistence. Replacement is
   // currently owned entirely by the L2's DRRIP policy.

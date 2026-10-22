@@ -66,7 +66,7 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val expCompData = Bool()
   val expCompAck = Bool()
   val expCompStash = Bool()
-  val alias = Bool()
+  val alias = UInt(p.aliasWidth.W)
   val vaddr = UInt(ProtocolWidths.vaddr.W)
   val fromL2pft = Bool()
   val mshrTask = Bool()

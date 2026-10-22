@@ -7,6 +7,14 @@ object CacheState extends ChiselEnum {
   val I, SC, UC, UD = Value
 }
 
+object Alias {
+  /** Compact CHI TagAlias_Width may be zero; every alias then matches. */
+  def equal(a: UInt, b: UInt, p: CacheParams): Bool =
+    if (p.aliasBits == 0) true.B else a === b
+  def mismatch(a: UInt, b: UInt, p: CacheParams): Bool =
+    if (p.aliasBits == 0) false.B else a =/= b
+}
+
 /** Indexed current Directory storage, for observation only. */
 class DirectoryEntryObservation(p: CacheParams) extends Bundle {
   val tag = UInt(p.tagBits.W)
@@ -21,7 +29,7 @@ class MetaEntry(p: CacheParams) extends Bundle {
   val client = Bool()
   val clientState = UInt(2.W)
   val clientID = UInt(ProtocolWidths.nodeId.W)
-  val alias = Bool()
+  val alias = UInt(p.aliasWidth.W)
   val prefetch = Bool()
   val prefetchSrc = UInt(2.W)
   val accessed = Bool()
@@ -38,7 +46,7 @@ class MetaSnapshot(p: CacheParams) extends Bundle {
   val client = Bool()
   val clientState = UInt(2.W)
   val clientID = UInt(ProtocolWidths.nodeId.W)
-  val alias = Bool()
+  val alias = UInt(p.aliasWidth.W)
   val prefetch = Bool()
   val prefetchSrc = UInt(2.W)
   val accessed = Bool()

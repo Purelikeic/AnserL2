@@ -352,12 +352,12 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       init(dut, p)
       drive(dut, InternalOpcode.ReadOnce, hit = true)
       dut.io.taskFromArb_s2.bits.mshrTask.poke(true.B)
-      dut.io.taskFromArb_s2.bits.alias.poke(false.B)
-      dut.io.dirResp_s3.bits.meta.alias.poke(true.B)
+      dut.io.taskFromArb_s2.bits.alias.poke(0.U)
+      dut.io.dirResp_s3.bits.meta.alias.poke(1.U)
       dut.io.dirResp_s3.bits.meta.state.poke(CacheState.SC)
       dut.io.dirResp_s3.bits.meta.client.poke(true.B)
       dut.io.metaWReq.valid.expect(true.B)
-      dut.io.metaWReq.bits.meta.alias.expect(true.B)
+      dut.io.metaWReq.bits.meta.alias.expect(1.U)
     }
   }
 
@@ -622,14 +622,28 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       init(dut, p)
       drive(dut, InternalOpcode.ReadUnique, hit = true)
       dut.io.taskFromArb_s2.bits.srcID.poke(2.U)
-      dut.io.taskFromArb_s2.bits.alias.poke(true.B)
+      dut.io.taskFromArb_s2.bits.alias.poke(1.U)
       dut.io.dirResp_s3.bits.meta.state.poke(CacheState.UC)
       dut.io.dirResp_s3.bits.meta.client.poke(true.B)
       dut.io.dirResp_s3.bits.meta.clientID.poke(2.U)
-      dut.io.dirResp_s3.bits.meta.alias.poke(true.B)
+      dut.io.dirResp_s3.bits.meta.alias.poke(1.U)
       dut.io.mshrAlloc_s3.valid.expect(false.B)
       dut.io.dsReq_s3.valid.expect(true.B)
       dut.io.dsReq_s3.bits.wen.expect(false.B)
+    }
+  }
+
+  it should "treat every alias as equal when TagAlias_Width is zero" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, aliasBits = 0)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      drive(dut, InternalOpcode.ReadShared, hit = true)
+      dut.io.taskFromArb_s2.bits.srcID.poke(2.U)
+      dut.io.dirResp_s3.bits.meta.state.poke(CacheState.SC)
+      dut.io.dirResp_s3.bits.meta.client.poke(true.B)
+      dut.io.dirResp_s3.bits.meta.clientID.poke(2.U)
+      dut.io.mshrAlloc_s3.valid.expect(false.B)
+      dut.io.dsReq_s3.valid.expect(true.B)
     }
   }
 

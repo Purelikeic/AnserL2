@@ -1,6 +1,7 @@
 package anserl2
 
 import chisel3._
+import chisel3.util._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -95,6 +96,42 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.chiTXREQTask.valid.expect(false.B)
   }
 
+  /** MSHRCtl snoop path through the Compact CHI SNP encoder. */
+  private class AliasSnoopPath(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
+    val io = IO(new Bundle {
+      val sliceId = Input(UInt(p.sliceBits.W))
+      val alloc = Flipped(Valid(new MSHRRequest(p)))
+      val msInfo = Output(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
+      val snp = Decoupled(new CCHISNPFlit(c))
+    })
+    val mshr = Module(new MSHRCtl(c, d, p))
+    val txSnp = Module(new CCHITXSNP(c))
+    mshr.io.sliceId := io.sliceId
+    mshr.io.mshrAlloc_s3 := io.alloc
+    io.msInfo := mshr.io.msInfo
+    mshr.io.free := VecInit(Seq.fill(p.mshrCount)(false.B))
+    mshr.io.chiRXRSP := 0.U.asTypeOf(Valid(new CHIDownstreamResp(d)))
+    mshr.io.chiRXDAT := 0.U.asTypeOf(Valid(new CHIDownstreamData(d)))
+    mshr.io.replResp := 0.U.asTypeOf(Valid(new ReplacerResult(p)))
+    mshr.io.aMergeTask := 0.U.asTypeOf(Valid(new AMergeTask(p)))
+    mshr.io.snpResp := 0.U.asTypeOf(Valid(new CCHISnoopResp(c)))
+    mshr.io.snpDataResp := 0.U.asTypeOf(Valid(new CCHIDataResp(c)))
+    mshr.io.snoopAllocation := 0.U.asTypeOf(Valid(new SnoopAllocation(p)))
+    mshr.io.nestedwb := 0.U.asTypeOf(Valid(new NestedWriteback(p)))
+    mshr.io.nestedSnoopPending := VecInit(Seq.fill(p.mshrCount)(false.B))
+    mshr.io.wbfInfo := VecInit(Seq.fill(p.wbbReserved)(0.U.asTypeOf(Valid(new WBBInfo(p)))))
+    mshr.io.upRespInfo := VecInit(Seq.fill(p.mshrCount)(0.U.asTypeOf(Valid(new UpstreamRespInfo(p)))))
+    mshr.io.victimDataReady := 0.U.asTypeOf(Valid(UInt(p.mshrBits.W)))
+    mshr.io.victimDataDone := 0.U.asTypeOf(Valid(UInt(p.mshrBits.W)))
+    mshr.io.victimInvalidateDone := 0.U.asTypeOf(Valid(UInt(p.mshrBits.W)))
+    mshr.io.chiTXREQTask.ready := true.B
+    mshr.io.chiTXRSP.ready := true.B
+    mshr.io.mshrTask.ready := true.B
+    mshr.io.cchiSnoopTask <> txSnp.io.task
+    io.snp <> txSnp.io.snp
+    txSnp.io.l2NodeId := 0.U
+  }
+
   it should "send one MSHR-indexed acquire after a prolonged queue stall" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
@@ -172,10 +209,10 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.mshrAlloc_s3.bits.task.channel.poke(if (downstream) TaskChannel.Snp else TaskChannel.Req)
         dut.io.mshrAlloc_s3.bits.task.opcode.poke(if (downstream) InternalOpcode.Snoop else InternalOpcode.ReadOnce)
         dut.io.mshrAlloc_s3.bits.task.chiOpcode.poke(DownstreamSnoopOpcode.SnpShared)
-        dut.io.mshrAlloc_s3.bits.task.alias.poke(false.B)
+        dut.io.mshrAlloc_s3.bits.task.alias.poke(0.U)
         dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
         dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UC)
-        dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(true.B)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(1.U)
         dut.io.mshrAlloc_s3.valid.poke(true.B)
         dut.clock.step()
         dut.io.mshrAlloc_s3.valid.poke(false.B)
@@ -1871,16 +1908,16 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       init(dut, p)
       driveAlloc(dut, 1, 0x22, hit = true)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
-      dut.io.mshrAlloc_s3.bits.task.alias.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.task.alias.poke(1.U)
       dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
-      dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(0.U)
       dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.SC)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
-      dut.io.mshrAlloc_s3.bits.task.alias.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.task.alias.poke(0.U)
       dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(false.B)
-      dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.alias.poke(0.U)
       // the mismatch is broadcast and the probe invalidates the old alias
       dut.io.msInfo(0).bits.aliasTask.expect(true.B)
       dut.io.cchiSnoopTask.valid.expect(true.B)
@@ -1896,6 +1933,45 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrTask.bits.mshrTask.expect(true.B)
       // the dirty data the old alias returned stays in the WBB context
       dut.io.mshrTask.bits.replaceData.expect(false.B)
+    }
+  }
+
+  it should "compare the full two-bit alias and keep the physical snoop address" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
+      mshrCount = 2, aliasBits = 2)
+    val c = CompactChiParams(tagAliasBits = 2)
+    test(new AliasSnoopPath(c, ChiParams(), p)) { dut =>
+      dut.io.sliceId.poke(0.U)
+      dut.io.alloc.valid.poke(false.B)
+      dut.io.snp.ready.poke(true.B)
+      def alloc(alias: Int, metaAlias: Int): Unit = {
+        dut.io.alloc.bits.task.set.poke(1.U)
+        dut.io.alloc.bits.task.tag.poke(0x22.U)
+        dut.io.alloc.bits.task.opcode.poke(InternalOpcode.ReadShared)
+        dut.io.alloc.bits.task.alias.poke(alias.U)
+        dut.io.alloc.bits.dirResult.set.poke(1.U)
+        dut.io.alloc.bits.dirResult.way.poke(1.U)
+        dut.io.alloc.bits.dirResult.tag.poke(0x22.U)
+        dut.io.alloc.bits.dirResult.hit.poke(true.B)
+        dut.io.alloc.bits.dirResult.meta.state.poke(CacheState.SC)
+        dut.io.alloc.bits.dirResult.meta.client.poke(true.B)
+        dut.io.alloc.bits.dirResult.meta.alias.poke(metaAlias.U)
+        dut.io.alloc.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.alloc.valid.poke(false.B)
+      }
+      // A same-alias ReadShared hit keeps the client ownership intact.
+      alloc(alias = 2, metaAlias = 2)
+      dut.io.msInfo(0).bits.aliasTask.expect(false.B)
+
+      // tag 0x22, set 1, slice 0 give PA 0x4500 with PA[13:12] = 0. An alias
+      // overlay at PA[12 +: 2] would corrupt the expected SNP address.
+      val lineAddr = (BigInt(0x22) << 9) | (1 << 8)
+      alloc(alias = 1, metaAlias = 2)
+      dut.io.msInfo(1).bits.aliasTask.expect(true.B)
+      dut.io.snp.valid.expect(true.B)
+      dut.io.snp.bits.opcode.expect(CompactChiOpcode.Snp.SnpToInvalid)
+      dut.io.snp.bits.addr.expect((lineAddr >> 3).U)
     }
   }
 

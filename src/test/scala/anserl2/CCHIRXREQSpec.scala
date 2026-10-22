@@ -38,9 +38,35 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.task.bits.expCompData.expect(true.B)
       dut.io.task.bits.upstreamTraceTag.expect(true.B)
       dut.io.task.bits.traceTag.expect(true.B)
-      dut.io.task.bits.alias.expect(true.B)
+      dut.io.task.bits.alias.expect(1.U)
       dut.io.task.bits.txTarget.expect(3.U)
       dut.io.task.bits.wayMask.expect("b11".U)
+    }
+  }
+
+  it should "leave the internal alias clear when TagAlias_Width is zero" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, aliasBits = 0)
+    val c = CompactChiParams(tagAliasBits = 0)
+    test(new CCHIRXREQ(c, p)) { dut =>
+      clear(dut)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      dut.io.task.valid.expect(true.B)
+      dut.io.task.bits.alias.expect(0.U)
+    }
+  }
+
+  it should "preserve a multi-bit TagAlias instead of reducing it with orR" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, aliasBits = 2)
+    val c = CompactChiParams(tagAliasBits = 2)
+    test(new CCHIRXREQ(c, p)) { dut =>
+      clear(dut)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadUnique)
+      dut.io.req.bits.addr.poke("h123456789abc".U)
+      dut.io.req.bits.tagAlias.poke(2.U)
+      dut.io.task.valid.expect(true.B)
+      dut.io.task.bits.alias.expect(2.U)
     }
   }
 

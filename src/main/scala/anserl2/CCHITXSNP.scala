@@ -18,6 +18,10 @@ class CCHITXSNP(c: CompactChiParams) extends Module {
   io.snp.bits.tgtID := io.task.bits.targetID
   io.snp.bits.opcode := io.task.bits.chiOpcode
   io.snp.bits.addr := io.task.bits.address(c.addrBits - 1, 3)
+  // SNP has no TagAlias field and no data payload: the snoop address is the
+  // physical line address shifted by 3, with no alias bits overlaid.
+  assert(!io.task.valid || Cat(io.snp.bits.addr, 0.U(3.W)) === io.task.bits.address,
+    "Compact CHI Snoop address must be the physical line address shifted by 3")
   io.snp.bits.ns := false.B
   io.snp.bits.traceTag := io.task.bits.traceTag
 }

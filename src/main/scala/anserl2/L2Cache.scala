@@ -13,6 +13,8 @@ class L2Cache(
 ) extends Module {
   require(sliceCount == 4, "the documented bank selector is PA[7:6]")
   require(p.lineOffsetBits == 6)
+  require(p.aliasBits == c.tagAliasBits,
+    "Compact CHI TagAlias_Width must match the cache alias width")
 
   private val sliceBits = log2Ceil(sliceCount)
   private val upstreamLocalBits = math.max(p.wbbBits, p.mshrBits)

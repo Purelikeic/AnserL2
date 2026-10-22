@@ -13,7 +13,9 @@ final case class CacheParams(
   // Compact CHI WBF/Snoop receive reservations; kept separate from MSHR slots.
   wbbReserved: Int = 8,
   mmioBridgeSize: Int = 16,
-  addrBits: Int = 48
+  addrBits: Int = 48,
+  // Compact CHI TagAlias_Width. Zero is legal and makes every alias match.
+  aliasBits: Int = 1
 ) {
   val sliceCount: Int = 4
   require(capacityBytes > 0, "capacityBytes must be positive")
@@ -21,6 +23,7 @@ final case class CacheParams(
   require(lineBytes > 0 && (lineBytes & (lineBytes - 1)) == 0, "lineBytes must be a power of two")
   require(beatBytes > 0 && lineBytes % beatBytes == 0, "beatBytes must divide lineBytes")
   require(mshrCount > 0 && wbbReserved >= 0, "buffer sizes must be positive")
+  require(aliasBits >= 0, "aliasBits must be non-negative")
   require(mmioBridgeSize > 0 && (mmioBridgeSize & (mmioBridgeSize - 1)) == 0,
     "mmioBridgeSize must be a positive power of two")
   require(capacityBytes % (sliceCount * ways * lineBytes) == 0,
@@ -36,6 +39,9 @@ final case class CacheParams(
   val tagBits: Int = addrBits - lineOffsetBits - sliceBits - setBits
   val mshrBits: Int = math.max(1, log2Ceil(mshrCount))
   val mmioBits: Int = math.max(1, log2Ceil(mmioBridgeSize))
+  // A zero-width field cannot be compared; width 0 is matched in Scala and
+  // stores one unused zero bit here.
+  val aliasWidth: Int = math.max(1, aliasBits)
   // IDs [0, mshrCount) are MSHR data slots; the upper reservation range is
   // shared by Compact CHI WBF and reverse-Snoop receive contexts.
   val wbbEntries: Int = mshrCount + wbbReserved
