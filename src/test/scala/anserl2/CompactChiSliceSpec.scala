@@ -17,11 +17,9 @@ class CompactChiSliceHarness(c: CompactChiParams = CompactChiParams()) extends M
     val downTxRsp = Decoupled(new CHIRSPFlit(d))
     val drained = Output(Bool())
   })
-  val transport = Module(new CompactChiRequesterBuffer(c, p.wayBits))
   val adapter = Module(new CompactChiL2Adapter(c, p))
   val slice = Module(new L2Slice(c, d, p))
-  transport.io.core <> io.requester
-  adapter.io.requester <> transport.io.link
+  adapter.io.requester <> io.requester
   slice.io.req <> adapter.io.req
   slice.io.evt <> adapter.io.evt
   slice.io.upRspIn <> adapter.io.upRspIn
@@ -49,7 +47,7 @@ class CompactChiSliceHarness(c: CompactChiParams = CompactChiParams()) extends M
   slice.io.directorySet := 0.U
   slice.io.directoryWay := 0.U
   // ResourceStatus.ready is not a transaction obligation; report drain explicitly.
-  io.drained := !transport.io.buffered && slice.io.msInfo.map(m => !m.valid).reduce(_ && _) &&
+  io.drained := slice.io.msInfo.map(m => !m.valid).reduce(_ && _) &&
     slice.io.resources.responses === 0.U && slice.io.resources.queues === 0.U &&
     slice.io.resources.pipeline === 0.U && slice.io.resources.serializers === 0.U
 }
