@@ -1,5 +1,6 @@
 package anserl2
 
+import anserl2.utils.StableArbiter
 import chisel3._
 import chisel3.util._
 

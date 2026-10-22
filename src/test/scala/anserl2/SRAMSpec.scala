@@ -1,5 +1,6 @@
 package anserl2
 
+import anserl2.utils.SRAM
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
