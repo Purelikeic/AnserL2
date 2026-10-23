@@ -72,6 +72,40 @@ class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
+  it should "retain a data TraceTag through drain backpressure and clear it on reuse" in {
+    test(new WriteBackCtl(c, p)) { dut =>
+      init(dut)
+      for (tagged <- Seq(true, false)) {
+        dut.io.alloc.bits.traceTag.poke(false.B)
+        dut.io.alloc.bits.upstreamTraceTag.poke(false.B)
+        allocWbf(dut, 7, 2)
+        dut.io.dataResp.valid.poke(true.B)
+        dut.io.dataResp.bits.opcode.poke(CompactChiOpcode.Dat.CopyBackWrData)
+        dut.io.dataResp.bits.srcID.poke(3.U)
+        dut.io.dataResp.bits.txnID.poke(2.U)
+        for (beat <- 0 until 2) {
+          dut.io.dataResp.bits.dataID.poke(beat.U)
+          dut.io.dataResp.bits.traceTag.poke((tagged && beat == 0).B)
+          dut.clock.step()
+        }
+        dut.io.dataResp.valid.poke(false.B)
+        for (_ <- 0 until 4) {
+          dut.io.drainTask.valid.expect(true.B)
+          dut.io.drainTask.bits.traceTag.expect(tagged.B)
+          dut.io.drainTask.bits.upstreamTraceTag.expect(tagged.B)
+          dut.clock.step()
+        }
+        dut.io.drainTask.ready.poke(true.B)
+        dut.clock.step()
+        dut.io.drainTask.ready.poke(false.B)
+        dut.io.drainDone.valid.poke(true.B)
+        dut.io.drainDone.bits.poke(2.U)
+        dut.clock.step()
+        dut.io.drainDone.valid.poke(false.B)
+      }
+    }
+  }
+
   it should "reserve an absolute WBF DBID until its completed drain" in {
     test(new WriteBackCtl(c, p)) { dut =>
       init(dut)
@@ -171,8 +205,10 @@ class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.snoopResp.valid.poke(true.B)
       dut.io.snoopResp.bits.txnID.poke(2.U)
       dut.io.snoopResp.bits.srcID.poke(0.U)
+      dut.io.snoopResp.bits.traceTag.poke(true.B)
       dut.io.snoopRespToMSHR.valid.expect(true.B)
       dut.io.snoopRespToMSHR.bits.txnID.expect(1.U)
+      dut.io.snoopRespToMSHR.bits.traceTag.expect(true.B)
       dut.clock.step()
       dut.io.snoopResp.valid.poke(false.B)
       dut.io.freeCount.expect(1.U)

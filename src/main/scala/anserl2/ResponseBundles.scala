@@ -3,11 +3,13 @@ package anserl2
 import chisel3._
 
 class CCHICompAck(c: CompactChiParams) extends Bundle {
+  val traceTag = Bool()
   val srcID = UInt(c.upstreamNodeIdBits.W)
   val txnID = UInt(c.dbidBits.W)
 }
 
 class CCHISnoopResp(c: CompactChiParams) extends Bundle {
+  val traceTag = Bool()
   val srcID = UInt(c.upstreamNodeIdBits.W)
   val txnID = UInt(c.dbidBits.W)
   val respErr = UInt(c.respErrBits.W)
@@ -15,6 +17,7 @@ class CCHISnoopResp(c: CompactChiParams) extends Bundle {
 }
 
 class CCHIDataResp(c: CompactChiParams) extends Bundle {
+  val traceTag = Bool()
   val srcID = UInt(c.upstreamNodeIdBits.W)
   val txnID = UInt(c.dbidBits.W)
   val opcode = UInt(c.upDatOpcodeBits.W)

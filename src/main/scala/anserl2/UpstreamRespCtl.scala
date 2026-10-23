@@ -118,5 +118,9 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     assert(retireValid && validReg(retireId), "CompAck does not match a live response context")
     assert(srcReg(retireId) === io.compAck.bits.srcID,
       "CompAck source does not match response context")
+    // CompAck terminates this context; record its marker without reviving an MSHR.
+    when (retireValid && validReg(retireId) && io.compAck.bits.traceTag) {
+      printf(p"CompactCHI CompAck src=${io.compAck.bits.srcID} txn=${txnReg(retireId)} dbid=${io.compAck.bits.txnID} TraceTag=1\n")
+    }
   }
 }

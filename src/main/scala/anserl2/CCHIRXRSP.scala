@@ -18,9 +18,11 @@ class CCHIRXRSP(c: CompactChiParams) extends Module {
   assert(!io.rsp.valid || isCompAck || isSnpResp, "unsupported upstream RSP opcode")
 
   io.compAck.valid := fire && isCompAck
+  io.compAck.bits.traceTag := io.rsp.bits.traceTag
   io.compAck.bits.srcID := io.rsp.bits.srcID
   io.compAck.bits.txnID := io.rsp.bits.txnID
   io.snpResp.valid := fire && isSnpResp
+  io.snpResp.bits.traceTag := io.rsp.bits.traceTag
   io.snpResp.bits.srcID := io.rsp.bits.srcID
   io.snpResp.bits.txnID := io.rsp.bits.txnID
   io.snpResp.bits.respErr := io.rsp.bits.respErr

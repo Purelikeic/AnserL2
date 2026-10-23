@@ -1029,6 +1029,15 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         (io.snpDataResp.bits.respErr === CompactChiRespErr.DERR || io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR)
     val corruptBase = Mux(nestedDataEvent, io.nestedwb.bits.corrupt, corruptReg(i))
     val allocating = io.mshrAlloc_s3.valid && hasAvailable && allocPtr === i.U
+    // Accumulate both receive channels together, including simultaneous responses.
+    val upstreamTrace = (snoopResponseEvent && io.snpResp.bits.traceTag) ||
+      (snoopDataEvent && io.snpDataResp.bits.traceTag)
+    when (upstreamTrace && !allocating && !retireNow(i)) {
+      taskReg(i).traceTag := taskReg(i).traceTag || upstreamTrace
+      val merging = io.aMergeTask.valid && io.aMergeTask.bits.id === i.U
+      taskReg(i).upstreamTraceTag := Mux(merging,
+        io.aMergeTask.bits.task.upstreamTraceTag, taskReg(i).upstreamTraceTag) || upstreamTrace
+    }
     deniedReg(i) := Mux(allocating, allocTask.denied || allocDir.error,
       Mux(retireNow(i), false.B, deniedReg(i) || deniedEvent))
     corruptReg(i) := Mux(allocating, allocTask.corrupt,

@@ -114,6 +114,8 @@ class WriteBackCtl(c: CompactChiParams, p: CacheParams) extends Module {
   when (dataMatch) {
     assert(!(maskReg(datSlot) & beatMask).orR, "duplicate upstream data beat")
     maskReg(datSlot) := maskReg(datSlot) | beatMask
+    taskReg(datSlot).traceTag := taskReg(datSlot).traceTag || io.dataResp.bits.traceTag
+    taskReg(datSlot).upstreamTraceTag := taskReg(datSlot).upstreamTraceTag || io.dataResp.bits.traceTag
     taskReg(datSlot).denied := taskReg(datSlot).denied || io.dataResp.bits.respErr === CompactChiRespErr.NDERR
     taskReg(datSlot).corrupt := taskReg(datSlot).corrupt ||
       io.dataResp.bits.respErr === CompactChiRespErr.DERR || io.dataResp.bits.respErr === CompactChiRespErr.NDERR

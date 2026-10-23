@@ -132,6 +132,50 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     txSnp.io.l2NodeId := 0.U
   }
 
+  it should "retain upstream Snoop response tags across either receive channel" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    for (withData <- Seq(false, true)) {
+      test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+        init(dut, p)
+        driveAlloc(dut, 0, 7, hit = true)
+        dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+        dut.io.mshrAlloc_s3.bits.task.srcID.poke(2.U)
+        dut.io.mshrAlloc_s3.bits.task.traceTag.poke(false.B)
+        dut.io.mshrAlloc_s3.bits.task.upstreamTraceTag.poke(false.B)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.UC)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+        dut.io.mshrAlloc_s3.bits.dirResult.meta.clientID.poke(3.U)
+        dut.io.mshrTask.ready.poke(false.B)
+        dut.io.mshrAlloc_s3.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.mshrAlloc_s3.valid.poke(false.B)
+        dut.clock.step(3)
+        if (withData) {
+          dut.io.snpDataResp.valid.poke(true.B)
+          dut.io.snpDataResp.bits.txnID.poke(0.U)
+          for (beat <- 0 until 2) {
+            dut.io.snpDataResp.bits.dataID.poke(beat.U)
+            dut.io.snpDataResp.bits.traceTag.poke((beat == 0).B)
+            dut.clock.step()
+          }
+          dut.io.snpDataResp.valid.poke(false.B)
+        } else {
+          dut.io.snpResp.valid.poke(true.B)
+          dut.io.snpResp.bits.txnID.poke(0.U)
+          dut.io.snpResp.bits.traceTag.poke(true.B)
+          dut.clock.step()
+          dut.io.snpResp.valid.poke(false.B)
+        }
+        for (_ <- 0 until 4) {
+          dut.io.mshrTask.valid.expect(true.B)
+          dut.io.mshrTask.bits.upstreamTraceTag.expect(true.B)
+          dut.io.mshrTask.bits.traceTag.expect(true.B)
+          dut.clock.step()
+        }
+      }
+    }
+  }
+
   it should "send one MSHR-indexed acquire after a prolonged queue stall" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>

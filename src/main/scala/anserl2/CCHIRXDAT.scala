@@ -11,6 +11,7 @@ class CCHIRXDAT(c: CompactChiParams, p: CacheParams) extends Module {
 
   io.dat.ready := true.B
   io.dataResp.valid := io.dat.valid && io.dat.ready
+  io.dataResp.bits.traceTag := io.dat.bits.traceTag
   io.dataResp.bits.srcID := io.dat.bits.srcID
   io.dataResp.bits.txnID := io.dat.bits.txnID
   io.dataResp.bits.opcode := io.dat.bits.opcode
