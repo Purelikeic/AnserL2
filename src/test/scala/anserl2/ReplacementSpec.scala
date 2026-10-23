@@ -40,7 +40,7 @@ class VictimPolicyProbe extends Module {
   task.opcode := io.request
   dir.hit := io.state =/= CacheState.I
   dir.meta.state := io.state
-  val progress = MSHRState.allocState(task, dir)
+  val progress = MSHRState.allocState(task, dir, p)
   io.cmoNeedsVictim := !progress.s_victimreq
   io.cmoCopyback := !progress.s_cbwrdata
 }

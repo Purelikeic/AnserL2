@@ -148,6 +148,51 @@ class CompactChiSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       up.txRsp.valid.poke(false.B)
       waitFor(dut.io.drained.peek().litToBoolean)
 
+      // Upgrade a still-valid Shared copy without returning its data again.
+      up.req.bits.opcode.poke(CompactChiOpcode.Req.ReadUnique)
+      up.req.bits.txnID.poke((requestTxn + 2).U)
+      up.req.bits.expCompData.poke(false.B)
+      up.req.valid.poke(true.B)
+      waitFor(up.req.ready.peek().litToBoolean)
+      dut.clock.step()
+      up.req.valid.poke(false.B)
+      waitFor(dut.io.downReq.valid.peek().litToBoolean)
+      dut.io.downReq.bits.opcode.expect(DownstreamOpcode.ReadUnique)
+      up.rxSnp.valid.expect(false.B)
+      val upgradeOwner = dut.io.downReq.bits.txnID.peek().litValue
+      dut.clock.step()
+      for (beat <- 0 until 2) {
+        dut.io.downDat.valid.poke(true.B)
+        dut.io.downDat.bits.txnID.poke(upgradeOwner.U)
+        dut.io.downDat.bits.dbID.poke(42.U)
+        dut.io.downDat.bits.dataID.poke((beat * 2).U)
+        dut.io.downDat.bits.resp.poke(2.U)
+        up.rxSnp.valid.expect(false.B)
+        up.rxDat.valid.expect(false.B)
+        dut.clock.step()
+      }
+      dut.io.downDat.valid.poke(false.B)
+      waitFor(up.rxRsp.valid.peek().litToBoolean)
+      val upgradeDbid = up.rxRsp.bits.dbID.peek().litValue
+      for (_ <- 0 until 4) {
+        up.rxRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
+        up.rxRsp.bits.txnID.expect((requestTxn + 2).U)
+        up.rxRsp.bits.resp.expect(2.U)
+        up.rxRsp.bits.dbID.expect(upgradeDbid.U)
+        up.rxSnp.valid.expect(false.B)
+        up.rxDat.valid.expect(false.B)
+        dut.clock.step()
+      }
+      up.rxRsp.ready.poke(true.B)
+      dut.clock.step()
+      up.rxRsp.ready.poke(false.B)
+      up.txRsp.bits.txnID.poke(upgradeDbid.U)
+      up.txRsp.valid.poke(true.B)
+      waitFor(up.txRsp.ready.peek().litToBoolean)
+      dut.clock.step()
+      up.txRsp.valid.poke(false.B)
+      waitFor(dut.io.drained.peek().litToBoolean)
+
       up.evt.bits.opcode.poke(CompactChiOpcode.Evt.Evict)
       up.evt.bits.txnID.poke(eventTxn.U)
       up.evt.bits.srcID.poke(2.U)

@@ -633,6 +633,90 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "honor ExpCompData only while the requester retains its data" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, aliasBits = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      // Check the local path and the post-upgrade replay against the same contract.
+      for (replay <- Seq(false, true); exp <- Seq(false, true);
+           retained <- Seq(false, true)) {
+        drive(dut, InternalOpcode.ReadUnique, hit = true)
+        val t = dut.io.taskFromArb_s2.bits
+        t.channel.poke(TaskChannel.Req)
+        t.srcID.poke(3.U)
+        t.alias.poke(2.U)
+        t.expCompData.poke(exp.B)
+        t.mshrTask.poke(replay.B)
+        val m = dut.io.dirResp_s3.bits.meta
+        m.state.poke(CacheState.UC)
+        m.client.poke(retained.B)
+        m.clientState.poke((if (retained) 1 else 0).U)
+        m.clientID.poke(3.U)
+        m.alias.poke(2.U)
+        dut.io.cchiTXRSPTask.valid.expect((retained && !exp).B)
+        dut.io.cchiTXDATTask.valid.expect(false.B)
+        dut.io.dsReq_s3.valid.expect((!retained || exp).B)
+        if (retained && !exp) {
+          dut.io.cchiTXRSPTask.bits.resp.expect(2.U)
+          dut.io.statusVecToTX(0).bits.needsCompAck.expect(true.B)
+        }
+        dut.clock.step()
+        dut.io.taskFromArb_s2.valid.poke(false.B)
+        dut.io.dirResp_s3.valid.poke(false.B)
+        dut.clock.step()
+        dut.io.cchiTXDATTask.valid.expect((!retained || exp).B)
+        dut.clock.step(4)
+      }
+      // A different alias must invalidate the old copy, even with ExpCompData=0.
+      drive(dut, InternalOpcode.ReadUnique, hit = true)
+      dut.io.taskFromArb_s2.bits.mshrTask.poke(false.B)
+      dut.io.taskFromArb_s2.bits.expCompData.poke(false.B)
+      dut.io.dirResp_s3.bits.meta.client.poke(true.B)
+      dut.io.dirResp_s3.bits.meta.clientState.poke(1.U)
+      dut.io.dirResp_s3.bits.meta.alias.poke(1.U)
+      dut.io.mshrAlloc_s3.valid.expect(true.B)
+      dut.io.cchiTXRSPTask.valid.expect(false.B)
+    }
+  }
+
+  it should "choose Comp or CompData again from the current refill ownership snapshot" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      for (retained <- Seq(true, false); exp <- Seq(false, true)) {
+        drive(dut, InternalOpcode.ReadUnique, hit = true)
+        val t = dut.io.taskFromArb_s2.bits
+        t.channel.poke(TaskChannel.Req)
+        t.srcID.poke(3.U)
+        t.expCompData.poke(exp.B)
+        t.mshrTask.poke(true.B)
+        t.refill.poke(true.B)
+        t.useMetaSnapshot.poke(true.B)
+        t.dirHit.poke(true.B)
+        t.meta.state.poke(CacheState.SC.litValue.U)
+        t.meta.client.poke(retained.B)
+        t.meta.clientState.poke((if (retained) 1 else 0).U)
+        t.meta.clientID.poke(3.U)
+        dut.io.replResp_s3.valid.poke(true.B)
+        dut.io.replResp_s3.bits.retry.poke(false.B)
+        dut.io.refillBufResp_s3.valid.poke(true.B)
+        val permissionOnly = retained && !exp
+        dut.io.cchiTXRSPTask.valid.expect(permissionOnly.B)
+        dut.io.cchiTXDATTask.valid.expect((!permissionOnly).B)
+        dut.io.dsReq_s3.valid.expect((!permissionOnly).B)
+        dut.io.tagWReq.valid.expect((!permissionOnly).B)
+        dut.io.metaWReq.valid.expect(true.B)
+        dut.io.metaWReq.bits.meta.state.expect(CacheState.UC)
+        dut.io.mshrDone.valid.expect(true.B)
+        dut.clock.step()
+        dut.io.taskFromArb_s2.valid.poke(false.B)
+        dut.io.dirResp_s3.valid.poke(false.B)
+        dut.io.replResp_s3.valid.poke(false.B)
+        dut.clock.step(4)
+      }
+    }
+  }
+
   it should "treat every alias as equal when TagAlias_Width is zero" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, aliasBits = 0)
     test(new MainPipe(p)) { dut =>

@@ -383,7 +383,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step(3)
       var cycle = 3
 
-      def issue(txn: Int): Int = {
+      def issue(txn: Int, exp: Boolean = true): Int = {
         dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadUnique)
         dut.io.req.bits.addr.poke("h80".U)
         dut.io.req.bits.size.poke(6.U)
@@ -391,7 +391,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.req.bits.tgtID.poke(1.U)
         dut.io.req.bits.txnID.poke(txn.U)
         dut.io.req.bits.excl.poke(false.B)
-        dut.io.req.bits.expCompData.poke(true.B)
+        dut.io.req.bits.expCompData.poke(exp.B)
         dut.io.req.bits.wayValid.poke(false.B)
         dut.io.req.valid.poke(true.B)
         while (!dut.io.req.ready.peek().litToBoolean) { dut.clock.step(); cycle += 1 }
@@ -482,6 +482,38 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.resources.responses.peek().litValue != 0) {
         dut.clock.step(); cycle += 1
       }
+
+      // The same owner can request permissions alone; backpressure must not
+      // turn the Comp into CompData or allocate a second completion context.
+      dut.io.upRsp.ready.poke(false.B)
+      issue(10, exp = false)
+      guard = 0
+      while (!dut.io.upRsp.valid.peek().litToBoolean && guard < 30) {
+        dut.io.upDat.valid.expect(false.B)
+        dut.io.upSnp.valid.expect(false.B)
+        dut.io.downReq.valid.expect(false.B)
+        dut.clock.step(); guard += 1
+      }
+      dut.io.upRsp.valid.expect(true.B)
+      val permissionDbid = dut.io.upRsp.bits.dbID.peek().litValue
+      for (_ <- 0 until 4) {
+        dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
+        dut.io.upRsp.bits.txnID.expect(10.U)
+        dut.io.upRsp.bits.resp.expect(2.U)
+        dut.io.upRsp.bits.dbID.expect(permissionDbid.U)
+        dut.io.upDat.valid.expect(false.B)
+        dut.io.resources.mshrs.expect(0.U)
+        dut.clock.step()
+      }
+      dut.io.upRsp.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.upRspIn.valid.poke(true.B)
+      dut.io.upRspIn.bits.txnID.poke(permissionDbid.U)
+      dut.io.upRspIn.bits.traceTag.poke(true.B)
+      dut.clock.step()
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upRspIn.bits.traceTag.poke(false.B)
+      dut.io.resources.responses.expect(0.U)
 
       // ReadUnique creates an upstream client, so retire that client with Evict
       // before measuring the local UC hit path.

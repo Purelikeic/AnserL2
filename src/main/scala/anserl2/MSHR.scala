@@ -66,7 +66,7 @@ object MSHRState {
     * CMO; only requests that return data (reads and stashes) wait for data
     * beats, and only those read responses need a downstream CompAck.
     */
-  def allocState(task: TaskBundle, dir: DirResult): MSHRState = {
+  def allocState(task: TaskBundle, dir: DirResult, p: CacheParams): MSHRState = {
     val s = allDone
     val txClass = CompactChiTransaction.classify(task, dir)
     val isSnoop = txClass.isSnoop
@@ -74,8 +74,11 @@ object MSHRState {
     val isMakeUnique = task.opcode === InternalOpcode.MakeUnique
     val wantsDownstreamReq = txClass.needsDownstreamTxReq
     val wantsDataBeats = txClass.needsDownstreamData
+    val retainedRequester = task.channel === TaskChannel.Req && dir.meta.client &&
+      dir.meta.clientState =/= 0.U && dir.meta.clientID === task.srcID &&
+      Alias.equal(dir.meta.alias, task.alias, p)
     val snoopsClient = dir.hit && dir.meta.client &&
-      (isSnoop || InternalOpcode.isRead(task.opcode) || isMakeUnique || isCmo)
+      (isSnoop || isCmo || !retainedRequester && (InternalOpcode.isRead(task.opcode) || isMakeUnique))
     val dirtyCmoVictim = isCmo && task.opcode =/= InternalOpcode.MakeInvalid &&
       dir.hit && dir.meta.state === CacheState.UD
     val cmoNeedsVictim = isCmo && dir.hit && dir.meta.state =/= CacheState.I &&

@@ -176,6 +176,86 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "wait for full upgrade data without self-snooping or sending an early beat" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 7, hit = true)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.mshrAlloc_s3.bits.task.srcID.poke(3.U)
+      dut.io.mshrAlloc_s3.bits.task.expCompData.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.SC)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.clientID.poke(3.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.clientState.poke(1.U)
+      dut.io.mshrTask.ready.poke(false.B)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.cchiSnoopTask.valid.expect(false.B)
+      dut.clock.step(3)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      for (_ <- 0 until 5) {
+        dut.io.mshrTask.valid.expect(false.B)
+        dut.io.cchiSnoopTask.valid.expect(false.B)
+        dut.clock.step()
+      }
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(false.B)
+      dut.io.mshrTask.bits.expCompData.expect(false.B)
+    }
+  }
+
+  it should "restore the data response after an allocating requester is invalidated" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 7, hit = true)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.mshrAlloc_s3.bits.task.srcID.poke(3.U)
+      dut.io.mshrAlloc_s3.bits.task.expCompData.poke(false.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.SC)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.clientID.poke(3.U)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.clientState.poke(1.U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.clock.step(3)
+      dut.io.nestedwb.valid.poke(true.B)
+      dut.io.nestedwb.bits.set.poke(0.U)
+      dut.io.nestedwb.bits.tag.poke(7.U)
+      dut.io.nestedwb.bits.bToInvalid.poke(true.B)
+      dut.clock.step()
+      dut.io.nestedwb.valid.poke(false.B)
+      dut.io.msInfo(0).bits.dirHit.expect(false.B)
+      dut.clock.step(3) // accept the replacement probe for the now-missing line
+      driveReplResp(dut, 0, CacheState.I)
+      dut.clock.step(2)
+      dut.io.mshrTask.ready.poke(false.B)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.dirHit.expect(false.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(true.B)
+      dut.io.mshrTask.bits.expCompData.expect(false.B)
+    }
+  }
+
   it should "send one MSHR-indexed acquire after a prolonged queue stall" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>

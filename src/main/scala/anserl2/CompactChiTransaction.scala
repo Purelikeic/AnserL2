@@ -17,6 +17,13 @@ class CompactChiTransactionClass extends Bundle {
 
 /** Classifies transaction obligations at the Compact CHI/cache boundary. */
 object CompactChiTransaction {
+  /** A permission-only ReadUnique may use only the requester's still-valid copy. */
+  def readUniqueWithoutData(task: TaskBundle, dir: DirResult, p: CacheParams): Bool =
+    task.channel === TaskChannel.Req && task.opcode === InternalOpcode.ReadUnique &&
+      !task.expCompData && !task.denied && !dir.error && !dir.meta.tagErr &&
+      dir.hit && dir.meta.client && dir.meta.clientState =/= 0.U &&
+      dir.meta.clientID === task.srcID && Alias.equal(dir.meta.alias, task.alias, p)
+
   def classify(task: TaskBundle, dir: DirResult): CompactChiTransactionClass = {
     val result = Wire(new CompactChiTransactionClass)
     result := 0.U.asTypeOf(new CompactChiTransactionClass)

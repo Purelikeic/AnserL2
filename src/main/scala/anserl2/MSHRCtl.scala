@@ -137,7 +137,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     validReg(allocPtr) := true.B
     taskReg(allocPtr) := allocTask
     dirReg(allocPtr) := allocDir
-    stateReg(allocPtr) := MSHRState.allocState(allocTask, allocDir)
+    stateReg(allocPtr) := MSHRState.allocState(allocTask, allocDir, p)
     when (allocTask.denied || allocDir.error) {
       stateReg(allocPtr).s_txreq := true.B
       stateReg(allocPtr).s_reissue := true.B
@@ -805,7 +805,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val earlyCandidates = VecInit((0 until p.mshrCount).map(i => {
     val criticalMask = UIntToOH(taskReg(i).off(5), p.beatCount)
     validReg(i) && !earlySentReg(i) && !pendingWbf(i) && !io.nestedSnoopPending(i) &&
-      InternalOpcode.isRead(taskReg(i).opcode) && !deniedReg(i) && stateReg(i).w_comp &&
+      InternalOpcode.isRead(taskReg(i).opcode) &&
+      !CompactChiTransaction.readUniqueWithoutData(taskReg(i), dirReg(i), p) &&
+      !deniedReg(i) && stateReg(i).w_comp &&
       stateReg(i).w_replResp && stateReg(i).w_rsnoopacklast && !stateReg(i).s_refill &&
       (dataMaskReg(i) & criticalMask).orR && dataMaskReg(i) =/= Fill(p.beatCount, 1.U(1.W))
   }))
