@@ -16,7 +16,8 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
     val corruptPrefetch = scenario.startsWith("corrupt")
     val retryPrefetch = scenario.startsWith("retry")
     val originalOnly = scenario == "retry-original"
-    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2,
+      debugObservation = corruptPrefetch)
     // Small teacher tables shorten learning; the production configuration stays unchanged.
     val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
       scoreBits = 1, roundMax = 4, dQLatency = 1, offsetList = Seq(1))

@@ -19,6 +19,8 @@ class DirectoryPolicyProbe(p: CacheParams) extends Directory(p) {
 }
 
 class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  private def awaitReset(dut: Directory, p: CacheParams): Unit = dut.clock.step(p.sets)
+
   private def clearInputs(dut: Directory, p: CacheParams): Unit = {
     dut.io.read.valid.poke(false.B)
     dut.io.observeSet.poke(0.U)
@@ -36,9 +38,11 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "observe current tag and client storage without reserving the functional read port" in {
-    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2,
+      debugObservation = true)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       for (set <- 0 until p.sets; way <- 0 until p.ways) {
         dut.io.observeSet.poke(set.U)
         dut.io.observeWay.poke(way.U)
@@ -100,6 +104,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       for (way <- 0 until 2) {
         dut.io.metaWReq.valid.poke(true.B)
         dut.io.metaWReq.bits.set.poke(1.U)
@@ -139,6 +144,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       dut.io.metaWReq.valid.poke(true.B)
       dut.io.metaWReq.bits.set.poke(0.U)
       dut.io.metaWReq.bits.way.poke(0.U)
@@ -176,6 +182,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 512, ways = 4, lineBytes = 8, beatBytes = 4)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       dut.io.metaWReq.valid.poke(true.B)
       dut.io.metaWReq.bits.set.poke(2.U)
       dut.io.metaWReq.bits.way.poke(1.U)
@@ -207,6 +214,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       for (set <- 0 until 2) {
         dut.io.metaWReq.valid.poke(true.B)
         dut.io.metaWReq.bits.set.poke(set.U)
@@ -247,6 +255,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 65536, ways = 2, mshrCount = 2)
     test(new DirectoryPolicyProbe(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       dut.policy.set.poke(0.U)
       def refill(mask: Int): Unit = {
         dut.io.read.valid.poke(true.B)
@@ -303,6 +312,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 65536, ways = 2, mshrCount = 2)
     test(new DirectoryPolicyProbe(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       for (set <- Seq(0, 71)) {
         dut.io.metaWReq.valid.poke(true.B)
         dut.io.metaWReq.bits.set.poke(set.U)
@@ -366,6 +376,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 2048, ways = 4, mshrCount = 4)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       // Only way 2 is valid; invalid ways 0/1 are masked/occupied, way 3 is masked.
       dut.io.metaWReq.valid.poke(true.B)
       dut.io.metaWReq.bits.set.poke(0.U)
@@ -394,6 +405,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     val p = CacheParams(capacityBytes = 256, ways = 4, lineBytes = 8, beatBytes = 4, mshrCount = 4)
     test(new Directory(p)) { dut =>
       clearInputs(dut, p)
+      awaitReset(dut, p)
       for (way <- 0 until p.ways) {
         dut.io.msInfo(way).valid.poke(true.B)
         dut.io.msInfo(way).bits.set.poke(1.U)
@@ -412,6 +424,53 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.replResp.valid.expect(true.B)
       dut.io.replResp.bits.retry.expect(true.B)
       dut.io.replResp.bits.mshrId.expect(2.U)
+    }
+  }
+
+  it should "initialize every set to the invalid entry through the reset scan" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new Directory(p)) { dut =>
+      clearInputs(dut, p)
+      awaitReset(dut, p)
+      dut.io.read.ready.expect(true.B)
+      for (set <- 0 until p.sets) {
+        dut.io.read.valid.poke(true.B)
+        dut.io.read.bits.set.poke(set.U)
+        dut.io.read.bits.tag.poke(1.U)
+        dut.io.read.bits.wayMask.poke(3.U)
+        dut.clock.step()
+        dut.io.read.valid.poke(false.B)
+        dut.clock.step()
+        dut.io.resp.valid.expect(true.B)
+        dut.io.resp.bits.hit.expect(false.B)
+        dut.io.resp.bits.meta.state.expect(CacheState.I)
+      }
+    }
+  }
+
+  it should "keep observed outputs constant zero unless debug observation is enabled" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new Directory(p)) { dut =>
+      clearInputs(dut, p)
+      awaitReset(dut, p)
+      dut.io.metaWReq.valid.poke(true.B)
+      dut.io.metaWReq.bits.set.poke(1.U)
+      dut.io.metaWReq.bits.way.poke(1.U)
+      dut.io.metaWReq.bits.meta.state.poke(CacheState.UC)
+      dut.io.metaWReq.bits.meta.client.poke(true.B)
+      dut.io.metaWReq.bits.meta.clientID.poke(5.U)
+      dut.io.tagWReq.valid.poke(true.B)
+      dut.io.tagWReq.bits.set.poke(1.U)
+      dut.io.tagWReq.bits.way.poke(1.U)
+      dut.io.tagWReq.bits.tag.poke(17.U)
+      dut.clock.step()
+      clearInputs(dut, p)
+      dut.io.observeSet.poke(1.U)
+      dut.io.observeWay.poke(1.U)
+      dut.io.observed.tag.expect(0.U)
+      dut.io.observed.state.expect(0.U)
+      dut.io.observed.client.expect(false.B)
+      dut.io.observed.clientID.expect(0.U)
     }
   }
 }

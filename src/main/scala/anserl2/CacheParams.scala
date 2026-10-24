@@ -15,7 +15,11 @@ final case class CacheParams(
   mmioBridgeSize: Int = 16,
   addrBits: Int = 48,
   // Compact CHI TagAlias_Width. Zero is legal and makes every alias match.
-  aliasBits: Int = 1
+  aliasBits: Int = 1,
+  // Elaborate the combinational Directory/DataStorage observation views used
+  // by the unit tests. Production elaboration keeps them zero so the large
+  // arrays stay pure SRAM structures without an asynchronous read path.
+  debugObservation: Boolean = false
 ) {
   val sliceCount: Int = 4
   require(capacityBytes > 0, "capacityBytes must be positive")

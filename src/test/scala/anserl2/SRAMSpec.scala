@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 class SRAMSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "read back written data one cycle later" in {
-    test(new SRAM(16, 64)) { dut =>
+    test(new SRAM(16, 64, debug = true)) { dut =>
       dut.io.flip.valid.poke(false.B)
       dut.io.flip.bits.addr.poke(0.U)
       dut.io.flip.bits.bit.poke(0.U)
@@ -29,6 +29,23 @@ class SRAMSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.ren.poke(false.B)
       dut.clock.step()
       dut.io.rdata.expect(0.U)
+    }
+  }
+
+  it should "keep observed outputs constant zero unless debug is enabled" in {
+    test(new SRAM(16, 64)) { dut =>
+      dut.io.flip.valid.poke(false.B)
+      dut.io.flip.bits.addr.poke(0.U)
+      dut.io.flip.bits.bit.poke(0.U)
+      dut.io.observeAddr.poke(3.U)
+      dut.io.ren.poke(false.B)
+      dut.io.wen.poke(true.B)
+      dut.io.waddr.poke(3.U)
+      dut.io.wdata.poke("hdeadbeef".U)
+      dut.clock.step()
+      dut.io.wen.poke(false.B)
+      dut.io.observedData.expect(0.U)
+      dut.io.observedError.expect(false.B)
     }
   }
 

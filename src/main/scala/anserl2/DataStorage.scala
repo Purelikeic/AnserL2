@@ -7,10 +7,11 @@ import chisel3.util._
 /**
   * Single-ported line store with the documented two-step read latency:
   * request at s3, SRAM read register at s4, line data at s5. The backing
-  * array is the standalone SRAM wrapper; with ecc=true every line is
-  * stored SECDED-encoded, uncorrectable read faults surface on io.error
-  * in the s5 cycle, and correctable faults are fixed silently. The MCP2
-  * timing contract and deterministic zero initialization are unchanged.
+  * array is the standalone SyncReadMem-based SRAM wrapper; with ecc=true
+  * every line is stored SECDED-encoded, uncorrectable read faults surface
+  * on io.error in the s5 cycle, and correctable faults are fixed silently.
+  * The MCP2 timing contract is unchanged. Observed data/error are a debug-only
+  * view enabled by CacheParams.debugObservation and are zero otherwise.
   */
 class DataStorage(p: CacheParams, ecc: Boolean = false) extends Module {
   val io = IO(new Bundle {
@@ -25,7 +26,8 @@ class DataStorage(p: CacheParams, ecc: Boolean = false) extends Module {
     val observedError = Output(Bool())
   })
 
-  val array = Module(new SRAM(p.sets * p.ways, p.lineBits, ecc))
+  val array = Module(new SRAM(p.sets * p.ways, p.lineBits, ecc,
+    debug = p.debugObservation))
   array.io.ren := io.en && io.req.valid && !io.req.bits.wen
   array.io.raddr := Cat(io.req.bits.set, io.req.bits.way)
   array.io.wen := io.en && io.req.valid && io.req.bits.wen

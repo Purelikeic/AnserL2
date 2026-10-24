@@ -5,11 +5,12 @@ import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-class DataStorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+class StorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "DataStorage"
 
   it should "write a line and return it after the MCP2 read latency" in {
-    val p = CacheParams(capacityBytes = 256, ways = 2, lineBytes = 8, beatBytes = 4)
+    val p = CacheParams(capacityBytes = 256, ways = 2, lineBytes = 8, beatBytes = 4,
+      debugObservation = true)
     test(new DataStorage(p)) { dut =>
       dut.io.observeSet.poke(1.U)
       dut.io.observeWay.poke(0.U)
@@ -33,6 +34,9 @@ class DataStorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       dut.io.req.valid.poke(true.B)
       dut.clock.step()
       dut.io.en.poke(false.B)
+      // The SRAM read register is populated at s4; the DataStorage output is
+      // still the old value until the s4 -> s5 capture.
+      dut.io.rdata.data(0).expect(0.U)
       dut.clock.step()
       dut.io.req.valid.poke(false.B)
       dut.io.req.bits.wen.poke(false.B)
@@ -40,6 +44,28 @@ class DataStorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       dut.io.rdata.data(1).expect("h55667788".U)
       dut.io.observed.data(0).expect("h11223344".U)
       dut.io.observed.data(1).expect("h55667788".U)
+      dut.io.observedError.expect(false.B)
+    }
+  }
+
+  it should "keep observed outputs constant zero unless debug observation is enabled" in {
+    val p = CacheParams(capacityBytes = 256, ways = 2, lineBytes = 8, beatBytes = 4)
+    test(new DataStorage(p)) { dut =>
+      dut.io.en.poke(true.B)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.set.poke(1.U)
+      dut.io.req.bits.way.poke(0.U)
+      dut.io.req.bits.wen.poke(true.B)
+      dut.io.wdata.data(0).poke("h11223344".U)
+      dut.io.wdata.data(1).poke("h55667788".U)
+      dut.clock.step()
+      dut.io.req.bits.wen.poke(false.B)
+      dut.io.en.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.observeSet.poke(1.U)
+      dut.io.observeWay.poke(0.U)
+      dut.io.observed.data(0).expect(0.U)
+      dut.io.observed.data(1).expect(0.U)
       dut.io.observedError.expect(false.B)
     }
   }

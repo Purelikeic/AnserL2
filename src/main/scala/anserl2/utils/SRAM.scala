@@ -62,15 +62,22 @@ object SECDED {
 }
 
 /**
-  * Standalone behavioral SRAM wrapper: one read port and one write port per
-  * cycle, registered read data one cycle after the address, deterministic
-  * zero initialization for reproducible simulation. With ecc=true every word
-  * is stored SECDED-encoded; a single-bit fault in a stored word is corrected
-  * silently on read and an uncorrectable fault pulses io.error for exactly
-  * the read cycle (aggregated once by the caller gating with its read
-  * valid). io.flip is a test-only hook that toggles one stored codeword bit.
+  * Standalone SRAM wrapper: one read port and one write port per cycle,
+  * registered read data one cycle after the address, and no register-file
+  * elaboration of the functional array. With ecc=true every word is stored
+  * SECDED-encoded; a single-bit fault in a stored word is corrected silently
+  * on read and an uncorrectable fault pulses io.error for exactly the read
+  * cycle. io.flip is a test-only fault-injection hook: it corrupts the word
+  * written to io.flip.addr in the same cycle.
+  *
+  * The observed outputs are a debug-only view of the array. When debug=false
+  * (the production default) they are constant zero and the functional array
+  * has no asynchronous read path. When debug=true a shadow register copy of
+  * the stored words provides the combinational observation expected by the
+  * storage tests; it is never part of the functional SRAM path.
   */
-class SRAM(val depth: Int, val dataWidth: Int, val ecc: Boolean = false) extends Module {
+class SRAM(val depth: Int, val dataWidth: Int, val ecc: Boolean = false,
+           val debug: Boolean = false) extends Module {
   val io = IO(new Bundle {
     val ren = Input(Bool())
     val raddr = Input(UInt(log2Ceil(depth).W))
@@ -89,29 +96,40 @@ class SRAM(val depth: Int, val dataWidth: Int, val ecc: Boolean = false) extends
   })
 
   private val rawWidth = if (ecc) dataWidth + SECDED.width(dataWidth) else dataWidth
-  private val memory = RegInit(VecInit(Seq.fill(depth)(0.U(rawWidth.W))))
+  private val memory = SyncReadMem(depth, UInt(rawWidth.W))
 
-  when (io.wen) {
-    memory(io.waddr) := Mux(io.flip.valid && io.flip.bits.addr === io.waddr,
-      SECDED.encode(io.wdata) ^ (1.U << io.flip.bits.bit),
-      SECDED.encode(io.wdata))
-  }
-  when (io.flip.valid && !io.wen) {
-    memory(io.flip.bits.addr) := memory(io.flip.bits.addr) ^ (1.U << io.flip.bits.bit)
-  }
+  private val writeData = if (ecc) SECDED.encode(io.wdata) else io.wdata
+  private val writeWord = Mux(io.flip.valid && io.flip.bits.addr === io.waddr,
+    writeData ^ (1.U << io.flip.bits.bit), writeData)
+  when (io.wen) { memory.write(io.waddr, writeWord) }
 
-  val rdata_q = RegNext(Mux(io.ren, memory(io.raddr), 0.U), 0.U)
+  // The synchronous read output is valid in the cycle after the request. The
+  // explicit zero mux preserves the wrapper's idle-output contract without
+  // changing the one-cycle read latency.
+  private val memRdata = memory.read(io.raddr, io.ren)
+  private val readValid = RegNext(io.ren, false.B)
   if (ecc) {
-    val (data, corrected, uncorrectable) = SECDED.decode(rdata_q, dataWidth)
-    io.rdata := data
-    io.error := RegNext(io.ren, false.B) && uncorrectable
-    val (observed, _, observedUncorrectable) = SECDED.decode(memory(io.observeAddr), dataWidth)
-    io.observedData := observed
-    io.observedError := observedUncorrectable
+    val (data, _, uncorrectable) = SECDED.decode(memRdata, dataWidth)
+    io.rdata := Mux(readValid, data, 0.U)
+    io.error := readValid && uncorrectable
   } else {
-    io.rdata := rdata_q
+    io.rdata := Mux(readValid, memRdata, 0.U)
     io.error := false.B
-    io.observedData := memory(io.observeAddr)
+  }
+
+  if (debug) {
+    val shadow = RegInit(VecInit(Seq.fill(depth)(0.U(rawWidth.W))))
+    when (io.wen) { shadow(io.waddr) := writeWord }
+    if (ecc) {
+      val (observed, _, observedUncorrectable) = SECDED.decode(shadow(io.observeAddr), dataWidth)
+      io.observedData := observed
+      io.observedError := observedUncorrectable
+    } else {
+      io.observedData := shadow(io.observeAddr)
+      io.observedError := false.B
+    }
+  } else {
+    io.observedData := 0.U
     io.observedError := false.B
   }
 }
