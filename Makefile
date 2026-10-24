@@ -45,7 +45,7 @@ test:
 	$(MILL) anserL2.test
 
 # Direct C++ Compact CHI integration test; no Python post-processing.
-compactchi-test: verilog
+compactchi-test: verilog-debug
 	$(MAKE) -C l2-test compactchi-test THREADS_BUILD=4 \
 		DUT_SV=$(BUILD_DIR)/L2Cache.sv \
 		COMPACTCHI_OBJ_DIR=$(BUILD_DIR)/compactchi-obj \
@@ -58,6 +58,11 @@ default-node-test: compactchi-test
 
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)
+
+# Simulation only: retain the views used by the terminal storage checkers.
+.PHONY: verilog-debug
+verilog-debug:
+	$(MILL) anserL2.runMain anserl2.Elaborate --debug-observation --target-dir $(BUILD_DIR)
 
 lint: verilog
 	verilator --lint-only --assert --top-module L2Cache -Wno-fatal $(BUILD_DIR)/L2Cache.sv

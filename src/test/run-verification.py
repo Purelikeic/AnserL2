@@ -151,7 +151,7 @@ def main(argv=None):
             save()
         with (BUILD/'verification.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
-            run('verilog',['make','verilog'])
+            run('verilog',['make','verilog-debug'])
             sv=BUILD/'L2Cache.sv'; state['svDigest']=sha(sv)
             obj=BUILD/'compactchi-verification-obj'; binary=obj/'VL2Cache'
             run('native-build',['make','-C',str(TESTER),'compactchi-build','THREADS_BUILD=4',

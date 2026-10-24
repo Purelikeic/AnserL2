@@ -81,6 +81,7 @@ class PBOPRunnerTest(unittest.TestCase):
             self.assertEqual(second[0], 0)
             self.assertNotEqual(first[2]["runDirectory"], second[2]["runDirectory"])
             self.assertIn("--prefetch-training-coverage", second[1][-1])
+            self.assertEqual(second[1][0], ["make", "verilog-debug"])
             self.assertEqual(second[2]["state"], "passed")
             self.assertTrue(all(second[2]["fingerprintsUnchanged"].values()))
             for name in ("unit-acceptance.json", "pbop-boundary-acceptance.json", "global-acceptance.json"):

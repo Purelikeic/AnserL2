@@ -70,7 +70,7 @@ def main():
         record = BUILD / "pbop-stream-acceptance.json"
         record.write_text(json.dumps(state, indent=2) + "\n")
         commands = [
-            ("verilog", ["make", "verilog"]),
+            ("verilog", ["make", "verilog-debug"]),
             ("native-build", ["make", "-C", str(TESTER), "compactchi-build", "THREADS_BUILD=4",
                               "DUT_SV=" + str(BUILD / "L2Cache.sv"), "COMPACTCHI_OBJ_DIR=" + str(obj)]),
             ("stream", [str(obj / "VL2Cache"), "42", str(output), "configured", "-", "-", str(CONFIG)]),

@@ -58,7 +58,7 @@ with (BUILD / "verification.lock").open("a") as lock:
     evidence_path = BUILD / (profile + "-acceptance.json")
     evidence_path.write_text(json.dumps(state, indent=2))
     commands = [
-        ["mill", "anserL2.runMain", "anserl2.Elaborate", "--target-dir", str(BUILD)],
+        ["mill", "anserL2.runMain", "anserl2.Elaborate", "--debug-observation", "--target-dir", str(BUILD)],
         ["make", "-C", str(TESTER), "compactchi-build", "THREADS_BUILD=4",
          "DUT_SV=" + str(BUILD / "L2Cache.sv"),
          "COMPACTCHI_OBJ_DIR=" + str(BUILD / "compactchi-native-obj")],

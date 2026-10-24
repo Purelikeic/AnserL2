@@ -6,12 +6,16 @@ import circt.stage.ChiselStage
   * four-slice L2Cache with the documented default geometry. */
 object Elaborate extends App {
   private val defaultTargetDir = "/Users/pure/Projects/work/AnserL2/build"
+  // Integration checkers scan these views; production RTL leaves them disabled.
+  private val debugObservation = args.contains("--debug-observation")
+  private val stageArgs = args.filterNot(_ == "--debug-observation")
   private val targetArgs =
-    if (args.contains("--target-dir")) args
-    else args ++ Array("--target-dir", defaultTargetDir)
+    if (stageArgs.contains("--target-dir")) stageArgs
+    else stageArgs ++ Array("--target-dir", defaultTargetDir)
 
   ChiselStage.emitSystemVerilogFile(
-    new L2Cache(CompactChiParams(), ChiParams(), CacheParams()),
+    new L2Cache(CompactChiParams(), ChiParams(),
+      CacheParams(debugObservation = debugObservation)),
     targetArgs,
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info",
       // Accept legacy Chisel Enum metadata emitted by this standalone design.
