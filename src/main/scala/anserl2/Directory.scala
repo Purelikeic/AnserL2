@@ -35,7 +35,8 @@ class Directory(p: CacheParams) extends Module {
   // single-read/single-write SRAM bank; the scan and functional writes share
   // that bank's write port.
   val tags = Seq.fill(p.ways)(SyncReadMem(p.sets, UInt(p.tagBits.W)))
-  val metas = Seq.fill(p.ways)(SyncReadMem(p.sets, new MetaEntry(p)))
+  // Store packed bits so enum annotations never target a memory port field.
+  val metas = Seq.fill(p.ways)(SyncReadMem(p.sets, UInt((new MetaEntry(p)).getWidth.W)))
   val resetDone = RegInit(false.B)
   val resetIdx = RegInit(0.U(Widths.index(p.sets).W))
   private val resetAddr = if (p.sets == 1) 0.U(0.W) else resetIdx(p.setBits - 1, 0)
@@ -55,9 +56,9 @@ class Directory(p: CacheParams) extends Module {
     when (metaWen) {
       metas(way).write(
         Mux(scanning, resetAddr, io.metaWReq.bits.set),
-        Mux(scanning, 0.U.asTypeOf(new MetaEntry(p)), io.metaWReq.bits.meta))
+        Mux(scanning, 0.U, io.metaWReq.bits.meta.asUInt))
     }
-    metaRead_s2(way) := metas(way).read(io.read.bits.set, io.read.fire)
+    metaRead_s2(way) := metas(way).read(io.read.bits.set, io.read.fire).asTypeOf(new MetaEntry(p))
   }
   when (!resetDone) {
     when (resetIdx === (p.sets - 1).U) { resetDone := true.B }
