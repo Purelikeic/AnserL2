@@ -60,7 +60,7 @@ def selectors(all_suites):
     return {"fast": [s for s in all_suites if s in fast_names],
             "focused": [s for s in all_suites if s in focused_names],
             # Preserve the ordinary complete module/Slice unit boundary.
-            "full": [s for s in all_suites if s not in ("anserl2.L2CacheSpec", "anserl2.L2CacheRandomSpec")],
+            "full": [s for s in all_suites if s != "anserl2.L2CacheSpec"],
             "project": all_suites}
 
 
@@ -88,7 +88,7 @@ def main():
         runner = runner_digest()
         command = ["mill", "anserL2.test.testOnly", *suites]
         scope = {"unit": "complete module/Slice unit gate; top project suites excluded",
-                 "full": "complete project gate including L2CacheSpec and L2CacheRandomSpec",
+                 "full": "complete project gate including L2CacheSpec",
                  "unit-fast": "PBOP component development feedback; no complete unit acceptance",
                  "unit-focused": "PBOP integration gate including the real L2CacheSpec and conflict path"}[label]
         record = {"state": "running", "scope": scope, "selector": selector,

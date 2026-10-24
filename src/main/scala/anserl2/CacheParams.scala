@@ -19,7 +19,9 @@ final case class CacheParams(
   // Elaborate the combinational Directory/DataStorage observation views used
   // by the unit tests. Production elaboration keeps them zero so the large
   // arrays stay pure SRAM structures without an asynchronous read path.
-  debugObservation: Boolean = false
+  debugObservation: Boolean = false,
+  // Production elaboration enables ICGs; RTL simulators default to plain clocks.
+  storageClockGated: Boolean = false
 ) {
   val sliceCount: Int = 4
   require(capacityBytes > 0, "capacityBytes must be positive")

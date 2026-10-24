@@ -142,7 +142,7 @@ make unit-focused
 make test
 ```
 
-`make unit`, `make unit-fast` and `make unit-focused` run `src/test/run-units.py`. The script serializes Mill execution under `build/verification.lock` and records source and runner digests in the corresponding `build/*-acceptance.json` file. The ordinary `unit` scope excludes the slow top-level `L2CacheSpec` and `L2CacheRandomSpec`; `unit-focused` includes the main top-level integration seam; `make test` runs the complete Mill test target.
+`make unit`, `make unit-fast` and `make unit-focused` run `src/test/run-units.py`. The script serializes Mill execution under `build/verification.lock` and records source and runner digests in the corresponding `build/*-acceptance.json` file. The ordinary `unit` scope excludes the slow top-level `L2CacheSpec`; `unit-focused` includes the main top-level integration seam; `make test` runs the complete Mill test target.
 
 To run one suite directly:
 
@@ -238,14 +238,6 @@ make pbop-stream-test
 ```
 
 This is a bounded physical prefetch qualification. It checks accepted training, predicted requests, terminal feedback, page-crossing suppression and resource drain. VBOP/TLB behavior is intentionally deferred.
-
-### Global guard
-
-```sh
-make global-test
-```
-
-This target remains a rejection guard. A passing finite profile does not publish global architectural acceptance. Do not use it as the normal development test command.
 
 ## Generated outputs and cleanup
 

@@ -28,7 +28,6 @@ class UnitRunnerTest(unittest.TestCase):
         self.assertNotIn("anserl2.PrefetchConflictSpec", available["fast"])
         self.assertNotIn("anserl2.L2CacheSpec", available["full"])
         self.assertIn("anserl2.L2CacheSpec", available["project"])
-        self.assertIn("anserl2.L2CacheRandomSpec", available["project"])
         self.assertEqual(runner.parse_scope(["--only", "full"], available)[0], "unit")
         self.assertEqual(runner.parse_scope(["--full"], available)[1], available["project"])
 

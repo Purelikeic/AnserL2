@@ -5,7 +5,7 @@ import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-class StorageSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+class StorageSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   behavior of "DataStorage"
 
   it should "write a line and return it after the MCP2 read latency" in {

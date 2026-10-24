@@ -1,19 +1,19 @@
 package anserl2
 
-import anserl2.utils.SRAM
+import anserl2.utils.GatedSplittedSRAM
 import chisel3._
 import chisel3.util._
 
 /**
   * Single-ported line store with the documented two-step read latency:
   * request at s3, SRAM read register at s4, line data at s5. The backing
-  * array is the standalone SyncReadMem-based SRAM wrapper; with ecc=true
-  * every line is stored SECDED-encoded, uncorrectable read faults surface
-  * on io.error in the s5 cycle, and correctable faults are fixed silently.
-  * The MCP2 timing contract is unchanged. Observed data/error are a debug-only
-  * view enabled by CacheParams.debugObservation and are zero otherwise.
+  * array has four parallel data partitions with gated clocks and one physical
+  * read/write port per partition. DataStorage does not implement ECC; io.error
+  * is retained as a compatibility output and is fixed low. The MCP2 timing
+  * contract is unchanged. Observed data/error are a debug-only view enabled
+  * by CacheParams.debugObservation and are zero otherwise.
   */
-class DataStorage(p: CacheParams, ecc: Boolean = false) extends Module {
+class DataStorage(p: CacheParams) extends Module {
   val io = IO(new Bundle {
     val en = Input(Bool())
     val req = Input(Valid(new DSRequest(p)))
@@ -26,26 +26,27 @@ class DataStorage(p: CacheParams, ecc: Boolean = false) extends Module {
     val observedError = Output(Bool())
   })
 
-  val array = Module(new SRAM(p.sets * p.ways, p.lineBits, ecc,
-    debug = p.debugObservation))
-  array.io.ren := io.en && io.req.valid && !io.req.bits.wen
-  array.io.raddr := Cat(io.req.bits.set, io.req.bits.way)
-  array.io.wen := io.en && io.req.valid && io.req.bits.wen
-  array.io.waddr := Cat(io.req.bits.set, io.req.bits.way)
-  array.io.wdata := io.wdata.asUInt
-  array.io.flip.valid := false.B
-  array.io.flip.bits.addr := 0.U
-  array.io.flip.bits.bit := 0.U
-  array.io.observeAddr := Cat(io.observeSet, io.observeWay)
-  io.observed := array.io.observedData.asTypeOf(new DSBlock(p))
-  io.observedError := array.io.observedError
+  val array = Module(new GatedSplittedSRAM(p.sets * p.ways, p.lineBits,
+    dataSplit = 4, clockGated = p.storageClockGated, debug = p.debugObservation))
+  val arrayIndex = Cat(io.req.bits.way, io.req.bits.set)
+  array.io.read.valid := io.en && io.req.valid && !io.req.bits.wen
+  array.io.read.bits := arrayIndex
+  array.io.write.valid := io.en && io.req.valid && io.req.bits.wen
+  array.io.write.bits.addr := arrayIndex
+  array.io.write.bits.mask := 1.U
+  array.io.write.bits.data(0) := io.wdata.asUInt
+  array.io.observeAddr := Cat(io.observeWay, io.observeSet)
+  io.observed := array.io.observed(0).asTypeOf(new DSBlock(p))
+  io.observedError := false.B
 
-  // s4 register: the SRAM presents the (optionally ECC-corrected) word one
-  // cycle after the request; capturing it here lands the data at s5.
-  val read_q = RegNext(array.io.rdata, 0.U)
+  // s4 register: the SRAM presents the word one cycle after the request; capturing it here lands the data at s5.
+  val read_q = RegNext(array.io.data(0), 0.U)
   io.rdata := read_q.asTypeOf(new DSBlock(p))
-  io.error := RegNext(array.io.error, false.B)
+  io.error := false.B
 
+  val previousWrite = RegNext(io.en && io.req.valid && io.req.bits.wen, false.B)
+  val previousWdata = RegEnable(io.wdata.asUInt, io.en && io.req.valid && io.req.bits.wen)
+  assert(!previousWrite || io.wdata.asUInt === previousWdata, "DataStorage write data was not held")
   assert(!(io.en && RegNext(io.en, false.B)), "DataStorage MCP2 requests overlap")
   assert(!(RegNext(io.en && io.req.valid, false.B) &&
     io.req.bits.asUInt =/= RegNext(io.req.bits.asUInt, 0.U)), "DataStorage request was not held")

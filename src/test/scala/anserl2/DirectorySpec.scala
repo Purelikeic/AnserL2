@@ -5,7 +5,7 @@ import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-class DirectoryPolicyProbe(p: CacheParams) extends Directory(p) {
+class DirectoryPolicyProbe(p: CacheParams) extends Directory(p.copy(debugObservation = true)) {
   // Test-only observation boundary; no production Directory ports are added.
   val policy = IO(new Bundle {
     val set = Input(UInt(p.setBits.W))
@@ -13,8 +13,10 @@ class DirectoryPolicyProbe(p: CacheParams) extends Directory(p) {
     val origin = Output(Vec(p.ways, Bool()))
     val psel = Output(UInt(10.W))
   })
-  policy.rrpv := rrpv(policy.set)
-  policy.origin := origin(policy.set)
+  replacerArray.io.observeAddr := policy.set
+  originArray.io.observeAddr := policy.set
+  policy.rrpv := replacerArray.io.observed
+  policy.origin := VecInit(originArray.io.observed.map(_.asBool))
   policy.psel := dueling.io.psel
 }
 

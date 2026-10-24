@@ -2,12 +2,12 @@ package anserl2
 
 import chisel3._
 import chisel3.util._
-import anserl2.utils.{DRRIP, OriginTracking, ReplacementRequest, ReplacementWay}
+import anserl2.utils.{DRRIP, ReplacementRequest, ReplacementWay, SRAMTemplate, SplittedSRAM}
 
 /**
   * Directory storage and the fixed s1/s2/s3 read contract.
   *
-  * Tags and metas live in one-read/one-write SyncReadMem arrays. A reset scan
+  * Tags, metas, and replacement state use masked single-read/write SRAMs. A reset scan
   * writes every set to the zero (invalid) entry over one pass of the set index,
   * matching the previous RegInit initialization contract and allowing the rest
   * of the slice to keep its existing reset timing. The replacement state uses
@@ -29,69 +29,45 @@ class Directory(p: CacheParams) extends Module {
     val observed = Output(new DirectoryEntryObservation(p))
   })
 
-  // Reset scan: write the invalid entry to every way in every set before
-  // accepting reads. RequestArb scans the same set range, so the slice reset
-  // contract and its completion timing are unchanged. Each way owns one
-  // single-read/single-write SRAM bank; the scan and functional writes share
-  // that bank's write port.
-  val tags = Seq.fill(p.ways)(SyncReadMem(p.sets, UInt(p.tagBits.W)))
-  // Store packed bits so enum annotations never target a memory port field.
-  val metas = Seq.fill(p.ways)(SyncReadMem(p.sets, UInt((new MetaEntry(p)).getWidth.W)))
+  val tagArray = Module(new SplittedSRAM(p.sets, p.tagBits, p.ways,
+    waySplit = math.min(2, p.ways), debug = p.debugObservation))
+  private val metaWidth = (new MetaEntry(p)).getWidth
+  val metaArray = Module(new SRAMTemplate(p.sets, metaWidth, p.ways, debug = p.debugObservation))
+  val replacerArray = Module(new SRAMTemplate(p.sets, 2, p.ways, debug = p.debugObservation))
+  val originArray = Module(new SRAMTemplate(p.sets, 1, p.ways, debug = p.debugObservation))
   val resetDone = RegInit(false.B)
   val resetIdx = RegInit(0.U(Widths.index(p.sets).W))
-  private val resetAddr = if (p.sets == 1) 0.U(0.W) else resetIdx(p.setBits - 1, 0)
-  private val scanning = !resetDone
-  val tagRead_s2 = Wire(Vec(p.ways, UInt(p.tagBits.W)))
-  val metaRead_s2 = Wire(Vec(p.ways, new MetaEntry(p)))
-  for (way <- 0 until p.ways) {
-    val tagWen = scanning || (io.tagWReq.valid && io.tagWReq.bits.way === way.U)
-    when (tagWen) {
-      tags(way).write(
-        Mux(scanning, resetAddr, io.tagWReq.bits.set),
-        Mux(scanning, 0.U(p.tagBits.W), io.tagWReq.bits.tag))
-    }
-    tagRead_s2(way) := tags(way).read(io.read.bits.set, io.read.fire)
-
-    val metaWen = scanning || (io.metaWReq.valid && io.metaWReq.bits.way === way.U)
-    when (metaWen) {
-      metas(way).write(
-        Mux(scanning, resetAddr, io.metaWReq.bits.set),
-        Mux(scanning, 0.U, io.metaWReq.bits.meta.asUInt))
-    }
-    metaRead_s2(way) := metas(way).read(io.read.bits.set, io.read.fire).asTypeOf(new MetaEntry(p))
+  val scanning = !resetDone
+  val allWays = Fill(p.ways, 1.U(1.W))
+  for (array <- Seq(metaArray, replacerArray, originArray)) {
+    array.io.read.valid := io.read.fire
+    array.io.read.bits := io.read.bits.set
+    array.io.observeAddr := io.observeSet
   }
-  when (!resetDone) {
+  tagArray.io.read.valid := io.read.fire
+  tagArray.io.read.bits := io.read.bits.set
+  tagArray.io.observeAddr := io.observeSet
+  tagArray.io.write.valid := scanning || io.tagWReq.valid
+  tagArray.io.write.bits.addr := Mux(scanning, resetIdx, io.tagWReq.bits.set)
+  tagArray.io.write.bits.mask := Mux(scanning, allWays, UIntToOH(io.tagWReq.bits.way, p.ways))
+  tagArray.io.write.bits.data.foreach(_ := Mux(scanning, 0.U, io.tagWReq.bits.tag))
+  metaArray.io.write.valid := scanning || io.metaWReq.valid
+  metaArray.io.write.bits.addr := Mux(scanning, resetIdx, io.metaWReq.bits.set)
+  metaArray.io.write.bits.mask := Mux(scanning, allWays, UIntToOH(io.metaWReq.bits.way, p.ways))
+  metaArray.io.write.bits.data.foreach(_ := Mux(scanning, 0.U, io.metaWReq.bits.meta.asUInt))
+  val tagRead_s2 = tagArray.io.data
+  val metaRead_s2 = VecInit(metaArray.io.data.map(_.asTypeOf(new MetaEntry(p))))
+  when (scanning) {
     when (resetIdx === (p.sets - 1).U) { resetDone := true.B }
       .otherwise { resetIdx := resetIdx + 1.U }
   }
+  val observedMeta = metaArray.io.observed(io.observeWay).asTypeOf(new MetaEntry(p))
+  io.observed.tag := tagArray.io.observed(io.observeWay)
+  io.observed.state := observedMeta.state.asUInt
+  io.observed.client := observedMeta.client
+  io.observed.clientState := observedMeta.clientState
+  io.observed.clientID := observedMeta.clientID
 
-  // Debug observation is a test-only shadow of the functional write stream.
-  // Production elaboration has no combinational read of either SRAM.
-  if (p.debugObservation) {
-    val tagsShadow = RegInit(VecInit(Seq.fill(p.sets)(
-      VecInit(Seq.fill(p.ways)(0.U(p.tagBits.W))))))
-    val metasShadow = RegInit(VecInit(Seq.fill(p.sets)(
-      VecInit(Seq.fill(p.ways)(0.U.asTypeOf(new MetaEntry(p)))))))
-    when (resetDone && io.tagWReq.valid) {
-      tagsShadow(io.tagWReq.bits.set)(io.tagWReq.bits.way) := io.tagWReq.bits.tag
-    }
-    when (resetDone && io.metaWReq.valid) {
-      metasShadow(io.metaWReq.bits.set)(io.metaWReq.bits.way) := io.metaWReq.bits.meta
-    }
-    val observedMeta = metasShadow(io.observeSet)(io.observeWay)
-    io.observed.tag := tagsShadow(io.observeSet)(io.observeWay)
-    io.observed.state := observedMeta.state.asUInt
-    io.observed.client := observedMeta.client
-    io.observed.clientState := observedMeta.clientState
-    io.observed.clientID := observedMeta.clientID
-  } else {
-    io.observed := 0.U.asTypeOf(new DirectoryEntryObservation(p))
-  }
-
-  val rrpv = RegInit(VecInit(Seq.fill(p.sets)(
-    VecInit(Seq.fill(p.ways)(2.U(2.W)))
-  )))
-  val origin = RegInit(VecInit(Seq.fill(p.sets)(VecInit(Seq.fill(p.ways)(false.B)))))
   val dueling = Module(new DRRIP(p.setBits))
   val replacerWen = Wire(Bool())
 
@@ -100,8 +76,8 @@ class Directory(p: CacheParams) extends Module {
 
   val read_s2_valid = RegNext(io.read.fire, false.B)
   val read_s2 = RegEnable(io.read.bits, io.read.fire)
-  val rrpv_s2 = RegEnable(rrpv(io.read.bits.set), io.read.fire)
-  val origin_s2 = RegEnable(origin(io.read.bits.set), io.read.fire)
+  val rrpv_s2 = replacerArray.io.data
+  val origin_s2 = VecInit(originArray.io.data.map(_.asBool))
   val request_s3 = RegEnable(read_s2, read_s2_valid)
 
   val resultValid = RegNext(read_s2_valid, false.B)
@@ -134,7 +110,7 @@ class Directory(p: CacheParams) extends Module {
   val retry = !ownerHasWay && !hasHit && !hasFree && !read_s2.cmoAll
   val selectedMeta = Mux(ownerHasWay, ownerInfo.meta, metaRead_s2(selectedWay))
   val selectedTag = Mux(ownerHasWay, ownerInfo.metaTag, tagRead_s2(selectedWay))
-  // ECC is explicitly deferred for the current implementation scope.
+  // Storage error reporting is outside this design; these fields remain false.
   val tagError = false.B
 
   val response = Wire(new DirResult(p))
@@ -185,8 +161,14 @@ class Directory(p: CacheParams) extends Module {
   dueling.io.refillMiss := resultValid && request_s3.refill && freshReplacement_s3 && !response_s3.hit
   val nextRrpv = DRRIP.next(rrpv_s3, chosenWay, response_s3.hit,
     chosenMeta.state === CacheState.I, dueling.io.bimodal, reqType)
-  when (replacerWen) {
-    rrpv(request_s3.set) := nextRrpv
-    origin(request_s3.set)(chosenWay) := OriginTracking.next(origin_s3, chosenWay, response_s3.hit)(chosenWay)
+  replacerArray.io.write.valid := scanning || replacerWen
+  replacerArray.io.write.bits.addr := Mux(scanning, resetIdx, request_s3.set)
+  replacerArray.io.write.bits.mask := allWays
+  for (way <- 0 until p.ways) {
+    replacerArray.io.write.bits.data(way) := Mux(scanning, 2.U, nextRrpv(way))
   }
+  originArray.io.write.valid := scanning || replacerWen
+  originArray.io.write.bits.addr := Mux(scanning, resetIdx, request_s3.set)
+  originArray.io.write.bits.mask := Mux(scanning, allWays, UIntToOH(chosenWay, p.ways))
+  originArray.io.write.bits.data.foreach(_ := Mux(scanning, 0.U, response_s3.hit.asUInt))
 }

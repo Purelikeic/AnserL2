@@ -15,7 +15,7 @@ object Elaborate extends App {
 
   ChiselStage.emitSystemVerilogFile(
     new L2Cache(CompactChiParams(), ChiParams(),
-      CacheParams(debugObservation = debugObservation)),
+      CacheParams(debugObservation = debugObservation, storageClockGated = true)),
     targetArgs,
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info",
       // Accept legacy Chisel Enum metadata emitted by this standalone design.

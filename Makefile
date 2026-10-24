@@ -18,7 +18,7 @@ export CHISEL_FIRTOOL_PATH
 endif
 endif
 
-.PHONY: compile unit unit-fast unit-focused test clean compactchi-test verilog lint global-test init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
+.PHONY: compile unit unit-fast unit-focused test clean compactchi-test verilog lint init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
 
 clean:
 	@echo "Cleaning AnserL2 build outputs"
@@ -66,10 +66,6 @@ verilog-debug:
 
 lint: verilog
 	verilator --lint-only --assert --top-module L2Cache -Wno-fatal $(BUILD_DIR)/L2Cache.sv
-
-# Disabled until a full architectural DUT profile and checker are implemented.
-global-test:
-	$(PYTHON) src/test/run-external.py $(SEEDS)
 
 # Shared host components are verified separately from DUT alignment acceptance.
 tester-foundation:
