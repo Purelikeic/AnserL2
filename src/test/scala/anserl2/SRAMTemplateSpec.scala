@@ -119,6 +119,54 @@ class SRAMTemplateSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
+  it should "preserve masked SRAM contents across gated idle cycles in native simulation" in {
+    test(new SRAMTemplate(8, 24, ways = 4, clockGated = true))
+      .withAnnotations(Seq(VerilatorBackendAnnotation,
+        VerilatorCFlags(Seq("-DWData=uint32_t")))) { dut =>
+      dut.io.read.valid.poke(false.B)
+      dut.io.write.valid.poke(false.B)
+      dut.io.observeAddr.poke(0.U)
+      dut.clock.step(4) // no memory clock edges, contents not yet initialized
+      dut.io.write.valid.poke(true.B)
+      for (row <- 0 until 2) {
+        dut.io.write.bits.addr.poke(row.U)
+        dut.io.write.bits.mask.poke(15.U)
+        for (way <- 0 until 4) dut.io.write.bits.data(way).poke((0x120000 + row * 256 + way).U)
+        dut.clock.step()
+      }
+      dut.io.write.valid.poke(false.B)
+      dut.clock.step(7)
+      dut.io.read.valid.poke(true.B)
+      for (row <- 0 until 2) {
+        dut.io.read.bits.poke(row.U)
+        dut.clock.step()
+        for (way <- 0 until 4) dut.io.data(way).expect((0x120000 + row * 256 + way).U)
+      }
+      dut.io.read.valid.poke(false.B)
+      dut.clock.step(5)
+      dut.io.data.foreach(_.expect(0.U))
+      dut.io.write.valid.poke(true.B)
+      dut.io.write.bits.addr.poke(0.U)
+      dut.io.write.bits.mask.poke(4.U)
+      dut.io.write.bits.data.foreach(_.poke(0xa5b6c7.U))
+      dut.clock.step()
+      dut.io.write.valid.poke(false.B)
+      dut.clock.step(5)
+      dut.io.read.valid.poke(true.B)
+      for (row <- 0 until 2) {
+        dut.io.read.bits.poke(row.U)
+        dut.clock.step()
+        for (way <- 0 until 4) {
+          val expected = if (row == 0 && way == 2) 0xa5b6c7 else 0x120000 + row * 256 + way
+          dut.io.data(way).expect(expected.U)
+        }
+      }
+      dut.io.read.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.observed.foreach(_.expect(0.U))
+    }
+  }
+
   it should "stop idle clocks without creating enable-transition edges in native simulation" in {
     test(new ClockGateHarness).withAnnotations(Seq(VerilatorBackendAnnotation,
         VerilatorCFlags(Seq("-DWData=uint32_t")))) { dut =>
