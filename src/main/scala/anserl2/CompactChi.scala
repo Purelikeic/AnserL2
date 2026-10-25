@@ -18,6 +18,8 @@ final case class ChiParams(
 ) {
   require(dataBits == 64 || dataBits == 128 || dataBits == 256 || dataBits == 512)
   val snoopAddrBits: Int = addrBits - 3
+  val dataCheckBits: Int = dataBits / 8
+  val poisonBits: Int = dataBits / 64
   val byteEnableBits: Int = dataBits / 8
 }
 

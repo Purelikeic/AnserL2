@@ -35,7 +35,8 @@ class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
           dut.io.dat.valid.expect(true.B)
           dut.io.dat.bits.opcode.expect(op)
           dut.io.dat.bits.fwdState.expect(1.U)
-          dut.io.dat.bits.traceTag.expect(true.B)
+          dut.io.dat.bits.dataCheck.expect(((BigInt(1) << d.dataCheckBits) - 1).U)
+          dut.io.dat.bits.poison.expect(0.U)
           dut.io.dat.bits.dataID.expect(0.U)
           dut.io.dat.bits.byteEnable.expect(
             (if (op.litValue == DownstreamDataOpcode.CopyBackWrData.litValue && resp == 0)

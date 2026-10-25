@@ -52,4 +52,6 @@ class CHIDownstreamData(d: ChiParams) extends Bundle {
   val dataID = UInt(d.dataIdBits.W)
   val data = UInt(d.dataBits.W)
   val traceTag = Bool()
+  val dataCheck = UInt(d.dataCheckBits.W)
+  val poison = UInt(d.poisonBits.W)
 }

@@ -1023,8 +1023,12 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       snoopResponseEvent && io.snpResp.bits.respErr === CompactChiRespErr.NDERR ||
       snoopDataEvent && io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR ||
       nestedDataEvent && io.nestedwb.bits.denied || replacementError
+    val dataCheckError = dataEvent &&
+      ChiDataIntegrity.checkError(io.chiRXDAT.bits.data, io.chiRXDAT.bits.dataCheck, d.dataCheckBits)
+    val poisonError = dataEvent && io.chiRXDAT.bits.poison.orR
     val corruptEvent = dataEvent &&
-      (io.chiRXDAT.bits.respErr === ChiRespErr.DERR || io.chiRXDAT.bits.respErr === ChiRespErr.NDERR) ||
+      (io.chiRXDAT.bits.respErr === ChiRespErr.DERR || io.chiRXDAT.bits.respErr === ChiRespErr.NDERR ||
+        dataCheckError || poisonError) ||
       responseEvent && io.chiRXRSP.bits.respErr === ChiRespErr.DERR ||
       snoopResponseEvent && io.snpResp.bits.respErr === CompactChiRespErr.DERR ||
       snoopDataEvent &&

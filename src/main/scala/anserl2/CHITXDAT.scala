@@ -53,6 +53,8 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
   io.dat.bits.fwdState := taskReg.task.fwdState
   io.dat.bits.ccID := taskReg.task.off(5, 4)
   io.dat.bits.traceTag := taskReg.task.traceTag
+  io.dat.bits.dataCheck := ChiDataIntegrity.oddParity(taskReg.data.data(currentLane), d.dataCheckBits)
+  io.dat.bits.poison := Fill(d.poisonBits, taskReg.task.corrupt)
   io.dat.bits.dataID := dataId
   io.dat.bits.data := taskReg.data.data(currentLane)
   io.dat.bits.byteEnable := Mux(taskReg.task.chiOpcode === DownstreamDataOpcode.CopyBackWrData &&

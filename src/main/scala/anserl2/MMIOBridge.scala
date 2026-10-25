@@ -1,6 +1,6 @@
 package anserl2
 
-import anserl2.utils.StableArbiter
+import anserl2.utils.{RoundRobinArbiter, StableArbiter}
 
 import chisel3._
 import chisel3.util._
@@ -245,6 +245,10 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   when (io.downDat.fire) {
     readDatValid := true.B
     readDatReg := io.downDat.bits
+    when (ChiDataIntegrity.checkError(io.downDat.bits.data, io.downDat.bits.dataCheck, d.dataCheckBits) ||
+      io.downDat.bits.poison.orR) {
+      readDatReg.respErr := ChiRespErr.DERR
+    }
   }
 
   io.upDat.valid := readDatValid &&
@@ -296,7 +300,7 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val entries = Seq.tabulate(p.mmioBridgeSize)(i => Module(new MMIOBridgeEntry(c, d, p, p.mmioBits)))
   val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), p.mmioBridgeSize))
   val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), p.mmioBridgeSize))
-  val downReqArb = Module(new StableArbiter(new CHITXREQFlit(d), p.mmioBridgeSize))
+  val downReqArb = Module(new RoundRobinArbiter(new CHITXREQFlit(d), p.mmioBridgeSize))
   val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), p.mmioBridgeSize))
 
   val reqReady = VecInit(entries.map(_.io.req.ready))

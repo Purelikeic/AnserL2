@@ -1,6 +1,6 @@
 package anserl2
 
-import anserl2.utils.StableArbiter
+import anserl2.utils.{RoundRobinArbiter, StableArbiter}
 import chisel3._
 import chisel3.util._
 
@@ -222,7 +222,7 @@ class L2Cache(
   val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), sliceCount + 1))
   val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), sliceCount + 1))
   val upSnpArb = Module(new StableArbiter(new CCHISNPFlit(c), sliceCount))
-  val downReqArb = Module(new StableArbiter(new CHITXREQFlit(d), sliceCount + 1))
+  val downReqArb = Module(new RoundRobinArbiter(new CHITXREQFlit(d), sliceCount + 1))
   val downRspArb = Module(new StableArbiter(new CHIRSPFlit(d), sliceCount))
   val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), sliceCount + 1))
 
