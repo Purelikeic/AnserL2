@@ -63,7 +63,12 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
 
   val reqSupported = CompactChiRequest.isSupported(io.req.bits.opcode)
   require(c.txnIdBits <= ProtocolWidths.txnId, "REQ TxnID exceeds the internal TaskBundle width")
+  val isMmio = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp ||
+    io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
+    io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpFull
   assert(!io.req.valid || reqSupported, "unsupported Compact CHI RXREQ opcode")
+  assert(!io.req.valid || isMmio || !io.req.bits.ns,
+    "cacheable Compact CHI RXREQ requires NS=0")
   assert(!io.req.valid || !io.req.bits.excl, "exclusive Compact CHI RXREQ is unsupported")
 
   val ingress = Module(new StableArbiter(new TaskBundle(p), 2))

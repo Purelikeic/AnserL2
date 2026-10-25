@@ -9,6 +9,10 @@ class CHIRXDAT(d: ChiParams) extends Module {
     val data = Output(Valid(new CHIDownstreamData(d)))
   })
 
+  val supported = io.dat.bits.opcode === DownstreamDataOpcode.CompData ||
+    io.dat.bits.opcode === DownstreamDataOpcode.DataSepResp
+  assert(!io.dat.valid || supported,
+    "unsupported cacheable downstream DAT opcode")
   io.dat.ready := true.B
   io.data.valid := io.dat.valid && io.dat.ready
   io.data.bits := io.dat.bits

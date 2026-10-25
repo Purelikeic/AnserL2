@@ -37,6 +37,8 @@ class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
     io.evt.bits.opcode === CompactChiOpcode.Evt.WriteBackFull
   require(c.txnIdBits <= ProtocolWidths.txnId, "EVT TxnID exceeds the internal TaskBundle width")
   assert(!io.evt.valid || supported, "unsupported Compact CHI RXEVT opcode")
+  assert(!io.evt.valid || !io.evt.bits.ns,
+    "Compact CHI RXEVT requires NS=0")
 
   io.task.valid := io.evt.valid
   io.task.bits := task

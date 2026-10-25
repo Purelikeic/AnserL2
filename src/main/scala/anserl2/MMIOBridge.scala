@@ -135,9 +135,10 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     DownstreamOpcode.ReadNoSnp)
   io.downReq.bits.size := reqReg.size
   io.downReq.bits.addr := reqReg.addr
+  val mmioMemAttr = Cat(false.B, false.B, true.B, false.B)
   io.downReq.bits.ns := reqReg.ns
   io.downReq.bits.order := reqReg.order
-  io.downReq.bits.memAttr := reqReg.memAttr
+  io.downReq.bits.memAttr := mmioMemAttr
   io.downReq.bits.traceTag := reqReg.traceTag
   // All request fields come from the saved context; only Retry fields change.
   io.downReq.bits.allowRetry := !retried
