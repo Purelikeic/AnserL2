@@ -62,7 +62,10 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.req.bits.addr.poke(addr.U)
     dut.io.req.bits.size.poke(size.U)
     dut.io.req.bits.traceTag.poke(false.B)
-    dut.io.req.bits.ns.poke(true.B)
+    val mmio = opcode.litValue == CompactChiOpcode.Req.ReadNoSnp.litValue ||
+      opcode.litValue == CompactChiOpcode.Req.WriteNoSnpPtl.litValue ||
+      opcode.litValue == CompactChiOpcode.Req.WriteNoSnpFull.litValue
+    dut.io.req.bits.ns.poke(mmio.B)
     dut.io.req.bits.memAttr.poke(5.U)
     dut.io.req.bits.order.poke(0.U)
     dut.io.req.bits.excl.poke(false.B)

@@ -40,6 +40,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         dut.io.downReq.bits.srcID.expect(1.U)
         dut.io.downReq.bits.tgtID.expect(8.U)
         dut.io.downReq.bits.allowRetry.expect(true.B)
+        dut.io.downReq.bits.memAttr.expect(2.U)
         dut.clock.step()
       }
     }

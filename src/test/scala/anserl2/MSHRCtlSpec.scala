@@ -2027,6 +2027,36 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "fold invalid DAT parity and poison into the replay corruption bit" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      for ((badParity, poison) <- Seq((false, false), (true, false), (false, true))) {
+        dut.reset.poke(true.B)
+        dut.clock.step(2)
+        dut.reset.poke(false.B)
+        init(dut, p)
+        allocReadMiss(dut, id = 0, set = 0, tag = 3)
+        dut.io.chiRXDAT.valid.poke(true.B)
+        dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+        dut.io.chiRXDAT.bits.txnID.poke(0.U)
+        dut.io.chiRXDAT.bits.resp.poke(0.U)
+        dut.io.chiRXDAT.bits.respErr.poke(ChiRespErr.NoError)
+        for (beat <- 0 until 2) {
+          val value = BigInt("1234", 16) + beat
+          val check = ChiTestIntegrity.oddParity(value) ^ (if (badParity) BigInt(1) else BigInt(0))
+          dut.io.chiRXDAT.bits.dataID.poke((beat * 2).U)
+          dut.io.chiRXDAT.bits.data.poke(value.U)
+          dut.io.chiRXDAT.bits.dataCheck.poke(check.U)
+          dut.io.chiRXDAT.bits.poison.poke((if (poison) 1 else 0).U)
+          dut.clock.step()
+        }
+        dut.io.chiRXDAT.valid.poke(false.B)
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.corrupt.expect((badParity || poison).B)
+      }
+    }
+  }
+
   it should "invalidate the old alias with an alias-mismatch probe" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
