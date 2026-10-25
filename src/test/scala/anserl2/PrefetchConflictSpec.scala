@@ -90,7 +90,10 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dut.io.downDat.bits.resp.poke(1.U)
           dut.io.downDat.bits.respErr.poke(errorCode(address, beat).U)
           dut.io.downDat.bits.traceTag.poke(false.B)
-          dut.io.downDat.bits.data.poke(bytes(address, beat).U)
+          val value = bytes(address, beat)
+          dut.io.downDat.bits.data.poke(value.U)
+          dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(value).U)
+          dut.io.downDat.bits.poison.poke(0.U)
         }
         if (dut.io.downReq.valid.peek().litToBoolean && dut.io.downReq.ready.peek().litToBoolean) {
           dut.io.downReq.bits.opcode.expect(DownstreamOpcode.ReadNotSharedDirty)

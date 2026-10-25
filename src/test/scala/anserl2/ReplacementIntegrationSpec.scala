@@ -127,6 +127,8 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
         dut.io.downDat.bits.traceTag.poke(false.B)
         dut.io.downDat.bits.dataID.poke((beat * 2).U)
         dut.io.downDat.bits.data.poke(words(beat).U)
+        dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(words(beat)).U)
+        dut.io.downDat.bits.poison.poke(0.U)
         until(dut.io.downDat.ready.peek().litToBoolean)
         tick()
       }

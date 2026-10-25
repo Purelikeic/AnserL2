@@ -81,7 +81,10 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
             dut.io.downDat.bits.resp.poke((if (address == external) 2 else 1).U)
             dut.io.downDat.bits.respErr.poke(0.U)
             dut.io.downDat.bits.traceTag.poke((address == external).B)
-            dut.io.downDat.bits.data.poke(bytes(address, beat).U)
+            val value = bytes(address, beat)
+            dut.io.downDat.bits.data.poke(value.U)
+            dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(value).U)
+            dut.io.downDat.bits.poison.poke(0.U)
           }
           if (dut.io.downTxRsp.valid.peek().litToBoolean) {
             dut.io.downTxRsp.bits.opcode.expect(DownstreamResponseOpcode.CompAck)

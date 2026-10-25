@@ -13,6 +13,8 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.aMergeTask.valid.poke(false.B)
     dut.io.chiRXRSP.valid.poke(false.B)
     dut.io.chiRXDAT.valid.poke(false.B)
+    dut.io.chiRXDAT.bits.dataCheck.poke(((BigInt(1) << ChiParams().dataCheckBits) - 1).U)
+    dut.io.chiRXDAT.bits.poison.poke(0.U)
     dut.io.replResp.valid.poke(false.B)
     dut.io.victimDataReady.valid.poke(false.B)
     dut.io.victimDataDone.valid.poke(false.B)

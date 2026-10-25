@@ -92,6 +92,8 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.downDat.bits.dbID.poke(21.U)
     dut.io.downDat.bits.dataID.poke((beat * 2).U)
     dut.io.downDat.bits.data.poke(value.U)
+    dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(value).U)
+    dut.io.downDat.bits.poison.poke(0.U)
     dut.io.downDat.bits.respErr.poke(0.U)
     dut.io.downDat.bits.resp.poke(0.U)
     dut.io.downDat.bits.traceTag.poke(true.B)

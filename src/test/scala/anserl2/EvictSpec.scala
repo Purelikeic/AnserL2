@@ -97,6 +97,8 @@ class EvictSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
       for (beat <- payload.indices) {
         dut.io.downDat.bits.dataID.poke((beat * 2).U)
         dut.io.downDat.bits.data.poke(payload(beat).U)
+        dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(payload(beat)).U)
+        dut.io.downDat.bits.poison.poke(0.U)
         dut.io.downDat.valid.poke(true.B)
         waitFor(dut.io.downDat.ready.peek().litToBoolean)
         dut.clock.step()

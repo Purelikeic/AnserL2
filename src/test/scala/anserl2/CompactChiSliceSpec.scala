@@ -111,6 +111,8 @@ class CompactChiSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         dut.io.downDat.bits.traceTag.poke(true.B)
         dut.io.downDat.bits.dataID.poke(dataId.U)
         dut.io.downDat.bits.data.poke(bytes.U)
+        dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(bytes).U)
+        dut.io.downDat.bits.poison.poke(0.U)
         dut.io.downDat.valid.poke(true.B)
         waitFor(dut.io.downDat.ready.peek().litToBoolean)
         dut.clock.step()

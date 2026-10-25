@@ -60,6 +60,8 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.downDat.bits.homeNID.poke(5.U)
       dut.io.downDat.bits.dataID.poke(0.U)
       dut.io.downDat.bits.data.poke("h1111".U)
+      dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(BigInt("1111", 16)).U)
+      dut.io.downDat.bits.poison.poke(0.U)
       dut.clock.step()
       dut.io.downDat.valid.poke(false.B)
       var sawEarly = false
@@ -75,6 +77,8 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.downDat.valid.poke(true.B)
       dut.io.downDat.bits.dataID.poke(2.U)
       dut.io.downDat.bits.data.poke("h2222".U)
+      dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(BigInt("2222", 16)).U)
+      dut.io.downDat.bits.poison.poke(0.U)
       dut.clock.step()
       dut.io.downDat.valid.poke(false.B)
 
@@ -136,7 +140,10 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
           dut.io.downDat.bits.homeNID.poke(8.U)
           dut.io.downDat.bits.resp.poke(1.U)
           dut.io.downDat.bits.respErr.poke(0.U)
-          dut.io.downDat.bits.data.poke((100 + beat).U)
+          val value = 100 + beat
+          dut.io.downDat.bits.data.poke(value.U)
+          dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(value).U)
+          dut.io.downDat.bits.poison.poke(0.U)
         }
         if (dut.io.downReq.valid.peek().litToBoolean && dut.io.downReq.ready.peek().litToBoolean) {
           val op = dut.io.downReq.bits.opcode.peek().litValue
@@ -331,7 +338,10 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
               dut.io.downDat.bits.dbID.poke(55.U)
               dut.io.downDat.bits.homeNID.poke(8.U)
               dut.io.downDat.bits.dataID.poke((beat * 2).U)
-              dut.io.downDat.bits.data.poke((0x1234 + beat).U)
+              val value = 0x1234 + beat
+              dut.io.downDat.bits.data.poke(value.U)
+              dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(value).U)
+              dut.io.downDat.bits.poison.poke(0.U)
               dut.io.downDat.bits.resp.poke(1.U)
               dut.io.downDat.bits.respErr.poke(0.U)
               dut.io.downDat.bits.traceTag.poke(false.B)
@@ -418,7 +428,10 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.downDat.bits.dbID.poke(7.U)
         dut.io.downDat.bits.homeNID.poke(5.U)
         dut.io.downDat.bits.dataID.poke((beat * 2).U)
-        dut.io.downDat.bits.data.poke((0x1000 + beat).U)
+        val value = 0x1000 + beat
+        dut.io.downDat.bits.data.poke(value.U)
+        dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(value).U)
+        dut.io.downDat.bits.poison.poke(0.U)
         dut.io.downDat.bits.resp.poke(2.U) // install the line as UC
         dut.io.downDat.bits.respErr.poke(0.U)
         dut.clock.step(); cycle += 1
