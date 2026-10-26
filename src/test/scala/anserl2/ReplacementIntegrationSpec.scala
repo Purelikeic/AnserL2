@@ -235,7 +235,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
     }
   }
 
-  it should "replace real same-set lines through clean Comp clean DBID and dirty copyback paths" in {
+  it should "replace real same-set lines through clean Comp clean DBID and dirty copyback paths" taggedAs(SlowTest) in {
     test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
       val ports = new Ports(dut)
       val addresses = Seq(0x1000, 0x1200, 0x1400, 0x1600, 0x1800).map(BigInt(_))
@@ -265,7 +265,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
     }
   }
 
-  it should "invalidate a dirty victim after WriteBackFull NDERR and route its next read downstream" in {
+  it should "invalidate a dirty victim after WriteBackFull NDERR and route its next read downstream" taggedAs(SlowTest) in {
     test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
       val ports = new Ports(dut)
       val addresses = Seq(0x1000, 0x1200, 0x1400).map(BigInt(_))

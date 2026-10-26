@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class StorageSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   behavior of "DataStorage"
 
-  it should "write a line and return it after the MCP2 read latency" in {
+  it should "write a line and return it after the MCP2 read latency" taggedAs(SlowTest) in {
     val p = CacheParams(capacityBytes = 256, ways = 2, lineBytes = 8, beatBytes = 4,
       debugObservation = true)
     test(new DataStorage(p)) { dut =>
@@ -48,7 +48,7 @@ class StorageSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
     }
   }
 
-  it should "keep observed outputs constant zero unless debug observation is enabled" in {
+  it should "keep observed outputs constant zero unless debug observation is enabled" taggedAs(SlowTest) in {
     val p = CacheParams(capacityBytes = 256, ways = 2, lineBytes = 8, beatBytes = 4)
     test(new DataStorage(p)) { dut =>
       dut.io.en.poke(true.B)

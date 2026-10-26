@@ -27,7 +27,7 @@ private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParame
 
 class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   for (held <- Seq(false, true)) {
-    it should s"arbitrate external and learned PBOP identities with held=$held" in {
+    it should s"arbitrate external and learned PBOP identities with held=$held" taggedAs(FocusedTest, SlowTest) in {
       val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
       val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
         scoreBits = 1, roundMax = 4, dQLatency = 1, offsetList = Seq(1))

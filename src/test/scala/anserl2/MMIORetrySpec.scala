@@ -124,7 +124,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.downReq.ready.poke(false.B)
   }
 
-  it should "complete two MMIO entries after out-of-order Retry credits" in {
+  it should "complete two MMIO entries after out-of-order Retry credits" taggedAs(SlowTest) in {
     test(new L2Cache(CompactChiParams(), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
@@ -182,7 +182,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
   }
 
-  it should "let a retrying read coexist with another MMIO write completion" in {
+  it should "let a retrying read coexist with another MMIO write completion" taggedAs(SlowTest) in {
     test(new L2Cache(CompactChiParams(), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>

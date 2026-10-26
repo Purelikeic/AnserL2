@@ -26,7 +26,7 @@ class ClockGateHarness extends Module {
 }
 
 class SRAMTemplateSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  it should "update only masked ways and return successive rows without an extra cycle" in {
+  it should "update only masked ways and return successive rows without an extra cycle" taggedAs(SlowTest) in {
     test(new SRAMTemplate(8, 32, ways = 4)) { dut =>
       dut.io.read.valid.poke(false.B)
       dut.io.observeAddr.poke(0.U)
@@ -54,7 +54,7 @@ class SRAMTemplateSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
-  it should "reassemble all data partitions and preserve unselected way groups" in {
+  it should "reassemble all data partitions and preserve unselected way groups" taggedAs(SlowTest) in {
     test(new SplittedSRAM(8, 64, ways = 4, waySplit = 2, dataSplit = 4)) { dut =>
       dut.io.read.valid.poke(false.B)
       dut.io.observeAddr.poke(0.U)

@@ -34,7 +34,7 @@ private class ScheduleProbe extends Module {
 }
 
 class IndexedTreadleSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  it should "retain Treadle evaluation order and register/memory results" in {
+  it should "retain Treadle evaluation order and register/memory results" taggedAs(SlowTest) in {
     def run(indexed: Boolean): Seq[(BigInt, BigInt, BigInt, BigInt)] = {
       val snapshots = ArrayBuffer.empty[(BigInt, BigInt, BigInt, BigInt)]
       val annotations = if (indexed) Seq(IndexedTreadle.annotation) else Seq.empty

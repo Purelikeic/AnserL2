@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class EvictSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
-  it should "finish at Evict with no Directory client and unchanged resident data" in {
+  it should "finish at Evict with no Directory client and unchanged resident data" taggedAs(SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2,
       debugObservation = true)
     val address = BigInt("1000", 16)

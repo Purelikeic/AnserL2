@@ -148,7 +148,7 @@ class DownstreamSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     ack
   }
 
-  it should "send CompAck to the SAM-selected Home that returned the data" in {
+  it should "send CompAck to the SAM-selected Home that returned the data" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 4096, ways = 2, mshrCount = 4, wbbReserved = 2)
     // Address bit 12 selects Home 20; everything else falls back to homeNodeId=8.
     val d = ChiParams(sam = Seq(SamEntry(base = 0x1000, mask = ~BigInt(0x1000) & ((BigInt(1) << 48) - 1), nodeId = 20)))
@@ -158,7 +158,7 @@ class DownstreamSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     }
   }
 
-  it should "let new Snoops fill the downstream TXRSP queue to its full depth" in {
+  it should "let new Snoops fill the downstream TXRSP queue to its full depth" taggedAs(FocusedTest, SlowTest) in {
     // TXRSP queue depth = max(4, mshrCount) = 4. A Snoop to an invalid line answers on
     // TXRSP without an MSHR, so it is admitted until the queue is full (CoupledL2 blockSinkB).
     val p = CacheParams(capacityBytes = 4096, ways = 2, mshrCount = 4, wbbReserved = 2)
@@ -200,7 +200,7 @@ class DownstreamSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     }
   }
 
-  it should "let forwarded-Snoop DCT replays use the reserved DCT queue slots" in {
+  it should "let forwarded-Snoop DCT replays use the reserved DCT queue slots" taggedAs(FocusedTest, SlowTest) in {
     // DCT queue depth = max(4, mshrCount) = 4. New DCT Snoops block at depth-2;
     // MSHR replays of forwarded Snoops must be admitted up to the full depth.
     // wbbReserved=4 gives every MSHR its own upstream Snoop slot.

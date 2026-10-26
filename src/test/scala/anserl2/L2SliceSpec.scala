@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class L2SliceSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
-  it should "route an upstream request through buffering, arbitration, and directory" in {
+  it should "route an upstream request through buffering, arbitration, and directory" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
     val d = ChiParams()

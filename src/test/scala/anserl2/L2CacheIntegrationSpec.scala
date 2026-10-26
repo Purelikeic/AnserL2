@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "L2Cache integration"
 
-  it should "handle read miss, refill, and hit" in {
+  it should "handle read miss, refill, and hit" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val c = CompactChiParams()
     val d = ChiParams()

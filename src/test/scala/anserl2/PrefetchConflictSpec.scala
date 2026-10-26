@@ -9,7 +9,7 @@ import scala.collection.mutable
 class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   for (scenario <- Seq("drop", "merge", "denied-merge", "late", "denied-late",
     "corrupt-merge", "corrupt-late", "retry-original", "retry-merge")) {
-  it should s"preserve PBOP and demand identities through bounded same-address $scenario" in {
+  it should s"preserve PBOP and demand identities through bounded same-address $scenario" taggedAs(FocusedTest, SlowTest) in {
     val prefetchFirst = scenario != "drop"
     val late = scenario.endsWith("late")
     val denyPrefetch = scenario.startsWith("denied")

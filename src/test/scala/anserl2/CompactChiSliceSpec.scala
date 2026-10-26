@@ -54,7 +54,7 @@ class CompactChiSliceHarness(c: CompactChiParams = CompactChiParams()) extends M
 
 class CompactChiSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   for (c <- Seq(CompactChiParams(), CompactChiParams(txnIdBits = 10, dbidBits = 7))) {
-  it should s"complete ReadShared and Evict through the port with TxnID=${c.txnIdBits} DBID=${c.dbidBits}" in {
+  it should s"complete ReadShared and Evict through the port with TxnID=${c.txnIdBits} DBID=${c.dbidBits}" taggedAs(FocusedTest, SlowTest) in {
     test(new CompactChiSliceHarness(c)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       val requestTxn = if (c.txnIdBits == 8) 37 else 549
       val eventTxn = requestTxn + 1

@@ -4,9 +4,10 @@ import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+import org.scalatest.tagobjects.Slow
 
 class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  it should "route a miss and its data response through the selected Slice" in {
+  it should "route a miss and its data response through the selected Slice" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val c = CompactChiParams()
     val d = ChiParams()
