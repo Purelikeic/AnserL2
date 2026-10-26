@@ -371,5 +371,109 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       for (_ <- 0 until 50) dut.clock.step()
     }
   }
+
+  it should "handle prefetch request" taggedAs(FocusedTest, SlowTest) in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
+    val c = CompactChiParams()
+    val d = ChiParams()
+    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      // Initialize
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(8.U)
+      dut.io.flush.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      // Scenario 4: Prefetch request
+      val addr = BigInt("4000", 16)
+      val testData = BigInt("BEEF", 16)
+
+      // 4.1 Send prefetch task
+      dut.io.prefetchTask.valid.poke(true.B)
+      dut.io.prefetchTask.bits.address.poke(addr.U)
+      dut.io.prefetchTask.bits.unique.poke(false.B)
+      dut.io.prefetchTask.bits.source.poke(0.U)
+      dut.io.prefetchTask.bits.traceTag.poke(false.B)
+      dut.clock.step()
+      dut.io.prefetchTask.valid.poke(false.B)
+
+      // 4.2 Expect downstream prefetch request (ReadNotSharedDirty or similar)
+      var sawDownPrefetch = false
+      var downTxn = BigInt(-1)
+      for (_ <- 0 until 50) {
+        if (dut.io.downReq.valid.peek().litToBoolean && !sawDownPrefetch) {
+          downTxn = dut.io.downReq.bits.txnID.peek().litValue
+          sawDownPrefetch = true
+        }
+        dut.clock.step()
+      }
+      sawDownPrefetch shouldBe true
+
+      // 4.3 Send downstream CompData
+      dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.downDat.bits.txnID.poke(downTxn.U)
+      dut.io.downDat.bits.dbID.poke(0.U)
+      dut.io.downDat.bits.homeNID.poke(8.U)
+      dut.io.downDat.bits.resp.poke(0.U)
+      dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(testData).U)
+      dut.io.downDat.bits.poison.poke(0.U)
+      dut.io.downDat.bits.dataID.poke(0.U)
+      dut.io.downDat.bits.data.poke(testData.U)
+      dut.clock.step()
+      dut.io.downDat.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.downDat.valid.poke(false.B)
+
+      // 4.4 Wait for prefetch to complete (no upstream response expected)
+      for (_ <- 0 until 100) dut.clock.step()
+
+      // 4.5 Verify prefetched data is in cache by doing a demand read
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      dut.io.req.bits.addr.poke(addr.U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(2.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(50.U)
+      dut.io.req.bits.excl.poke(false.B)
+      dut.io.req.bits.wayValid.poke(false.B)
+      dut.io.req.bits.traceTag.poke(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+
+      // Should get upstream data quickly (hit, not another downstream req)
+      var sawUpData = false
+      var sawAnotherDownReq = false
+      for (_ <- 0 until 30) {
+        if (dut.io.upDat.valid.peek().litToBoolean) {
+          val txn = dut.io.upDat.bits.txnID.peek().litValue
+          if (txn == 50) {
+            sawUpData = true
+          }
+        }
+        if (dut.io.downReq.valid.peek().litToBoolean) {
+          sawAnotherDownReq = true
+        }
+        dut.clock.step()
+      }
+      sawUpData shouldBe true
+      sawAnotherDownReq shouldBe false  // Should be a hit, not another miss
+    }
+  }
 }
 
