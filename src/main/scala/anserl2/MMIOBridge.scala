@@ -39,6 +39,8 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   val readDatReg = RegInit(0.U.asTypeOf(new CHIDownstreamData(d)))
   val readCompletion = RegInit(false.B)
   val readCompletionErr = RegInit(0.U(d.respErrBits.W))
+  val readReceiptSeen = RegInit(false.B)
+  val needsReadReceipt = RegInit(false.B)
   val readMask = RegInit(0.U(p.beatCount.W))
   val writeData = RegInit(VecInit(Seq.fill(p.beatCount)(0.U(c.dataBits.W))))
   val writeByteEn = RegInit(VecInit(Seq.fill(p.beatCount)(0.U(c.byteEnableBits.W))))
@@ -62,7 +64,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     assert(io.req.bits.size <= 6.U, "MMIO request exceeds the cache-line size")
     assert(io.req.bits.opcode =/= CompactChiOpcode.Req.WriteNoSnpFull || io.req.bits.size === 6.U,
       "WriteNoSnpFull must cover a complete cache line")
-    assert(io.req.bits.order === 0.U, "MMIOBridge supports only unordered requests (Order=0)")
+    assert(io.req.bits.order <= 2.U, "MMIO request Order encoding is unsupported")
     reqReg := io.req.bits
     requestSrc := io.l2NodeId
     requestTgt := io.homeNodeId
@@ -75,6 +77,8 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     readDatValid := false.B
     readCompletion := false.B
     readCompletionErr := 0.U
+    readReceiptSeen := false.B
+    needsReadReceipt := io.req.bits.order =/= 0.U
     readMask := 0.U
     state := Mux(isRead, sSendReq, sWriteDBID)
   }
@@ -153,6 +157,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
       io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)
   val isRetryAck = io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck
   val isPCrdGrant = io.downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
+  val isReadReceipt = io.downRsp.bits.opcode === DownstreamResponseOpcode.ReadReceipt
   io.downRsp.ready := waitingWriteResponse || state === sWaitRead || state === sWaitCredit
   when (io.downRsp.fire) {
     assert(io.downRsp.bits.txnID === mmioDownTxn &&
@@ -177,16 +182,20 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
       assert(!reqReg.traceTag || io.downRsp.bits.traceTag,
         "MMIO downstream response cleared a required TraceTag")
       when (state === sWaitRead) {
-        assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData,
+        assert(io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData || isReadReceipt,
           "MMIO read received an unexpected downstream response")
       }.otherwise {
         assert(waitingWriteResponse &&
           (io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDResp ||
+            io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDRespOrd ||
             io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp ||
             io.downRsp.bits.opcode === DownstreamResponseOpcode.Comp),
           "MMIO write received an unexpected downstream response")
       }
     }
+  }
+  when (io.downRsp.fire && state === sWaitRead && isReadReceipt) {
+    readReceiptSeen := true.B
   }
   when (io.downRsp.fire && state === sWaitRead &&
     io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData) {
@@ -195,6 +204,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   }
   when (io.downRsp.fire && state === sWaitWriteDBID &&
     (io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDResp ||
+      io.downRsp.bits.opcode === DownstreamResponseOpcode.DBIDRespOrd ||
       io.downRsp.bits.opcode === DownstreamResponseOpcode.CompDBIDResp)) {
     // DBID controls data routing independently of completion arrival.
     writeTgt := io.downRsp.bits.srcID
@@ -253,6 +263,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   }
 
   io.upDat.valid := readDatValid &&
+    (!needsReadReceipt || readReceiptSeen) &&
     (readDatReg.opcode =/= DownstreamDataOpcode.DataSepResp || readCompletion)
   io.upDat.bits := 0.U.asTypeOf(new CCHITXDATFlit(c))
   io.upDat.bits.txnID := reqReg.txnID

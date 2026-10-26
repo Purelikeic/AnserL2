@@ -46,17 +46,63 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
-  it should "reject ordered MMIO until ReadReceipt sequencing is implemented" in {
-    assertThrows[ChiselAssertionError] {
-      test(new MMIOBridge(CompactChiParams(), ChiParams(), CacheParams(capacityBytes = 1024, ways = 2))) { dut =>
-        init(dut)
-        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
-        dut.io.req.bits.addr.poke(0x1000.U)
-        dut.io.req.bits.size.poke(2.U)
-        dut.io.req.bits.order.poke(2.U)
-        dut.io.req.valid.poke(true.B)
-        dut.clock.step()
-      }
+  it should "wait for ReadReceipt before returning an ordered MMIO read" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      init(dut)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+      dut.io.req.bits.addr.poke(0x1000.U)
+      dut.io.req.bits.size.poke(2.U)
+      dut.io.req.bits.order.poke(2.U)
+      dut.io.req.bits.srcID.poke(3.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(7.U)
+      dut.io.req.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+      dut.io.downReq.bits.order.expect(2.U)
+      dut.io.downReq.bits.memAttr.expect(2.U)
+      val downTxn = BigInt(1) << (d.txnIdBits - 1)
+      dut.clock.step()
+
+      dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.DataSepResp)
+      dut.io.downDat.bits.txnID.poke(downTxn.U)
+      dut.io.downDat.bits.srcID.poke(8.U)
+      dut.io.downDat.bits.tgtID.poke(1.U)
+      dut.io.downDat.bits.dataID.poke(0.U)
+      dut.io.downDat.bits.data.poke("h1234".U)
+      dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(BigInt("1234", 16)).U)
+      dut.io.downDat.bits.poison.poke(0.U)
+      dut.io.downDat.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.upDat.valid.expect(false.B)
+
+      dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.RespSepData)
+      dut.io.downRsp.bits.txnID.poke(downTxn.U)
+      dut.io.downRsp.bits.srcID.poke(8.U)
+      dut.io.downRsp.bits.tgtID.poke(1.U)
+      dut.io.downRsp.bits.respErr.poke(0.U)
+      dut.io.downRsp.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.upDat.valid.expect(false.B)
+
+      dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.ReadReceipt)
+      dut.io.downRsp.bits.txnID.poke(downTxn.U)
+      dut.io.downRsp.bits.srcID.poke(8.U)
+      dut.io.downRsp.bits.tgtID.poke(1.U)
+      dut.io.downRsp.bits.respErr.poke(0.U)
+      dut.io.downRsp.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.upDat.valid.expect(true.B)
+      dut.io.upDat.bits.txnID.expect(7.U)
+      dut.io.upDat.bits.data.expect("h1234".U)
     }
   }
 

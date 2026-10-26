@@ -35,8 +35,12 @@ object DownstreamOpcode {
   val ReadUnique = 0x07.U(7.W)
   val MakeUnique = 0x0c.U(7.W)
   val Evict = 0x0d.U(7.W)
-  val WriteBackFull = 0x1b.U(7.W)
+  val WriteEvictFull = 0x15.U(7.W)
   val WriteCleanFull = 0x17.U(7.W)
+  val WriteUniquePtl = 0x18.U(7.W)
+  val WriteUniqueFull = 0x19.U(7.W)
+  val WriteBackPtl = 0x1a.U(7.W)
+  val WriteBackFull = 0x1b.U(7.W)
   val WriteEvictOrEvict = 0x42.U(7.W)
   val WriteNoSnpPtl = 0x1c.U(7.W)
   val WriteNoSnpFull = 0x1d.U(7.W)
@@ -54,17 +58,22 @@ object DownstreamResponseOpcode {
   val CompDBIDResp = 0x05.U(5.W)
   val DBIDResp = 0x06.U(5.W)
   val PCrdGrant = 0x07.U(5.W)
+  val ReadReceipt = 0x08.U(5.W)
   val SnpRespFwded = 0x09.U(5.W)
   // Completion half of a separated response on the RSP channel.
   val RespSepData = 0x0B.U(5.W)
+  // E.b ordered DBID response.
+  val DBIDRespOrd = 0x0E.U(5.W)
 }
 
 object DownstreamDataOpcode {
   val SnpRespData = 0x01.U(4.W)
   val CopyBackWrData = 0x02.U(4.W)
   val NonCopyBackWrData = 0x03.U(4.W)
-  val SnpRespDataFwded = 0x06.U(4.W)
   val CompData = 0x04.U(4.W)
+  val SnpRespDataPtl = 0x05.U(4.W)
+  val SnpRespDataFwded = 0x06.U(4.W)
+  val WriteDataCancel = 0x07.U(4.W)
   // Data half of a separated response on the DAT channel.
   val DataSepResp = 0x0B.U(4.W)
 }
@@ -83,6 +92,7 @@ object DownstreamSnoopOpcode {
   val SnpStashUnique = 0x0b.U(5.W)
   val SnpStashShared = 0x0c.U(5.W)
   val SnpQuery = 0x10.U(5.W)
+  val SnpDVMOp = 0x0D.U(5.W)
   val SnpSharedFwd = 0x11.U(5.W)
   val SnpCleanFwd = 0x12.U(5.W)
   val SnpOnceFwd = 0x13.U(5.W)
