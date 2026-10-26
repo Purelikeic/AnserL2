@@ -69,6 +69,10 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
   assert(!io.req.valid || reqSupported, "unsupported Compact CHI RXREQ opcode")
   assert(!io.req.valid || isMmio || !io.req.bits.ns,
     "cacheable Compact CHI RXREQ requires NS=0")
+  // MMIO requests are routed away from the slice, so every request seen here
+  // is cacheable; the TaskBundle does not carry an ordering contract.
+  assert(!io.req.valid || io.req.bits.order === 0.U,
+    "cacheable Compact CHI RXREQ requires Order=0")
   assert(!io.req.valid || !io.req.bits.excl, "exclusive Compact CHI RXREQ is unsupported")
 
   val ingress = Module(new StableArbiter(new TaskBundle(p), 2))

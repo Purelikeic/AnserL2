@@ -12,6 +12,8 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.task.ready.poke(true.B)
     dut.io.vaddr.poke("h55aa".U)
     dut.io.req.bits.excl.poke(false.B)
+    dut.io.req.bits.order.poke(0.U)
+    dut.io.req.bits.ns.poke(false.B)
   }
 
   it should "map a supported request and preserve its transaction context" in {
@@ -133,6 +135,20 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.req.bits.opcode.poke("h05".U)
       dut.io.task.valid.expect(false.B)
       dut.io.req.ready.expect(false.B)
+    }
+  }
+
+  it should "reject a non-zero cacheable order at the boundary" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    val c = CompactChiParams()
+    assertThrows[ChiselAssertionError] {
+      test(new CCHIRXREQ(c, p)) { dut =>
+        clear(dut)
+        dut.io.req.valid.poke(true.B)
+        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadUnique)
+        dut.io.req.bits.order.poke(2.U)
+        dut.clock.step()
+      }
     }
   }
 }
