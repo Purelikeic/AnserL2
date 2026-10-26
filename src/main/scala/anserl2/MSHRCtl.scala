@@ -1023,6 +1023,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       snoopResponseEvent && io.snpResp.bits.respErr === CompactChiRespErr.NDERR ||
       snoopDataEvent && io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR ||
       nestedDataEvent && io.nestedwb.bits.denied || replacementError
+    // CHIRXDAT asserts on DataCheck errors; this fold is the synthesis fallback, as CoupledL2.
     val dataCheckError = dataEvent &&
       ChiDataIntegrity.checkError(io.chiRXDAT.bits.data, io.chiRXDAT.bits.dataCheck, d.dataCheckBits)
     val poisonError = dataEvent && io.chiRXDAT.bits.poison.orR

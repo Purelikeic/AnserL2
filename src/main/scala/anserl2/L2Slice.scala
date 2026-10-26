@@ -143,9 +143,11 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // (s2/s3 by declared target, s4/s5 by pending target) plus the tasks
   // already queued reserve a slot in their target queue, so an in-flight
   // task can never reach a full queue. Upstream queues reserve two slots for MSHR
-  // replay admission. Downstream TXRSP/TXDAT reserve them for Snoop instead, as
-  // CoupledL2 TXRSP/TXDAT (blockSinkB at full, blockMSHR at full-2): Snoop and
-  // victim replay are their only producers.
+  // replay admission. Downstream TXRSP/TXDAT reserve them for the Snoop entrance
+  // instead, as CoupledL2 TXRSP/TXDAT (blockSinkB at full, blockMSHR at full-2);
+  // MSHR replay (victim data, MSHR-owned Snoop responses) blocks at full-2.
+  // DCT keeps the replay reservation: a forwarded Snoop's DCT replay is an MSHR
+  // replay (s_dct gates noSchedule), so the new-DCT entrance blocks at full-2.
   def txQueueCount(target: Int): UInt = target match {
     case TxTarget.CchiRsp => cchiRspQueue.io.count
     case TxTarget.CchiDat => cchiDatQueue.io.count
