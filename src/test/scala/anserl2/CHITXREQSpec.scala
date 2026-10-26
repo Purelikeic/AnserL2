@@ -91,6 +91,36 @@ class CHITXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "encode the reserved REQ opcodes without a guard" in {
+    // WriteEvictFull/WriteUnique*/WriteBackPtl have no producer; the encoder must
+    // still carry their full 7-bit codes so a future producer needs no TXREQ change.
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    test(new CHITXREQ(ChiParams(), p)) { dut =>
+      dut.io.pipeTask.valid.poke(false.B)
+      for (i <- 0 until 5) dut.io.pipeStatusVec(i).valid.poke(false.B)
+      dut.io.sliceId.poke(0.U)
+      dut.io.l2NodeId.poke(6.U)
+      dut.io.homeNodeId.poke(11.U)
+      dut.io.req.ready.poke(true.B)
+      for ((op, txn) <- Seq(DownstreamOpcode.WriteEvictFull, DownstreamOpcode.WriteUniquePtl,
+        DownstreamOpcode.WriteUniqueFull, DownstreamOpcode.WriteBackPtl).zipWithIndex) {
+        dut.io.task.valid.poke(true.B)
+        dut.io.task.bits.txnID.poke(txn.U)
+        dut.io.task.bits.chiOpcode.poke(op)
+        dut.io.task.bits.allowRetry.poke(true.B)
+        dut.io.task.bits.pCrdType.poke(0.U)
+        dut.clock.step()
+        dut.io.task.valid.poke(false.B)
+        dut.io.req.valid.expect(true.B)
+        dut.io.req.bits.opcode.expect(op)
+        dut.io.req.bits.txnID.expect(txn.U)
+        dut.io.req.bits.ns.expect(false.B)
+        dut.io.req.bits.order.expect(0.U)
+        dut.clock.step()
+      }
+    }
+  }
+
   it should "select the TgtID from the SAM by restored address" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     // Tag bit 30 is address bit 40 in this geometry (see the encode test above).

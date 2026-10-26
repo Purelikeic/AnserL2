@@ -35,6 +35,19 @@ class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
+  it should "reject the reserved SnpDVMOp at the Snoop boundary" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    assertThrows[ChiselAssertionError] {
+      test(new CHIRXSNP(ChiParams(), p)) { dut =>
+        for (i <- 0 until p.mshrCount) dut.io.msInfo(i).valid.poke(false.B)
+        dut.io.task.ready.poke(false.B)
+        dut.io.snp.valid.poke(true.B)
+        dut.io.snp.bits.opcode.poke(DownstreamSnoopOpcode.SnpDVMOp)
+        dut.clock.step(2)
+      }
+    }
+  }
+
   it should "hold a Snoop for a line pending WriteBackFull drain" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val d = ChiParams()

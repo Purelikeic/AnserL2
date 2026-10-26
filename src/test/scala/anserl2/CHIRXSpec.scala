@@ -38,6 +38,34 @@ class CHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  // Opcodes that are legal on the E.b channel but never valid for a cacheable Slice.
+  for (op <- Seq(DownstreamResponseOpcode.DBIDResp, DownstreamResponseOpcode.DBIDRespOrd,
+    DownstreamResponseOpcode.ReadReceipt, DownstreamResponseOpcode.SnpResp)) {
+    it should s"reject cacheable RXRSP opcode 0x${op.litValue.toString(16)}" in {
+      assertThrows[ChiselAssertionError] {
+        test(new CHIRXRSP(ChiParams())) { dut =>
+          dut.io.rsp.valid.poke(true.B)
+          dut.io.rsp.bits.opcode.poke(op)
+          dut.clock.step()
+        }
+      }
+    }
+  }
+
+  for (op <- Seq(DownstreamDataOpcode.SnpRespDataPtl, DownstreamDataOpcode.WriteDataCancel,
+    DownstreamDataOpcode.NonCopyBackWrData, DownstreamDataOpcode.CopyBackWrData)) {
+    it should s"reject cacheable RXDAT opcode 0x${op.litValue.toString(16)}" in {
+      assertThrows[ChiselAssertionError] {
+        test(new CHIRXDAT(ChiParams())) { dut =>
+          dut.io.dat.valid.poke(true.B)
+          dut.io.dat.bits.opcode.poke(op)
+          dut.io.dat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(0).U)
+          dut.clock.step()
+        }
+      }
+    }
+  }
+
   it should "reject a cacheable RXDAT DataCheck error at the boundary" in {
     val d = ChiParams()
     assertThrows[ChiselAssertionError] {
