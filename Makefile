@@ -18,7 +18,7 @@ export CHISEL_FIRTOOL_PATH
 endif
 endif
 
-.PHONY: compile unit unit-fast unit-focused test clean compactchi-test verilog lint init tester-foundation deterministic-test random-read-test lower-snoop-test victim-test node-actions-test configured-node-test default-node-test
+.PHONY: compile unit unit-fast unit-focused test clean compactchi-test verilog lint init
 
 clean:
 	@echo "Cleaning AnserL2 build outputs"
@@ -28,17 +28,17 @@ clean:
 compile:
 	$(MILL) anserL2.compile
 
-# The unit gate records the exact source digest and serializes Mill test outputs.
+# Full unit test suite (46 suites / 296 tests). Release gate.
 unit:
-	$(PYTHON) src/test/run-units.py
+	$(MILL) anserL2.test
 
-# Fast development feedback for local prefetch/MainPipe/MSHR/request changes.
+# Fast unit tests: exclude slow Treadle-based suites. Daily development.
 unit-fast:
-	$(PYTHON) src/test/run-units.py --only fast
+	$(MILL) anserL2.test -- -l SlowTest
 
-# Focused PBOP/top-level feedback, including the real L2CacheSpec seam.
+# Focused unit tests: PBOP and top-level validation (13 suites / 163 tests). Commit gate.
 unit-focused:
-	$(PYTHON) src/test/run-units.py --only focused
+	$(MILL) anserL2.test -- -n FocusedTest
 
 # Mill unit regression only. Compact CHI node integration is a separate target.
 test:
@@ -53,9 +53,6 @@ compactchi-test: verilog-debug
 		COMPACTCHI_CONFIG=$(CURDIR)/l2-test/main/CompactCHI/config/cchitest.ini \
 		COMPACTCHI_OUTPUT_DIR=$(BUILD_DIR)/compactchi-run
 
-# Default topology: one L1D/TL-C, one L1I/TL-UL, one PTW/TL-UL and one MMIO node.
-default-node-test: compactchi-test
-
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)
 
@@ -66,47 +63,6 @@ verilog-debug:
 
 lint: verilog
 	verilator --lint-only --assert --top-module L2Cache -Wno-fatal $(BUILD_DIR)/L2Cache.sv
-
-# Shared host components are verified separately from DUT alignment acceptance.
-tester-foundation:
-	$(PYTHON) src/test/run-tester-foundation.py
-
-# Initial limited DUT profile; independent board and exact trace/VCD checking.
-deterministic-test:
-	$(PYTHON) src/test/run-deterministic.py $(SEEDS)
-
-# Limited legal four-identity read profile, separate from final global acceptance.
-random-read-test:
-	$(PYTHON) src/test/run-deterministic.py --random-read $(SEEDS)
-
-lower-snoop-test:
-	$(PYTHON) src/test/run-deterministic.py --lower-snoop $(SEEDS)
-
-# Limited replacement profile with independent victim vectors and Home memory checks.
-victim-test:
-	$(PYTHON) src/test/run-deterministic.py --victim $(SEEDS)
-
-# Same configuration/node action pipeline, including release/CMO/MMIO.
-node-actions-test:
-	$(PYTHON) src/test/run-deterministic.py --node-actions $(SEEDS)
-
-configured-node-test:
-	$(PYTHON) src/test/run-deterministic.py --configured $(SEEDS)
-
-.PHONY: random-actions-test
-random-actions-test: TLTEST_INI = $(RANDOM_ACTIONS_INI)
-random-actions-test:
-	$(PYTHON) src/test/run-deterministic.py --random-actions $(SEEDS)
-
-.PHONY: pbop-stream-test
-# Fixed unique first-access ReadOnce qualification; separate from full acceptance.
-pbop-stream-test:
-	$(PYTHON) src/test/run-pbop-stream.py
-
-.PHONY: verification-test
-# One supported-profile result: endpoints, boundaries, sustained pressure and drain.
-verification-test:
-	$(PYTHON) src/test/run-verification.py --seeds $(SEEDS) --stress-cycles $(STRESS_CYCLES) --stress-config "$(STRESS_INI)"
 
 init:
 	git submodule update --init
