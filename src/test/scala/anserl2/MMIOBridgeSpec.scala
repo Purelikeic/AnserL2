@@ -106,6 +106,75 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "hold every ReadNoSnp while an ordered read awaits ReadReceipt" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 4)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      init(dut)
+      dut.io.downReq.ready.poke(true.B)
+      val downTxn = (i: Int) => BigInt(1) << (d.txnIdBits - 1) | i
+      def request(opcode: UInt, txn: Int, addr: Int, order: Int, size: Int = 2): Unit = {
+        dut.io.req.bits.opcode.poke(opcode)
+        dut.io.req.bits.txnID.poke(txn.U)
+        dut.io.req.bits.addr.poke(addr.U)
+        dut.io.req.bits.size.poke(size.U)
+        dut.io.req.bits.order.poke(order.U)
+        dut.io.req.bits.srcID.poke(2.U)
+        dut.io.req.bits.tgtID.poke(1.U)
+        dut.io.req.valid.poke(true.B)
+        dut.io.req.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.req.valid.poke(false.B)
+      }
+
+      // Entry 0: ordered read issues and then waits for ReadReceipt.
+      request(CompactChiOpcode.Req.ReadNoSnp, 3, 0x1000, 1)
+      dut.io.downReq.valid.expect(true.B)
+      dut.io.downReq.bits.txnID.expect(downTxn(0).U)
+      dut.clock.step()
+
+      // Entry 1: unordered ReadNoSnp is held at the shared TXREQ.
+      request(CompactChiOpcode.Req.ReadNoSnp, 4, 0x2000, 0)
+      for (_ <- 0 until 3) {
+        dut.io.downReq.valid.expect(false.B)
+        dut.clock.step()
+      }
+
+      // Entry 2: a WriteNoSnp is not a read and still reaches TXREQ.
+      request(CompactChiOpcode.Req.WriteNoSnpPtl, 5, 0x3000, 0)
+      dut.io.upRsp.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.upDatIn.bits.opcode.poke(CompactChiOpcode.Dat.NonCopyBackWrData)
+      dut.io.upDatIn.bits.txnID.poke((BigInt(1) << (c.dbidBits - 1) | 2).U)
+      dut.io.upDatIn.bits.srcID.poke(2.U)
+      dut.io.upDatIn.bits.tgtID.poke(1.U)
+      dut.io.upDatIn.bits.dataID.poke(0.U)
+      dut.io.upDatIn.bits.byteEnable.poke(0xf.U)
+      dut.io.upDatIn.bits.data.poke(0x55.U)
+      dut.io.upDatIn.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.valid.expect(true.B)
+      dut.io.downReq.bits.opcode.expect(DownstreamOpcode.WriteNoSnpPtl)
+      dut.io.downReq.bits.txnID.expect(downTxn(2).U)
+      dut.clock.step()
+      dut.io.downReq.valid.expect(false.B)
+
+      // ReadReceipt for entry 0 releases the held read.
+      dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.ReadReceipt)
+      dut.io.downRsp.bits.txnID.poke(downTxn(0).U)
+      dut.io.downRsp.bits.srcID.poke(8.U)
+      dut.io.downRsp.bits.tgtID.poke(1.U)
+      dut.io.downRsp.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downReq.valid.expect(true.B)
+      dut.io.downReq.bits.opcode.expect(DownstreamOpcode.ReadNoSnp)
+      dut.io.downReq.bits.txnID.expect(downTxn(1).U)
+    }
+  }
+
   it should "allocate distinct MMIO IDs to two concurrent read entries" in {
     val c = CompactChiParams()
     val d = ChiParams()

@@ -23,6 +23,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
     val busy = Output(Bool())
+    val waitOnReadReceipt = Output(Bool())
   })
 
   val Seq(sIdle, sWriteDBID, sCollectWrite, sSendReq, sWaitRead,
@@ -197,6 +198,8 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   when (io.downRsp.fire && state === sWaitRead && isReadReceipt) {
     readReceiptSeen := true.B
   }
+  // An issued ordered read without its ReadReceipt; RetryAck leaves sWaitRead.
+  io.waitOnReadReceipt := state === sWaitRead && needsReadReceipt && !readReceiptSeen
   when (io.downRsp.fire && state === sWaitRead &&
     io.downRsp.bits.opcode === DownstreamResponseOpcode.RespSepData) {
     readCompletion := true.B
@@ -321,6 +324,8 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val upDatMmio = CompactChiIdLayout.mmioValid(io.upDatIn.bits.txnID, c.dbidBits, p.mmioBits)
   val downRspMmio = CompactChiIdLayout.mmioValid(io.downRsp.bits.txnID, d.txnIdBits, p.mmioBits)
   val downDatMmio = CompactChiIdLayout.mmioValid(io.downDat.bits.txnID, d.txnIdBits, p.mmioBits)
+  // Same as CoupledL2: no ReadNoSnp issues while an ordered read awaits its ReadReceipt.
+  val waitOnReadReceipt = entries.map(_.io.waitOnReadReceipt).reduce(_ || _)
   for ((entry, i) <- entries.zipWithIndex) {
     entry.io.entryId := i.U
     entry.io.l2NodeId := io.l2NodeId
@@ -330,7 +335,10 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
 
     upRspArb.io.in(i) <> entry.io.upRsp
     upDatArb.io.in(i) <> entry.io.upDat
-    downReqArb.io.in(i) <> entry.io.downReq
+    val blockRead = waitOnReadReceipt && entry.io.downReq.bits.opcode === DownstreamOpcode.ReadNoSnp
+    downReqArb.io.in(i).valid := entry.io.downReq.valid && !blockRead
+    downReqArb.io.in(i).bits := entry.io.downReq.bits
+    entry.io.downReq.ready := downReqArb.io.in(i).ready && !blockRead
     downDatArb.io.in(i) <> entry.io.downTxDat
 
     entry.io.upDatIn.valid := io.upDatIn.valid && io.upDatIn.bits.txnID(p.mmioBits - 1, 0) === i.U
