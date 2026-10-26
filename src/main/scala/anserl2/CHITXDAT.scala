@@ -57,6 +57,8 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
   io.dat.bits.poison := Fill(d.poisonBits, taskReg.task.corrupt)
   io.dat.bits.dataID := dataId
   io.dat.bits.data := taskReg.data.data(currentLane)
-  io.dat.bits.byteEnable := Mux(taskReg.task.chiOpcode === DownstreamDataOpcode.CopyBackWrData &&
-    taskReg.task.resp === 0.U, 0.U, Fill(d.byteEnableBits, 1.U))
+  io.dat.bits.byteEnable := Mux(
+    (taskReg.task.chiOpcode === DownstreamDataOpcode.CopyBackWrData && taskReg.task.resp === 0.U) ||
+      taskReg.task.chiOpcode === DownstreamDataOpcode.WriteDataCancel,
+    0.U, Fill(d.byteEnableBits, 1.U))
 }

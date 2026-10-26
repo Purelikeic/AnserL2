@@ -18,7 +18,9 @@ class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
         (DownstreamDataOpcode.CopyBackWrData, 7),
         (DownstreamDataOpcode.CompData, 1),
         (DownstreamDataOpcode.SnpRespData, 5),
-        (DownstreamDataOpcode.SnpRespDataFwded, 5))) {
+        (DownstreamDataOpcode.SnpRespDataPtl, 5),
+        (DownstreamDataOpcode.SnpRespDataFwded, 5),
+        (DownstreamDataOpcode.WriteDataCancel, 5))) {
         dut.io.task.valid.poke(true.B)
         dut.io.task.bits.task.chiOpcode.poke(op)
         dut.io.task.bits.task.resp.poke(resp.U)
@@ -40,8 +42,9 @@ class CHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
           dut.io.dat.bits.poison.expect(0.U)
           dut.io.dat.bits.dataID.expect(0.U)
           dut.io.dat.bits.byteEnable.expect(
-            (if (op.litValue == DownstreamDataOpcode.CopyBackWrData.litValue && resp == 0)
-              BigInt(0) else (BigInt(1) << 32) - 1).U)
+            (if (op.litValue == DownstreamDataOpcode.WriteDataCancel.litValue) BigInt(0)
+             else if (op.litValue == DownstreamDataOpcode.CopyBackWrData.litValue && resp == 0)
+               BigInt(0) else (BigInt(1) << 32) - 1).U)
           dut.clock.step()
         }
         dut.io.dat.ready.poke(true.B)
