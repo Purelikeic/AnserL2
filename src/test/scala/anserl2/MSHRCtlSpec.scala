@@ -134,7 +134,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     txSnp.io.l2NodeId := 0.U
   }
 
-  it should "retain upstream Snoop response tags across either receive channel" in {
+  it should "retain Snoop response tags across channels" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     for (withData <- Seq(false, true)) {
       test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
@@ -178,7 +178,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "wait for full upgrade data without self-snooping or sending an early beat" in {
+  it should "wait for full upgrade data without self-snoop or early beat" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -218,7 +218,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "restore the data response after an allocating requester is invalidated" in {
+  it should "restore data response after requester invalidation" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -301,7 +301,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "back off after three refill retries and resume without losing the request" in {
+  it should "back off after three retries and resume" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -348,7 +348,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "reissue WriteEvictOrEvict with its original permission and sharing hints" in {
+  it should "reissue WriteEvictOrEvict with hints" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -503,7 +503,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "route nested writeback data by victim tag while excluding CMO misses" in {
+  it should "route nested writeback by victim tag excluding CMO" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -539,7 +539,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "write refill beats and schedule a replay after both beats arrive" in {
+  it should "write refill beats and schedule replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -609,7 +609,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "preserve the original downstream opcode across a Retry after Unique prefetch merge" in {
+  it should "preserve downstream opcode across Retry after prefetch merge" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -856,7 +856,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "send the critical refill beat past a pending victim once its Snoop is acknowledged" in {
+  it should "send critical beat past pending victim after Snoop ACK" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -913,7 +913,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "arm a client victim only once across repeated replacement results" in {
+  it should "arm client victim once across repeated replacements" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -1137,7 +1137,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "capture dirty client data before the CMO writeback and release every phase" in {
+  it should "capture dirty client data before CMO writeback" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -1365,7 +1365,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "retain a one-cycle replay completion until a delayed CompAck fires" in {
+  it should "retain replay completion until delayed CompAck" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -1465,7 +1465,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "not release a dirty victim before its writeback chain completes" in {
+  it should "hold dirty victim until writeback completes" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -1564,7 +1564,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "hold a failed victim owner while CopyBackWrData is backpressured" in {
+  it should "hold failed victim while CopyBackWrData backpressured" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -1695,7 +1695,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "issue the downstream CMO only after the nested Snoop acknowledges" in {
+  it should "issue downstream CMO after nested Snoop ACK" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams()
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
@@ -1729,7 +1729,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "accumulate CompData TraceTag independently from upstream completion metadata" in {
+  it should "accumulate CompData TraceTag independently" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -1822,7 +1822,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "retain each clean victim through stalled E.b Comp and CompDBIDResp branches" in {
+  it should "retain clean victim through stalled Comp branches" in {
     // CPL2 MSHR Comp drops copyback and requires CompAck; CompDBIDResp
     // authorizes clean CopyBackWrData and keeps ownership through its final beat.
     val rows = Seq((CacheState.SC, true, 1), (CacheState.UC, true, 2),
@@ -1906,7 +1906,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "acknowledge the WriteEvictOrEvict Comp before freeing its owner" in {
+  it should "ACK WriteEvictOrEvict Comp before freeing owner" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -1945,7 +1945,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "send clean CopyBackWrData on the WriteEvictOrEvict DBID branch" in {
+  it should "send clean CopyBackWrData on DBID branch" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -2027,7 +2027,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "fold invalid DAT parity and poison into the replay corruption bit" in {
+  it should "fold invalid DAT parity into corruption bit" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       for ((badParity, poison) <- Seq((false, false), (true, false), (false, true))) {
@@ -2092,7 +2092,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "compare the full two-bit alias and keep the physical snoop address" in {
+  it should "compare full alias and keep physical snoop address" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, aliasBits = 2)
     val c = CompactChiParams(tagAliasBits = 2)
@@ -2131,7 +2131,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "retain the returned CleanShared client when Snoop data is copied" in {
+  it should "retain CleanShared client when Snoop data copied" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
       init(dut, p)
