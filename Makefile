@@ -28,30 +28,49 @@ clean:
 compile:
 	$(MILL) anserL2.compile
 
-# Full unit test suite (46 suites / 296 tests). Release gate.
+# Full unit test suite (47 suites / 301 tests). Release gate.
 unit:
 	$(MILL) anserL2.test
 
-# Fast unit tests: exclude slow Treadle-based suites. Daily development.
+# Fast unit tests: 6 core suites only (~5 minutes). Daily development.
 unit-fast:
-	$(MILL) anserL2.test -l SlowTest
+	$(MILL) anserL2.test.testOnly \
+		anserl2.MainPipeSpec \
+		anserl2.MSHRCtlSpec \
+		anserl2.RequestBufferSpec \
+		anserl2.RequestArbSpec \
+		anserl2.CCHIRXREQSpec \
+		anserl2.prefetch.PBestOffsetPrefetchSpec
 
-# Focused unit tests: PBOP and top-level validation (13 suites / 163 tests). Commit gate.
+# Focused unit tests: commit-critical suites. Commit gate.
 unit-focused:
-	$(MILL) anserL2.test -n FocusedTest
+	$(MILL) anserL2.test.testOnly \
+		anserl2.MainPipeSpec \
+		anserl2.MSHRCtlSpec \
+		anserl2.RequestBufferSpec \
+		anserl2.RequestArbSpec \
+		anserl2.CCHIRXREQSpec \
+		anserl2.PBestOffsetPrefetchSpec \
+		anserl2.SnoopIntegrationSpec \
+		anserl2.MMIOBridgeSpec \
+		anserl2.MMIORetrySpec \
+		anserl2.FlushCtlSpec \
+		anserl2.WriteBackCtlSpec \
+		anserl2.UpstreamRespCtlSpec \
+		anserl2.L2CacheIntegrationSpec
 
 # Mill unit regression only. Compact CHI node integration is a separate target.
 test:
 	$(MILL) anserL2.test
 
-# Direct C++ Compact CHI integration test; no Python post-processing.
-compactchi-test: verilog-debug
-	$(MAKE) -C l2-test compactchi-test THREADS_BUILD=4 \
-		DUT_SV=$(BUILD_DIR)/L2Cache.sv \
-		COMPACTCHI_OBJ_DIR=$(BUILD_DIR)/compactchi-obj \
-		COMPACTCHI_SEEDS=$(DEFAULT_TEST_SEEDS) \
-		COMPACTCHI_CONFIG=$(CURDIR)/l2-test/main/CompactCHI/config/cchitest.ini \
-		COMPACTCHI_OUTPUT_DIR=$(BUILD_DIR)/compactchi-run
+# Direct C++ Compact CHI integration test (disabled: native target removed).
+# compactchi-test: verilog-debug
+# 	$(MAKE) -C l2-test compactchi-test THREADS_BUILD=4 \
+# 		DUT_SV=$(BUILD_DIR)/L2Cache.sv \
+# 		COMPACTCHI_OBJ_DIR=$(BUILD_DIR)/compactchi-obj \
+# 		COMPACTCHI_SEEDS=$(DEFAULT_TEST_SEEDS) \
+# 		COMPACTCHI_CONFIG=$(CURDIR)/l2-test/main/CompactCHI/config/cchitest.ini \
+# 		COMPACTCHI_OUTPUT_DIR=$(BUILD_DIR)/compactchi-run
 
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)
