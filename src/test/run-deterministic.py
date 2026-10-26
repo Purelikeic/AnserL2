@@ -59,7 +59,7 @@ with (BUILD / "verification.lock").open("a") as lock:
     evidence_path.write_text(json.dumps(state, indent=2))
     commands = [
         ["mill", "anserL2.runMain", "anserl2.Elaborate", "--debug-observation", "--target-dir", str(BUILD)],
-        ["make", "-C", str(TESTER), "compactchi-build", "THREADS_BUILD=4",
+        ["make", "-C", str(TESTER), "compactchi-build", "THREADS_BUILD=4", "TRACE_FORMAT=vcd",
          "DUT_SV=" + str(BUILD / "L2Cache.sv"),
          "COMPACTCHI_OBJ_DIR=" + str(BUILD / "compactchi-native-obj")],
     ]
@@ -92,7 +92,7 @@ with (BUILD / "verification.lock").open("a") as lock:
                         mutation_code = mutations.returncode
             row = {"seed": int(seed), "exitCode": run.returncode, "traceCheckExitCode": check_code,
                    "log": str(log), "canonicalTrace": str(output / seed / "canonical.jsonl"),
-                   "waveform": str(output / seed / "waveform.fst")}
+                   "waveform": str(output / seed / "waveform.vcd")}
             if victim_profile:
                 row["victimCheckerMutationExitCode"] = mutation_code
             if run.returncode == 0 and check_code == 0:
