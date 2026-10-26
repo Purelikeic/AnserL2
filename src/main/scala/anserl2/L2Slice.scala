@@ -142,7 +142,10 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // Transmit task admission accounting: every task already in the pipe
   // (s2/s3 by declared target, s4/s5 by pending target) plus the tasks
   // already queued reserve a slot in their target queue, so an in-flight
-  // task can never reach a full queue. Reserve two slots for MSHR replay admission.
+  // task can never reach a full queue. Upstream queues reserve two slots for MSHR
+  // replay admission. Downstream TXRSP/TXDAT reserve them for Snoop instead, as
+  // CoupledL2 TXRSP/TXDAT (blockSinkB at full, blockMSHR at full-2): Snoop and
+  // victim replay are their only producers.
   def txQueueCount(target: Int): UInt = target match {
     case TxTarget.CchiRsp => cchiRspQueue.io.count
     case TxTarget.CchiDat => cchiDatQueue.io.count
@@ -195,14 +198,16 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   requestArb.io.fromUpTXRSP := txDemandFull(TxTarget.CchiRsp)
   requestArb.io.fromUpTXDAT := txDemandFull(TxTarget.CchiDat)
   requestArb.io.fromDownTXREQ := txReq.io.block
-  requestArb.io.fromDownTXRSP := txDemandFull(TxTarget.ChiRsp)
-  requestArb.io.fromDownTXDAT := txDemandFull(TxTarget.ChiDat)
+  requestArb.io.fromDownTXRSP := txNearFull(TxTarget.ChiRsp)
+  requestArb.io.fromDownTXDAT := txNearFull(TxTarget.ChiDat)
   requestArb.io.fromDownDCT := txDemandFull(TxTarget.Dct)
   val replayTxBlock = Wire(Vec(TxTarget.width, Bool()))
   replayTxBlock.foreach(_ := false.B)
-  for (target <- Seq(TxTarget.CchiRsp, TxTarget.CchiDat, TxTarget.ChiRsp, TxTarget.ChiDat, TxTarget.Dct)) {
+  for (target <- Seq(TxTarget.CchiRsp, TxTarget.CchiDat, TxTarget.Dct)) {
     replayTxBlock(target) := txNearFull(target)
   }
+  replayTxBlock(TxTarget.ChiRsp) := txDemandFull(TxTarget.ChiRsp)
+  replayTxBlock(TxTarget.ChiDat) := txDemandFull(TxTarget.ChiDat)
   replayTxBlock(TxTarget.ChiReq) := txReq.io.block
   requestArb.io.replayTxBlock := replayTxBlock.asUInt
   requestArb.io.msInfo := mshrCtl.io.msInfo
