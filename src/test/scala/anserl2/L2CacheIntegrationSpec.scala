@@ -475,5 +475,63 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       sawAnotherDownReq shouldBe false  // Should be a hit, not another miss
     }
   }
+
+  it should "handle MMIO request" taggedAs(FocusedTest, SlowTest) in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
+    val c = CompactChiParams()
+    val d = ChiParams()
+    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      // Initialize
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(8.U)
+      dut.io.flush.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      // Scenario 5: MMIO request (non-cacheable)
+      // For simplicity, just verify that MMIO request generates downstream request
+      val mmioAddr = BigInt("80000000", 16)
+      val srcId = 2
+      val txnId = 60
+
+      // 5.1 Send MMIO read request (ReadNoSnp - non-cacheable)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+      dut.io.req.bits.addr.poke(mmioAddr.U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(srcId.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(txnId.U)
+      dut.io.req.bits.excl.poke(false.B)
+      dut.io.req.bits.wayValid.poke(false.B)
+      dut.io.req.bits.traceTag.poke(false.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+
+      // 5.2 Expect downstream MMIO request
+      var sawDownMMIO = false
+      for (_ <- 0 until 50) {
+        if (dut.io.downReq.valid.peek().litToBoolean) {
+          sawDownMMIO = true
+        }
+        dut.clock.step()
+      }
+      sawDownMMIO shouldBe true
+    }
+  }
 }
 
