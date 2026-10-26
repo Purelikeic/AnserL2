@@ -13,6 +13,9 @@ class CHIRXDAT(d: ChiParams) extends Module {
     io.dat.bits.opcode === DownstreamDataOpcode.DataSepResp
   assert(!io.dat.valid || supported,
     "unsupported cacheable downstream DAT opcode")
+  // As CoupledL2 RXDAT: a cacheable DataCheck error is fatal; MSHRCtl still folds it into corrupt.
+  assert(!io.dat.valid || !ChiDataIntegrity.checkError(io.dat.bits.data, io.dat.bits.dataCheck, d.dataCheckBits),
+    "cacheable downstream RXDAT has a DataCheck error")
   io.dat.ready := true.B
   io.data.valid := io.dat.valid && io.dat.ready
   io.data.bits := io.dat.bits
