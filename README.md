@@ -15,7 +15,9 @@ The repository is at an initial RTL development complete milestone. The current 
 - victim capture, WriteBackFull, CopyBackWrData and NDERR victim deallocation;
 - Compact CHI upstream snoops and AMBA CHI downstream snoops;
 - AMBA CHI E.b RetryAck and P-Credit ownership;
-- multi-entry MMIOBridge with namespace routing and downstream arbitration;
+- multi-entry MMIOBridge with namespace routing, downstream arbitration and ordered (`Order=1/2`) ReadNoSnp gated by ReadReceipt;
+- address-table SAM for downstream TgtID (`ChiParams.sam`, default single Home);
+- downstream DAT DataCheck/Poison generation and checking;
 - DRRIP replacement with internal retry-way exclusion;
 - PBOP physical prefetch training and terminal feedback;
 - critical-beat early restart with partial/full replay and shared response DBID lifetime;
@@ -29,7 +31,7 @@ The following capabilities remain outside the current implementation scope:
 - Atomic/AMO transactions;
 - WriteUnique and upstream exclusive requests;
 - Tag ECC and full data ECC acceptance;
-- `Order` values other than 0 and ReadReceipt;
+- non-zero `Order` on cacheable requests (MMIO accepts 0/1/2), and Link Layer ordering;
 - VBOP and the virtual-address/TLB prefetch path;
 - complete formal protocol signoff or global architectural acceptance;
 - performance qualification against another L2 implementation.
