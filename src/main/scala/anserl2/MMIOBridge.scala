@@ -256,6 +256,10 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
       io.downDat.bits.opcode === DownstreamDataOpcode.DataSepResp,
       "MMIO read received an unexpected downstream data opcode")
   }
+  // As CoupledL2 MMIOBridge: a DataCheck error is fatal; it still folds into DERR below.
+  assert(!io.downDat.fire ||
+    !ChiDataIntegrity.checkError(io.downDat.bits.data, io.downDat.bits.dataCheck, d.dataCheckBits),
+    "MMIO downstream read data has a DataCheck error")
   when (io.downDat.fire) {
     readDatValid := true.B
     readDatReg := io.downDat.bits

@@ -919,6 +919,46 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "return poisoned MMIO read data as DERR and reject a DataCheck error" in {
+    val c = CompactChiParams()
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
+    val downTxn = BigInt(1) << (d.txnIdBits - 1)
+    def read(dut: MMIOBridge, check: BigInt, poison: Int): Unit = {
+      init(dut)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+      dut.io.req.bits.addr.poke(0x1000.U)
+      dut.io.req.bits.size.poke(2.U)
+      dut.io.req.bits.order.poke(0.U)
+      dut.io.req.bits.srcID.poke(3.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.downDat.bits.txnID.poke(downTxn.U)
+      dut.io.downDat.bits.srcID.poke(8.U)
+      dut.io.downDat.bits.tgtID.poke(1.U)
+      dut.io.downDat.bits.data.poke("h5678".U)
+      dut.io.downDat.bits.dataCheck.poke(check.U)
+      dut.io.downDat.bits.poison.poke(poison.U)
+      dut.io.downDat.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.downDat.valid.poke(false.B)
+    }
+    val good = ChiTestIntegrity.oddParity(BigInt("5678", 16))
+    test(new MMIOBridge(c, d, p)) { dut =>
+      read(dut, good, poison = 1)
+      dut.io.upDat.valid.expect(true.B)
+      dut.io.upDat.bits.respErr.expect(ChiRespErr.DERR)
+    }
+    assertThrows[ChiselAssertionError] {
+      test(new MMIOBridge(c, d, p))(dut => read(dut, good ^ 1, poison = 0))
+    }
+  }
+
   it should "reject an unsupported MMIO order encoding" in {
     val c = CompactChiParams()
     val d = ChiParams()
