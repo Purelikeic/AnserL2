@@ -14,9 +14,12 @@ final case class ChiParams(
   datOpcodeBits: Int = 4,
   snpOpcodeBits: Int = 5,
   respErrBits: Int = 2,
-  respBits: Int = 3
+  respBits: Int = 3,
+  // System Address Map for TXREQ TgtID; unmatched addresses use homeNodeId.
+  sam: Seq[SamEntry] = Seq.empty
 ) {
   require(dataBits == 64 || dataBits == 128 || dataBits == 256 || dataBits == 512)
+  Sam.check(sam, addrBits, nodeIdBits)
   val snoopAddrBits: Int = addrBits - 3
   val dataCheckBits: Int = dataBits / 8
   val poisonBits: Int = dataBits / 64

@@ -175,6 +175,33 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "select each MMIO TgtID from the SAM at request acceptance" in {
+    val c = CompactChiParams()
+    val d = ChiParams(sam = Seq(SamEntry(base = 0x2000, mask = 0xfff, nodeId = 13)))
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 2)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      init(dut)
+      dut.io.downReq.ready.poke(true.B)
+      for ((txn, addr, tgt) <- Seq((3, 0x1000, 8), (4, 0x2040, 13))) {
+        dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+        dut.io.req.bits.txnID.poke(txn.U)
+        dut.io.req.bits.addr.poke(addr.U)
+        dut.io.req.bits.size.poke(2.U)
+        dut.io.req.bits.order.poke(0.U)
+        dut.io.req.bits.srcID.poke(2.U)
+        dut.io.req.bits.tgtID.poke(1.U)
+        dut.io.req.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.req.valid.poke(false.B)
+        dut.io.homeNodeId.poke(30.U) // live default changes after acceptance
+        dut.io.downReq.valid.expect(true.B)
+        dut.io.downReq.bits.tgtID.expect(tgt.U)
+        dut.clock.step()
+        dut.io.homeNodeId.poke(8.U)
+      }
+    }
+  }
+
   it should "allocate distinct MMIO IDs to two concurrent read entries" in {
     val c = CompactChiParams()
     val d = ChiParams()

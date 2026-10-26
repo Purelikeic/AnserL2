@@ -43,10 +43,10 @@ class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   io.req.bits := 0.U.asTypeOf(new CHITXREQFlit(d))
   io.req.bits.txnID := task.txnID
   io.req.bits.srcID := io.l2NodeId
-  io.req.bits.tgtID := io.homeNodeId
   io.req.bits.opcode := task.chiOpcode(d.reqOpcodeBits - 1, 0)
   io.req.bits.size := p.lineOffsetBits.U
   io.req.bits.addr := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(p.lineOffsetBits.W))
+  io.req.bits.tgtID := Sam.lookup(d.sam, io.req.bits.addr, io.homeNodeId)
   io.req.bits.memAttr := task.memAttr
   io.req.bits.likelyShared := task.likelyShared
   io.req.bits.expCompAck := task.expCompAck

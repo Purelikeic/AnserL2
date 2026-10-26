@@ -90,4 +90,31 @@ class CHITXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.req.valid.expect(false.B)
     }
   }
+
+  it should "select the TgtID from the SAM by restored address" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
+    // Tag bit 30 is address bit 40 in this geometry (see the encode test above).
+    val d = ChiParams(sam = Seq(SamEntry(base = BigInt(1) << 40, mask = (BigInt(1) << 40) - 1, nodeId = 20)))
+    test(new CHITXREQ(d, p)) { dut =>
+      dut.io.pipeTask.valid.poke(false.B)
+      for (i <- 0 until 5) dut.io.pipeStatusVec(i).valid.poke(false.B)
+      dut.io.sliceId.poke(2.U)
+      dut.io.l2NodeId.poke(6.U)
+      dut.io.homeNodeId.poke(11.U)
+      dut.io.req.ready.poke(true.B)
+      for ((tag, tgt) <- Seq((BigInt(1) << 30, 20), (BigInt(0x12345), 11))) {
+        dut.io.task.valid.poke(true.B)
+        dut.io.task.bits.tag.poke(tag.U)
+        dut.io.task.bits.set.poke(2.U)
+        dut.io.task.bits.chiOpcode.poke(DownstreamOpcode.ReadUnique)
+        dut.io.task.bits.allowRetry.poke(true.B)
+        dut.io.task.bits.pCrdType.poke(0.U)
+        dut.clock.step()
+        dut.io.task.valid.poke(false.B)
+        dut.io.req.valid.expect(true.B)
+        dut.io.req.bits.tgtID.expect(tgt.U)
+        dut.clock.step()
+      }
+    }
+  }
 }

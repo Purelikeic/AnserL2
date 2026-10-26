@@ -68,7 +68,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     assert(io.req.bits.order <= 2.U, "MMIO request Order encoding is unsupported")
     reqReg := io.req.bits
     requestSrc := io.l2NodeId
-    requestTgt := io.homeNodeId
+    requestTgt := Sam.lookup(d.sam, io.req.bits.addr, io.homeNodeId)
     retried := false.B
     retrySrc := 0.U
     retryPCrdType := 0.U
