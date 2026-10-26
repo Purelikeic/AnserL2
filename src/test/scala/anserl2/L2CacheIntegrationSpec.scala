@@ -263,5 +263,113 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       sawDownstream shouldBe true
     }
   }
+
+  it should "handle snoop invalidation" taggedAs(FocusedTest, SlowTest) in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
+    val c = CompactChiParams()
+    val d = ChiParams()
+    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      // Initialize
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.homeNodeId.poke(8.U)
+      dut.io.flush.poke(false.B)
+      dut.io.req.valid.poke(false.B)
+      dut.io.evt.valid.poke(false.B)
+      dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.upRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+      dut.io.upRspIn.valid.poke(false.B)
+      dut.io.upDatIn.valid.poke(false.B)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.downTxDat.ready.poke(true.B)
+      dut.io.downRsp.valid.poke(false.B)
+      dut.io.downDat.valid.poke(false.B)
+      dut.io.downSnp.valid.poke(false.B)
+      dut.io.vaddr.poke(0.U)
+      dut.clock.step(3)
+
+      // Scenario 3: Snoop invalidation
+      val addr = BigInt("3000", 16)
+      val testData = BigInt("CAFE", 16)
+      val srcId = 2
+      val txnId = 200
+
+      // 3.1 Fill cache with data (ReadShared)
+      dut.io.req.valid.poke(true.B)
+      dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      dut.io.req.bits.addr.poke(addr.U)
+      dut.io.req.bits.size.poke(6.U)
+      dut.io.req.bits.srcID.poke(srcId.U)
+      dut.io.req.bits.tgtID.poke(1.U)
+      dut.io.req.bits.txnID.poke(txnId.U)
+      dut.io.req.bits.excl.poke(false.B)
+      dut.io.req.bits.wayValid.poke(false.B)
+      dut.io.req.bits.traceTag.poke(true.B)
+      dut.clock.step()
+      dut.io.req.valid.poke(false.B)
+
+      // Wait for downstream request
+      var downTxn = BigInt(-1)
+      for (_ <- 0 until 30) {
+        if (dut.io.downReq.valid.peek().litToBoolean && downTxn == -1) {
+          downTxn = dut.io.downReq.bits.txnID.peek().litValue
+        }
+        dut.clock.step()
+      }
+      downTxn should not be -1
+
+      // Send downstream CompData
+      dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.downDat.bits.txnID.poke(downTxn.U)
+      dut.io.downDat.bits.dbID.poke(0.U)
+      dut.io.downDat.bits.homeNID.poke(8.U)
+      dut.io.downDat.bits.resp.poke(0.U)
+      dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(testData).U)
+      dut.io.downDat.bits.poison.poke(0.U)
+      dut.io.downDat.bits.dataID.poke(0.U)
+      dut.io.downDat.bits.data.poke(testData.U)
+      dut.clock.step()
+      dut.io.downDat.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.downDat.valid.poke(false.B)
+
+      // Wait for upstream CompData
+      for (_ <- 0 until 50) dut.clock.step()
+
+      // 3.2 Send snoop invalidate from downstream
+      val snoopTxnId = 300
+      dut.io.downSnp.valid.poke(true.B)
+      dut.io.downSnp.bits.opcode.poke(DownstreamSnoopOpcode.SnpCleanInvalid)
+      dut.io.downSnp.bits.addr.poke((addr & ~63L).U)
+      dut.io.downSnp.bits.txnID.poke(snoopTxnId.U)
+      dut.io.downSnp.bits.srcID.poke(8.U)
+      dut.io.downSnp.bits.fwdNID.poke(0.U)
+      dut.io.downSnp.bits.fwdTxnID.poke(0.U)
+      dut.io.downSnp.bits.retToSrc.poke(false.B)
+      dut.io.downSnp.bits.ns.poke(false.B)
+      dut.io.downSnp.bits.traceTag.poke(false.B)
+      dut.clock.step()
+      dut.io.downSnp.valid.poke(false.B)
+
+      // 3.3 Expect snoop response (SnpResp)
+      var sawSnoopResp = false
+      for (_ <- 0 until 100) {
+        if (dut.io.downTxRsp.valid.peek().litToBoolean) {
+          val txn = dut.io.downTxRsp.bits.txnID.peek().litValue
+          if (txn == snoopTxnId) {
+            sawSnoopResp = true
+          }
+        }
+        dut.clock.step()
+      }
+      sawSnoopResp shouldBe true
+
+      // Wait for snoop processing to complete
+      for (_ <- 0 until 50) dut.clock.step()
+    }
+  }
 }
 
