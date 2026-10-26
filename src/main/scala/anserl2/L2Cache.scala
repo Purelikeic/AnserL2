@@ -223,8 +223,9 @@ class L2Cache(
   val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), sliceCount + 1))
   val upSnpArb = Module(new StableArbiter(new CCHISNPFlit(c), sliceCount))
   val downReqArb = Module(new RoundRobinArbiter(new CHITXREQFlit(d), sliceCount + 1))
-  val downRspArb = Module(new StableArbiter(new CHIRSPFlit(d), sliceCount))
-  val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), sliceCount + 1))
+  // Downstream TXRSP/TXDAT rotate like CoupledL2 fastArb; a stalled flit stays selected.
+  val downRspArb = Module(new RoundRobinArbiter(new CHIRSPFlit(d), sliceCount))
+  val downDatArb = Module(new RoundRobinArbiter(new CHITXDATFlit(d), sliceCount + 1))
 
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     upRspArb.io.in(i).valid := slice.io.upRsp.valid
