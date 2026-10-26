@@ -34,11 +34,11 @@ unit:
 
 # Fast unit tests: exclude slow Treadle-based suites. Daily development.
 unit-fast:
-	$(MILL) anserL2.test -- -l SlowTest
+	$(MILL) anserL2.test -l SlowTest
 
 # Focused unit tests: PBOP and top-level validation (13 suites / 163 tests). Commit gate.
 unit-focused:
-	$(MILL) anserL2.test -- -n FocusedTest
+	$(MILL) anserL2.test -n FocusedTest
 
 # Mill unit regression only. Compact CHI node integration is a separate target.
 test:
