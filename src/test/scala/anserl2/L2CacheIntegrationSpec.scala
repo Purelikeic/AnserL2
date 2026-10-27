@@ -1232,6 +1232,88 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "arbitrate all four Slices and MMIO on shared channels without losing or mixing flits" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (dut, t) =>
+      val addrs = (0 until 4).map(s => BigInt(0x2000 + 0x40 * s)) // Slice s, set 0
+      val words = addrs.indices.map(s => Seq(BigInt(0x5000 + s), (BigInt(1) << 200) + s))
+      val mmio = BigInt("80000000", 16)
+      val mmioTxn = (BigInt(1) << (ChiParams().txnIdBits - 1)) | 0
+
+      // TXREQ: four Slices and MMIO all wait behind a stalled downReq.
+      dut.io.downReq.ready.poke(false.B)
+      addrs.indices.foreach(s => t.issue(addrs(s), 1 + s, CompactChiOpcode.Req.ReadOnce))
+      t.issue(mmio, 5, CompactChiOpcode.Req.ReadNoSnp)
+      for (_ <- 0 until 8) t.tick()
+      dut.io.downReq.valid.expect(true.B)
+      t.downReqs shouldBe empty
+      dut.io.downReq.ready.poke(true.B)
+      t.until("five downstream requests")(t.downReqs.size == 5)
+      for (_ <- 0 until 8) t.tick()
+      t.downReqs.size shouldBe 5
+      val reads = addrs.map(a => t.downReqs.find(_.addr == a).get)
+      reads.map(_.op).distinct shouldBe Seq(DownstreamOpcode.ReadNotSharedDirty.litValue)
+      reads.map(r => downSlice(r.txn)) shouldBe (0 until 4)
+      reads.map(_.txn).distinct.size shouldBe 4
+      t.downReqs.find(_.addr == mmio).get shouldBe
+        DReq(DownstreamOpcode.ReadNoSnp.litValue, mmio, mmioTxn, 1, home, 0, false)
+
+      // Upstream DAT and downstream TXRSP: four refills (UD) finish while both are stalled.
+      dut.io.upDat.ready.poke(false.B)
+      dut.io.downTxRsp.ready.poke(false.B)
+      for (s <- addrs.indices.reverse)
+        t.downData(reads(s).txn, DownstreamDataOpcode.CompData, words(s), resp = 6, dbid = 80 + s)
+      for (_ <- 0 until 8) t.tick()
+      dut.io.upDat.valid.expect(true.B)
+      dut.io.downTxRsp.valid.expect(true.B)
+      t.upDats shouldBe empty
+      t.downRsps shouldBe empty
+      dut.io.downTxRsp.ready.poke(true.B)
+      dut.io.upDat.ready.poke(true.B)
+      addrs.indices.foreach(s => t.readDone(1 + s, words(s)))
+      t.until("four refill CompAcks")(t.downRsps.size == 4)
+      t.downRsps.map(_.txn).sorted shouldBe (80 until 84).map(BigInt(_))
+      t.downRsps.foreach(r => r shouldBe DRsp(DownstreamResponseOpcode.CompAck.litValue, r.txn, home, 0, 0))
+      t.downData(mmioTxn, DownstreamDataOpcode.CompData, Seq(BigInt(0x9a), BigInt(0x9b)), resp = 0, dbid = 0)
+      t.readDone(5, Seq(BigInt(0x9a), BigInt(0x9b)))
+      t.idle()
+
+      // TXDAT: SnpUnique on all four UD lines while downTxDat is stalled.
+      dut.io.downTxDat.ready.poke(false.B)
+      for (s <- addrs.indices) {
+        val b = dut.io.downSnp.bits
+        b.opcode.poke(DownstreamSnoopOpcode.SnpUnique)
+        b.addr.poke((addrs(s) >> 3).U)
+        b.txnID.poke((320 + s).U)
+        b.srcID.poke(home.U)
+        b.fwdNID.poke(0.U)
+        b.fwdTxnID.poke(0.U)
+        b.retToSrc.poke(false.B)
+        b.ns.poke(false.B)
+        b.traceTag.poke(false.B)
+        dut.io.downSnp.valid.poke(true.B)
+        t.until(s"Snoop $s ready")(dut.io.downSnp.ready.peek().litToBoolean)
+        t.tick()
+        dut.io.downSnp.valid.poke(false.B)
+      }
+      for (_ <- 0 until 8) t.tick()
+      dut.io.downTxDat.valid.expect(true.B)
+      t.downDats shouldBe empty
+      dut.io.downTxDat.ready.poke(true.B)
+      t.until("four SnpRespData")(t.downDats.size == 8)
+      for (s <- addrs.indices) {
+        val beats = t.downDats.filter(_.txn == 320 + s)
+        beats.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.SnpRespData.litValue)
+        beats.map(_.tgt).distinct shouldBe Seq(BigInt(home))
+        beats.map(_.resp).distinct shouldBe Seq(BigInt(4)) // I_PD
+        beats.map(_.id).sorted shouldBe Seq(0, 2)
+        beats.sortBy(_.id).map(_.data) shouldBe words(s)
+      }
+      t.idle()
+      t.downRsps.size shouldBe 4
+      t.upSnps shouldBe 0
+    }
+  }
+
   // T4A_TESTS
 }
 
