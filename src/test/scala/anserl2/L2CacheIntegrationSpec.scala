@@ -1105,6 +1105,65 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "evict clean victims with WriteEvictOrEvict via Comp+CompAck or CompDBIDResp+data" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      val addrs = Seq(0x1040, 0x1240, 0x1440, 0x1640).map(BigInt(_)) // Slice 1, set 0
+      val words = addrs.indices.map(i => Seq(BigInt(0xe10 + i), (BigInt(1) << 230) + i))
+      t.acquire(addrs(0), 1, words(0), resp = 1) // SC
+      t.readDone(1, words(0)); t.idle()
+      // CompData_UC also installs SC (MSHRCtl keeps only the dirty bit), so both are SC.
+      t.acquire(addrs(1), 2, words(1), resp = 1)
+      t.readDone(2, words(1)); t.idle()
+
+      def replace(addr: BigInt, txn: Int, w: Seq[BigInt], victims: Set[BigInt]): DReq = {
+        val before = t.downReqs.size
+        t.issue(addr, txn, CompactChiOpcode.Req.ReadOnce)
+        t.until(s"refill read $txn")(t.downReqs.size > before)
+        t.downData(t.downReqs(before).txn, DownstreamDataOpcode.CompData, w, resp = 1, dbid = 40 + txn)
+        t.until(s"WriteEvictOrEvict $txn")(t.downReqs.drop(before).exists(_.op == DownstreamOpcode.WriteEvictOrEvict.litValue))
+        val weoe = t.downReqs.drop(before).find(_.op == DownstreamOpcode.WriteEvictOrEvict.litValue).get
+        victims should contain (weoe.addr)
+        weoe.expCompAck shouldBe true
+        weoe.tgt shouldBe home
+        downSlice(weoe.txn) shouldBe 1
+        for (_ <- 0 until 4) t.tick()
+        t.upDats.count(_.txn == txn) shouldBe 0
+        weoe
+      }
+
+      // SC victim, Home answers Comp: a victim CompAck to DBID, no data.
+      val first = replace(addrs(2), 3, words(2), Set(addrs(0)))
+      val dataBefore = t.downDats.size
+      t.response(first.txn, DownstreamResponseOpcode.Comp, dbid = 71)
+      t.until("victim CompAck")(t.downRsps.exists(_.txn == 71))
+      t.downRsps.find(_.txn == 71).get shouldBe DRsp(DownstreamResponseOpcode.CompAck.litValue, 71, home, 0, 0)
+      t.readDone(3, words(2)); t.idle()
+      t.downDats.size shouldBe dataBefore
+
+      // SC victim, Home answers CompDBIDResp: clean CopyBackWrData, no CompAck.
+      val second = replace(addrs(3), 4, words(3), Set(addrs(1)))
+      t.response(second.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 72)
+      t.until("victim data")(t.downDats.count(_.txn == 72) == 2)
+      val wb = t.downDats.filter(_.txn == 72)
+      wb.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.CopyBackWrData.litValue)
+      wb.map(_.resp).distinct shouldBe Seq(BigInt(1)) // SC
+      wb.map(_.id) shouldBe Seq(0, 2)
+      wb.map(_.data) shouldBe words(1)
+      t.readDone(4, words(3)); t.idle()
+      t.downRsps.exists(_.txn == 72) shouldBe false
+
+      t.hit(addrs(2), 5, words(2))
+      t.hit(addrs(3), 6, words(3))
+      // The first victim is gone: its read misses and replaces one of the new lines.
+      val third = replace(addrs(0), 7, words(0), Set(addrs(2), addrs(3)))
+      t.downReqs.count(r => r.op == DownstreamOpcode.ReadNotSharedDirty.litValue && r.addr == addrs(0)) shouldBe 2
+      t.response(third.txn, DownstreamResponseOpcode.Comp, dbid = 73)
+      t.readDone(7, words(0))
+      t.idle()
+      t.upSnps shouldBe 0
+    }
+  }
+
   // T4A_TESTS
 }
 
