@@ -533,5 +533,271 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       sawDownMMIO shouldBe true
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Top-level port model for the CMO / victim / Snoop / ordered MMIO scenarios.
+  // sets = 1024 / (4 slices * 2 ways * 64 B) = 2: slice = PA[7:6], set = PA[8],
+  // so addresses 0x200 apart share both Slice and set.
+  private val tp = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
+    mshrCount = 2, wbbReserved = 2)
+  private val home = 8
+  private case class DReq(op: BigInt, addr: BigInt, txn: BigInt, src: BigInt, tgt: BigInt,
+    order: BigInt, expCompAck: Boolean)
+  private case class DDat(op: BigInt, txn: BigInt, tgt: BigInt, id: Int, data: BigInt,
+    resp: BigInt, fwdState: BigInt, dbID: BigInt, homeNID: BigInt)
+  private case class DRsp(op: BigInt, txn: BigInt, tgt: BigInt, resp: BigInt, fwdState: BigInt)
+  private case class UDat(txn: BigInt, tgt: BigInt, id: Int, data: BigInt, respErr: BigInt)
+  private case class URsp(op: BigInt, txn: BigInt, tgt: BigInt, dbID: BigInt, respErr: BigInt)
+
+  /** Downstream TxnID slice field (L2Cache.downstreamEncoded). */
+  private def downSlice(txn: BigInt): Int = ((txn >> tp.mshrBits) & 3).toInt
+
+  private class Top(dut: L2Cache) {
+    val downReqs = scala.collection.mutable.ArrayBuffer.empty[DReq]
+    val downDats = scala.collection.mutable.ArrayBuffer.empty[DDat]
+    val downRsps = scala.collection.mutable.ArrayBuffer.empty[DRsp]
+    val upDats = scala.collection.mutable.ArrayBuffer.empty[UDat]
+    val upRsps = scala.collection.mutable.ArrayBuffer.empty[URsp]
+    var upSnps = 0
+
+    dut.io.l2NodeId.poke(1.U)
+    dut.io.homeNodeId.poke(home.U)
+    dut.io.flush.poke(false.B)
+    dut.io.vaddr.poke(0.U)
+    dut.io.directorySet.poke(0.U)
+    dut.io.directoryWay.poke(0.U)
+    dut.io.req.valid.poke(false.B)
+    dut.io.evt.valid.poke(false.B)
+    dut.io.prefetchTask.valid.poke(false.B)
+    dut.io.upRspIn.valid.poke(false.B)
+    dut.io.upDatIn.valid.poke(false.B)
+    dut.io.downRsp.valid.poke(false.B)
+    dut.io.downDat.valid.poke(false.B)
+    dut.io.downSnp.valid.poke(false.B)
+    dut.io.upRsp.ready.poke(true.B)
+    dut.io.upDat.ready.poke(true.B)
+    dut.io.upSnp.ready.poke(true.B)
+    dut.io.downReq.ready.poke(true.B)
+    dut.io.downTxRsp.ready.poke(true.B)
+    dut.io.downTxDat.ready.poke(true.B)
+
+    private def fire(v: Bool, r: Bool): Boolean = v.peek().litToBoolean && r.peek().litToBoolean
+
+    def tick(): Unit = {
+      val q = dut.io.downReq
+      if (fire(q.valid, q.ready))
+        downReqs += DReq(q.bits.opcode.peek().litValue, q.bits.addr.peek().litValue,
+          q.bits.txnID.peek().litValue, q.bits.srcID.peek().litValue, q.bits.tgtID.peek().litValue,
+          q.bits.order.peek().litValue, q.bits.expCompAck.peek().litToBoolean)
+      val td = dut.io.downTxDat
+      if (fire(td.valid, td.ready)) {
+        td.bits.srcID.expect(1.U)
+        td.bits.poison.expect(0.U)
+        downDats += DDat(td.bits.opcode.peek().litValue, td.bits.txnID.peek().litValue,
+          td.bits.tgtID.peek().litValue, td.bits.dataID.peek().litValue.toInt,
+          td.bits.data.peek().litValue, td.bits.resp.peek().litValue,
+          td.bits.fwdState.peek().litValue, td.bits.dbID.peek().litValue,
+          td.bits.homeNID.peek().litValue)
+      }
+      val tr = dut.io.downTxRsp
+      if (fire(tr.valid, tr.ready)) {
+        tr.bits.srcID.expect(1.U)
+        downRsps += DRsp(tr.bits.opcode.peek().litValue, tr.bits.txnID.peek().litValue,
+          tr.bits.tgtID.peek().litValue, tr.bits.resp.peek().litValue, tr.bits.fwdState.peek().litValue)
+      }
+      val ud = dut.io.upDat
+      if (fire(ud.valid, ud.ready)) {
+        ud.bits.opcode.expect(CompactChiOpcode.Dat.CompData)
+        upDats += UDat(ud.bits.txnID.peek().litValue, ud.bits.tgtID.peek().litValue,
+          ud.bits.dataID.peek().litValue.toInt, ud.bits.data.peek().litValue, ud.bits.respErr.peek().litValue)
+      }
+      val ur = dut.io.upRsp
+      if (fire(ur.valid, ur.ready))
+        upRsps += URsp(ur.bits.opcode.peek().litValue, ur.bits.txnID.peek().litValue,
+          ur.bits.tgtID.peek().litValue, ur.bits.dbID.peek().litValue, ur.bits.respErr.peek().litValue)
+      if (fire(dut.io.upSnp.valid, dut.io.upSnp.ready)) upSnps += 1
+      dut.clock.step()
+    }
+
+    def until(what: String, limit: Int = 300)(cond: => Boolean): Unit = {
+      var cycles = 0
+      while (!cond && cycles < limit) { tick(); cycles += 1 }
+      withClue(s"$what: no progress after $cycles cycles; downReqs=$downReqs downDats=$downDats " +
+        s"downRsps=$downRsps upDats=$upDats upRsps=$upRsps: ") { cond shouldBe true }
+    }
+
+    def idle(): Unit = {
+      until("MSHRs retire")(dut.io.resources.mshrs.peek().litValue == 0)
+      for (_ <- 0 until 4) tick()
+    }
+
+    def issue(addr: BigInt, txn: Int, opcode: UInt, order: Int = 0, size: Int = 6): Unit = {
+      val r = dut.io.req.bits
+      r.opcode.poke(opcode)
+      r.addr.poke(addr.U)
+      r.size.poke(size.U)
+      r.srcID.poke(2.U)
+      r.tgtID.poke(1.U)
+      r.txnID.poke(txn.U)
+      r.order.poke(order.U)
+      r.excl.poke(false.B)
+      r.expCompData.poke((opcode.litValue == CompactChiOpcode.Req.ReadOnce.litValue).B)
+      r.wayValid.poke(false.B)
+      r.traceTag.poke(false.B)
+      dut.io.req.valid.poke(true.B)
+      until(s"req txn $txn ready")(dut.io.req.ready.peek().litToBoolean)
+      tick()
+      dut.io.req.valid.poke(false.B)
+    }
+
+    /** Two downstream DAT beats (DataID 0/2) for downstream TxnID `txn`. */
+    def downData(txn: BigInt, opcode: UInt, words: Seq[BigInt], resp: Int, dbid: Int,
+                 src: Int = home, homeNid: Int = home): Unit = {
+      val b = dut.io.downDat.bits
+      for (beat <- 0 until 2) {
+        b.opcode.poke(opcode)
+        b.txnID.poke(txn.U)
+        b.srcID.poke(src.U)
+        b.tgtID.poke(1.U)
+        b.homeNID.poke(homeNid.U)
+        b.dbID.poke(dbid.U)
+        b.resp.poke(resp.U)
+        b.respErr.poke(0.U)
+        b.traceTag.poke(false.B)
+        b.dataID.poke((beat * 2).U)
+        b.data.poke(words(beat).U)
+        b.dataCheck.poke(ChiTestIntegrity.oddParity(words(beat)).U)
+        b.poison.poke(0.U)
+        dut.io.downDat.valid.poke(true.B)
+        until(s"downDat txn $txn beat $beat ready")(dut.io.downDat.ready.peek().litToBoolean)
+        tick()
+        dut.io.downDat.valid.poke(false.B)
+      }
+    }
+
+    def response(txn: BigInt, opcode: UInt, dbid: Int = 0, src: Int = home): Unit = {
+      val b = dut.io.downRsp.bits
+      b.opcode.poke(opcode)
+      b.txnID.poke(txn.U)
+      b.srcID.poke(src.U)
+      b.tgtID.poke(1.U)
+      b.dbID.poke(dbid.U)
+      b.respErr.poke(0.U)
+      b.resp.poke(0.U)
+      b.pCrdType.poke(0.U)
+      b.cBusy.poke(0.U)
+      b.traceTag.poke(false.B)
+      dut.io.downRsp.valid.poke(true.B)
+      until(s"downRsp txn $txn ready")(dut.io.downRsp.ready.peek().litToBoolean)
+      tick()
+      dut.io.downRsp.valid.poke(false.B)
+    }
+
+    /** ReadOnce miss to `addr`: ReadNotSharedDirty, CompData, then the refill CompAck.
+      * resp 1 = SC, 2 = UC, 6 = UD_PD. Returns the downstream read. */
+    def acquire(addr: BigInt, txn: Int, words: Seq[BigInt], resp: Int,
+                homeNid: Int = home): DReq = {
+      val before = downReqs.size
+      issue(addr, txn, CompactChiOpcode.Req.ReadOnce)
+      until(s"ReadNotSharedDirty for txn $txn")(downReqs.size > before)
+      val read = downReqs(before)
+      read.op shouldBe DownstreamOpcode.ReadNotSharedDirty.litValue
+      read.addr shouldBe addr
+      downSlice(read.txn) shouldBe ((addr >> 6) & 3).toInt
+      downData(read.txn, DownstreamDataOpcode.CompData, words, resp, dbid = 40 + txn, homeNid = homeNid)
+      until(s"refill CompAck for txn $txn")(downRsps.exists(r =>
+        r.op == DownstreamResponseOpcode.CompAck.litValue && r.txn == 40 + txn))
+      read
+    }
+
+    def readDone(txn: Int, words: Seq[BigInt]): Unit = {
+      until(s"upstream CompData txn $txn")(upDats.count(_.txn == txn) == 2)
+      val beats = upDats.filter(_.txn == txn)
+      beats.map(_.id).toSeq shouldBe Seq(0, 1)
+      beats.map(_.data).toSeq shouldBe words
+      beats.foreach(_.tgt shouldBe 2)
+    }
+
+    /** ReadOnce hit: data returns without any new downstream request. */
+    def hit(addr: BigInt, txn: Int, words: Seq[BigInt]): Unit = {
+      val before = downReqs.size
+      issue(addr, txn, CompactChiOpcode.Req.ReadOnce)
+      readDone(txn, words)
+      idle()
+      downReqs.size shouldBe before
+    }
+  }
+
+  private def runTop(d: ChiParams = ChiParams())(body: (L2Cache, Top) => Unit): Unit =
+    test(new L2Cache(CompactChiParams(), d, tp)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      val t = new Top(dut)
+      for (_ <- 0 until 3) t.tick()
+      body(dut, t)
+    }
+
+  it should "clean a dirty line with CleanShared, then drop it with CleanInvalid" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      val addr = BigInt(0x1040) // Slice 1
+      val words = Seq(BigInt(0xabcdef), (BigInt(1) << 248) + 0x12345)
+      t.acquire(addr, 1, words, resp = 6)
+      t.readDone(1, words)
+      t.idle()
+
+      // CleanShared on UD: WriteCleanFull + CopyBackWrData, then downstream CleanShared.
+      t.issue(addr, 3, CompactChiOpcode.Req.CleanShared)
+      t.until("WriteCleanFull")(t.downReqs.exists(_.op == DownstreamOpcode.WriteCleanFull.litValue))
+      val wcf = t.downReqs.find(_.op == DownstreamOpcode.WriteCleanFull.litValue).get
+      wcf.addr shouldBe addr
+      wcf.tgt shouldBe home
+      downSlice(wcf.txn) shouldBe 1
+      for (_ <- 0 until 4) t.tick()
+      t.downDats shouldBe empty // no data before CompDBIDResp
+      t.upRsps shouldBe empty
+      t.response(wcf.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 81)
+      t.until("WriteCleanFull data")(t.downDats.count(_.txn == 81) == 2)
+      val wb = t.downDats.filter(_.txn == 81)
+      wb.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.CopyBackWrData.litValue)
+      wb.map(_.id) shouldBe Seq(0, 2)
+      wb.map(_.data) shouldBe words
+      wb.map(_.resp).distinct shouldBe Seq(BigInt(6)) // UD_PD
+      wb.map(_.tgt).distinct shouldBe Seq(BigInt(home))
+      t.until("downstream CleanShared")(t.downReqs.exists(_.op == DownstreamOpcode.CleanShared.litValue))
+      val cs = t.downReqs.find(_.op == DownstreamOpcode.CleanShared.litValue).get
+      cs.addr shouldBe addr
+      t.upRsps shouldBe empty // CompCMO waits for the downstream Comp
+      t.response(cs.txn, DownstreamResponseOpcode.Comp)
+      t.until("CompCMO for CleanShared")(t.upRsps.exists(_.txn == 3))
+      t.upRsps.last shouldBe URsp(CompactChiOpcode.Rsp.CompCMO.litValue, 3, 2, t.upRsps.last.dbID, 0)
+      t.idle()
+      t.hit(addr, 4, words) // CleanShared keeps the (now clean) line
+
+      // CleanInvalid on a clean line: Evict without data or victim CompAck, then CleanInvalid.
+      val dataBefore = t.downDats.size
+      val reqBefore = t.downReqs.size
+      t.issue(addr, 5, CompactChiOpcode.Req.CleanInvalid)
+      t.until("Evict")(t.downReqs.drop(reqBefore).exists(_.op == DownstreamOpcode.Evict.litValue))
+      val evict = t.downReqs.drop(reqBefore).find(_.op == DownstreamOpcode.Evict.litValue).get
+      evict.addr shouldBe addr
+      evict.expCompAck shouldBe false
+      t.response(evict.txn, DownstreamResponseOpcode.Comp, dbid = 82)
+      t.until("downstream CleanInvalid")(t.downReqs.drop(reqBefore).exists(_.op == DownstreamOpcode.CleanInvalid.litValue))
+      val ci = t.downReqs.drop(reqBefore).find(_.op == DownstreamOpcode.CleanInvalid.litValue).get
+      ci.addr shouldBe addr
+      t.response(ci.txn, DownstreamResponseOpcode.Comp)
+      t.until("CompCMO for CleanInvalid")(t.upRsps.exists(_.txn == 5))
+      t.upRsps.last.op shouldBe CompactChiOpcode.Rsp.CompCMO.litValue
+      t.upRsps.last.tgt shouldBe 2
+      t.idle()
+      t.downDats.size shouldBe dataBefore
+      t.downRsps.exists(_.txn == 82) shouldBe false
+
+      // Invalidation shows up as a real miss.
+      t.acquire(addr, 6, words, resp = 1)
+      t.readDone(6, words)
+      t.upSnps shouldBe 0
+    }
+  }
+
+  // T4A_TESTS
 }
 
