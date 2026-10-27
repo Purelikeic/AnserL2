@@ -232,6 +232,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   io.downTxDat.bits.opcode := DownstreamDataOpcode.NonCopyBackWrData
   io.downTxDat.bits.dataID := Mux(sendBeat === 0.U, 0.U, 2.U)
   io.downTxDat.bits.data := writeData(sendBeat)
+  io.downTxDat.bits.dataCheck := ChiDataIntegrity.oddParity(writeData(sendBeat), d.dataCheckBits)
   io.downTxDat.bits.byteEnable := writeByteEn(sendBeat)
   io.downTxDat.bits.ccID := reqReg.addr(5, 4)
   io.downTxDat.bits.traceTag := writeTraceTag

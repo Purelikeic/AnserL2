@@ -444,6 +444,8 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
           dut.io.downTxDat.bits.ccID.expect(2.U)
           dut.io.downTxDat.bits.data.expect(123.U)
           dut.io.downTxDat.bits.byteEnable.expect(15.U)
+          dut.io.downTxDat.bits.dataCheck.expect(ChiTestIntegrity.oddParity(123, d.dataBits).U)
+          dut.io.downTxDat.bits.poison.expect(0.U)
           dut.io.downTxDat.bits.traceTag.expect(true.B)
           dut.clock.step()
         }
@@ -777,9 +779,13 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       // two beats downstream
       dut.io.downTxDat.valid.expect(true.B)
       dut.io.downTxDat.bits.data.expect("h1111".U)
+      dut.io.downTxDat.bits.dataCheck.expect(ChiTestIntegrity.oddParity(BigInt("1111", 16), d.dataBits).U)
+      dut.io.downTxDat.bits.poison.expect(0.U)
       dut.clock.step()
       dut.io.downTxDat.valid.expect(true.B)
       dut.io.downTxDat.bits.data.expect("h2222".U)
+      dut.io.downTxDat.bits.dataCheck.expect(ChiTestIntegrity.oddParity(BigInt("2222", 16), d.dataBits).U)
+      dut.io.downTxDat.bits.poison.expect(0.U)
       dut.clock.step()
       // split variant: wait for the Comp and forward its error
       dut.io.downRsp.valid.poke(true.B)
