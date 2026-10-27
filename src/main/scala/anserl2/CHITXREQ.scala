@@ -47,7 +47,10 @@ class CHITXREQ(d: ChiParams, p: CacheParams) extends Module {
   io.req.bits.size := p.lineOffsetBits.U
   io.req.bits.addr := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(p.lineOffsetBits.W))
   io.req.bits.tgtID := Sam.lookup(d.sam, io.req.bits.addr, io.homeNodeId)
-  io.req.bits.memAttr := task.memAttr
+  io.req.bits.memAttr.allocate := task.memAttr(3)
+  io.req.bits.memAttr.cacheable := task.memAttr(2)
+  io.req.bits.memAttr.device := task.memAttr(1)
+  io.req.bits.memAttr.ewa := task.memAttr(0)
   io.req.bits.likelyShared := task.likelyShared
   io.req.bits.expCompAck := task.expCompAck
   io.req.bits.allowRetry := task.allowRetry

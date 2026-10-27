@@ -5,7 +5,7 @@ import chisel3.util._
 
 class RoutedCredit(d: ChiParams, ownerBits: Int) extends Bundle {
   val owner = UInt(ownerBits.W)
-  val pCrdGrant = new CHIDownstreamResp(d)
+  val pCrdGrant = new chi.CHIRSP(d)
 }
 
 /** Associative retry/credit ownership. An unmatched early pCrdGrant must not
@@ -20,8 +20,8 @@ class RetryOwnerCtl(d: ChiParams, p: CacheParams, mmioEntries: Int = 1) extends 
   private val ownerBits = math.max(1, log2Ceil(entries))
   require(d.txnIdBits > ownerBits, "downstream TxnID must separate Cacheable and MMIO owners")
   val io = IO(new Bundle {
-    val retry = Input(Valid(new CHIDownstreamResp(d)))
-    val pCrdGrant = Flipped(Decoupled(new CHIDownstreamResp(d)))
+    val retry = Input(Valid(new chi.CHIRSP(d)))
+    val pCrdGrant = Flipped(Decoupled(new chi.CHIRSP(d)))
     val routed = Decoupled(new RoutedCredit(d, ownerBits))
     val ownerCount = Output(UInt(Widths.index(entries + 1).W))
     val creditCount = Output(UInt(Widths.index(entries + 1).W))
@@ -30,7 +30,7 @@ class RetryOwnerCtl(d: ChiParams, p: CacheParams, mmioEntries: Int = 1) extends 
   val source = RegInit(VecInit(Seq.fill(entries)(0.U(d.nodeIdBits.W))))
   val kind = RegInit(VecInit(Seq.fill(entries)(0.U(4.W))))
   val creditValid = RegInit(VecInit(Seq.fill(entries)(false.B)))
-  val credits = Reg(Vec(entries, new CHIDownstreamResp(d)))
+  val credits = Reg(Vec(entries, new chi.CHIRSP(d)))
   io.ownerCount := PopCount(valid)
   io.creditCount := PopCount(creditValid)
   val ownerMatches = (0 until entries).map(g => VecInit((0 until entries).map(i =>

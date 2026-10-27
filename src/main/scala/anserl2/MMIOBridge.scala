@@ -16,10 +16,10 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
     val upRsp = Decoupled(new CCHITXRSPFlit(c))
     val upDat = Decoupled(new CCHITXDATFlit(c))
-    val downReq = Decoupled(new CHITXREQFlit(d))
-    val downRsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
-    val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
-    val downTxDat = Decoupled(new CHITXDATFlit(d))
+    val downReq = Decoupled(new chi.CHIREQ(d))
+    val downRsp = Flipped(Decoupled(new chi.CHIRSP(d)))
+    val downDat = Flipped(Decoupled(new chi.CHIDAT(d)))
+    val downTxDat = Decoupled(new chi.CHIDAT(d))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
     val busy = Output(Bool())
@@ -37,7 +37,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   val retrySrc = RegInit(0.U(d.nodeIdBits.W))
   val retryPCrdType = RegInit(0.U(4.W))
   val readDatValid = RegInit(false.B)
-  val readDatReg = RegInit(0.U.asTypeOf(new CHIDownstreamData(d)))
+  val readDatReg = RegInit(0.U.asTypeOf(new chi.CHIDAT(d)))
   val readCompletion = RegInit(false.B)
   val readCompletionErr = RegInit(0.U(d.respErrBits.W))
   val readReceiptSeen = RegInit(false.B)
@@ -130,7 +130,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   val requestIsWrite = reqReg.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
     reqReg.opcode === CompactChiOpcode.Req.WriteNoSnpFull
   io.downReq.valid := state === sSendReq
-  io.downReq.bits := 0.U.asTypeOf(new CHITXREQFlit(d))
+  io.downReq.bits := 0.U.asTypeOf(new chi.CHIREQ(d))
   io.downReq.bits.txnID := mmioDownTxn
   io.downReq.bits.srcID := requestSrc
   io.downReq.bits.tgtID := requestTgt
@@ -140,10 +140,12 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     DownstreamOpcode.ReadNoSnp)
   io.downReq.bits.size := reqReg.size
   io.downReq.bits.addr := reqReg.addr
-  val mmioMemAttr = Cat(false.B, false.B, true.B, false.B)
   io.downReq.bits.ns := reqReg.ns
   io.downReq.bits.order := reqReg.order
-  io.downReq.bits.memAttr := mmioMemAttr
+  io.downReq.bits.memAttr.allocate := false.B
+  io.downReq.bits.memAttr.cacheable := false.B
+  io.downReq.bits.memAttr.device := true.B
+  io.downReq.bits.memAttr.ewa := false.B
   io.downReq.bits.traceTag := reqReg.traceTag
   // All request fields come from the saved context; only Retry fields change.
   io.downReq.bits.allowRetry := !retried
@@ -225,7 +227,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   }
 
   io.downTxDat.valid := state === sSendWriteData
-  io.downTxDat.bits := 0.U.asTypeOf(new CHITXDATFlit(d))
+  io.downTxDat.bits := 0.U.asTypeOf(new chi.CHIDAT(d))
   io.downTxDat.bits.txnID := writeTxn
   io.downTxDat.bits.srcID := requestSrc
   io.downTxDat.bits.tgtID := writeTgt
@@ -310,10 +312,10 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
     val upRsp = Decoupled(new CCHITXRSPFlit(c))
     val upDat = Decoupled(new CCHITXDATFlit(c))
-    val downReq = Decoupled(new CHITXREQFlit(d))
-    val downRsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
-    val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
-    val downTxDat = Decoupled(new CHITXDATFlit(d))
+    val downReq = Decoupled(new chi.CHIREQ(d))
+    val downRsp = Flipped(Decoupled(new chi.CHIRSP(d)))
+    val downDat = Flipped(Decoupled(new chi.CHIDAT(d)))
+    val downTxDat = Decoupled(new chi.CHIDAT(d))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
     val busy = Output(Bool())
@@ -321,8 +323,8 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   val entries = Seq.tabulate(p.mmioBridgeSize)(i => Module(new MMIOBridgeEntry(c, d, p, p.mmioBits)))
   val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), p.mmioBridgeSize))
   val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), p.mmioBridgeSize))
-  val downReqArb = Module(new RoundRobinArbiter(new CHITXREQFlit(d), p.mmioBridgeSize))
-  val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), p.mmioBridgeSize))
+  val downReqArb = Module(new RoundRobinArbiter(new chi.CHIREQ(d), p.mmioBridgeSize))
+  val downDatArb = Module(new StableArbiter(new chi.CHIDAT(d), p.mmioBridgeSize))
 
   val reqReady = VecInit(entries.map(_.io.req.ready))
   val reqId = PriorityEncoder(reqReady)

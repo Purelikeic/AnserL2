@@ -18,9 +18,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val free = Input(Vec(p.mshrCount, Bool()))
     val msInfo = Output(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
     val chiTXREQTask = Decoupled(new TaskBundle(p))
-    val chiTXRSP = Decoupled(new CHIRSPFlit(d))
-    val chiRXRSP = Input(Valid(new CHIDownstreamResp(d)))
-    val chiRXDAT = Input(Valid(new CHIDownstreamData(d)))
+    val chiTXRSP = Decoupled(new chi.CHIRSP(d))
+    val chiRXRSP = Input(Valid(new chi.CHIRSP(d)))
+    val chiRXDAT = Input(Valid(new chi.CHIDAT(d)))
     val replResp = Input(Valid(new ReplacerResult(p)))
     val mshrTask = Decoupled(new TaskBundle(p))
     val aMergeTask = Input(Valid(new AMergeTask(p)))
@@ -104,14 +104,17 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val compAckQueue = Module(new Queue(new Bundle {
     val owner = UInt(p.mshrBits.W)
     val write = Bool()
-    val flit = new CHIRSPFlit(d)
+    val flit = new chi.CHIRSP(d)
   }, 1, flow = true))
   io.queued := txReqQueue.io.count +& replayQueue.io.count +& snoopQueue.io.count +& compAckQueue.io.count
   io.chiTXREQTask <> txReqQueue.io.deq
   io.mshrTask <> replayQueue.io.deq
   io.cchiSnoopTask <> snoopQueue.io.deq
   io.chiTXRSP.valid := compAckQueue.io.deq.valid
-  io.chiTXRSP.bits := compAckQueue.io.deq.bits.flit
+  io.chiTXRSP.bits := 0.U.asTypeOf(new chi.CHIRSP(d))
+  when (compAckQueue.io.deq.valid) {
+    io.chiTXRSP.bits := compAckQueue.io.deq.bits.flit
+  }
   compAckQueue.io.deq.ready := io.chiTXRSP.ready
 
   val pendingWbf = VecInit((0 until p.mshrCount).map(i => io.wbfInfo.map(w =>
@@ -131,11 +134,40 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val allocPtr = PriorityEncoder(available)
   io.mshrAllocPtr := allocPtr
 
+  def clearCopiedTaskFields(t: TaskBundle): Unit = {
+    t.param := 0.U
+    t.sourceId := 0.U
+    t.bufIdx := 0.U
+    t.needProbeAckData := false.B
+    t.aliasTask := false.B
+    t.useProbeData := false.B
+    t.mshrRetry := false.B
+    t.readProbeDataDown := false.B
+    t.isKeyword := false.B
+    t.needHint := false.B
+    t.dirty := false.B
+    t.metaWen := false.B
+    t.tagWen := false.B
+    t.dsWen := false.B
+    t.replTask := false.B
+    t.cmoTask := false.B
+    t.reqSource := 0.U
+    t.mergeA := false.B
+    t.aMergeTask := 0.U.asTypeOf(new MergeTaskSnapshot(p))
+    t.snpHitRelease := false.B
+    t.snpHitReleaseToInval := false.B
+    t.snpHitReleaseToClean := false.B
+    t.snpHitReleaseWithData := false.B
+    t.snpHitReleaseIdx := 0.U
+    t.snpHitReleaseMeta := 0.U.asTypeOf(new MetaSnapshot(p))
+  }
+
   val allocTask = io.mshrAlloc_s3.bits.task
   val allocDir = io.mshrAlloc_s3.bits.dirResult
   when (io.mshrAlloc_s3.valid && hasAvailable) {
     validReg(allocPtr) := true.B
     taskReg(allocPtr) := allocTask
+    clearCopiedTaskFields(taskReg(allocPtr))
     dirReg(allocPtr) := allocDir
     stateReg(allocPtr) := MSHRState.allocState(allocTask, allocDir, p)
     when (allocTask.denied || allocDir.error) {
@@ -243,6 +275,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (io.aMergeTask.valid) {
     assert(validReg(io.aMergeTask.bits.id), "prefetch merge targets an invalid MSHR")
     taskReg(io.aMergeTask.bits.id) := io.aMergeTask.bits.task
+    clearCopiedTaskFields(taskReg(io.aMergeTask.bits.id))
     // Preserve the original lower request while replacing the upstream demand
     // identity. Retry and CompAck producer metadata remain owned by this entry.
     taskReg(io.aMergeTask.bits.id).traceTag := taskReg(io.aMergeTask.bits.id).traceTag
@@ -390,6 +423,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   compAckQueue.io.enq.bits.flit.resp := 0.U
   compAckQueue.io.enq.bits.flit.fwdState := 0.U
   compAckQueue.io.enq.bits.flit.pCrdType := 0.U
+  compAckQueue.io.enq.bits.flit.qos := 0.U
+  compAckQueue.io.enq.bits.flit.cBusy := 0.U
+  compAckQueue.io.enq.bits.flit.tagOp := 0.U
   compAckQueue.io.enq.bits.flit.traceTag := Mux(isWriteAck,
     victimAckTraceReg(compAckId), readAckTraceReg(compAckId))
   when (io.chiTXRSP.fire) {
@@ -1005,6 +1041,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.sVictimReq := stateReg(i).s_victimreq
     io.msInfo(i).bits.sCmoResp := stateReg(i).s_cmoresp
     io.msInfo(i).bits.sCmoMetaW := stateReg(i).s_cmometaw
+    io.msInfo(i).bits.wGrantFirst := stateReg(i).w_compfirst
+    io.msInfo(i).bits.sRelease := stateReg(i).s_victimreq
+    io.msInfo(i).bits.wReleaseAck := stateReg(i).w_victimresp
+    io.msInfo(i).bits.wRprobeAckLast := Mux(taskReg(i).channel === TaskChannel.Snp,
+      stateReg(i).w_psnoopacklast, stateReg(i).w_rsnoopacklast)
     io.msInfo(i).bits.replaceData := victimPendingReg(i) && victimDataReadyReg(i)
     io.msInfo(i).bits.victimToClean := taskReg(i).opcode === InternalOpcode.CleanShared
   }

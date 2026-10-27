@@ -5,8 +5,8 @@ import chisel3.util._
 
 class CHIRXRSP(d: ChiParams) extends Module {
   val io = IO(new Bundle {
-    val rsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
-    val resp = Output(Valid(new CHIDownstreamResp(d)))
+    val rsp = Flipped(Decoupled(new chi.CHIRSP(d)))
+    val resp = Output(Valid(new chi.CHIRSP(d)))
   })
 
   val supported = io.rsp.bits.opcode === DownstreamResponseOpcode.RespSepData ||

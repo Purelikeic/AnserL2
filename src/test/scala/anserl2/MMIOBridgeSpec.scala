@@ -40,7 +40,10 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         dut.io.downReq.bits.srcID.expect(1.U)
         dut.io.downReq.bits.tgtID.expect(8.U)
         dut.io.downReq.bits.allowRetry.expect(true.B)
-        dut.io.downReq.bits.memAttr.expect(2.U)
+        dut.io.downReq.bits.memAttr.allocate.expect(false.B)
+        dut.io.downReq.bits.memAttr.cacheable.expect(false.B)
+        dut.io.downReq.bits.memAttr.device.expect(true.B)
+        dut.io.downReq.bits.memAttr.ewa.expect(false.B)
         dut.clock.step()
       }
     }
@@ -65,7 +68,10 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.clock.step()
       dut.io.req.valid.poke(false.B)
       dut.io.downReq.bits.order.expect(2.U)
-      dut.io.downReq.bits.memAttr.expect(2.U)
+      dut.io.downReq.bits.memAttr.allocate.expect(false.B)
+      dut.io.downReq.bits.memAttr.cacheable.expect(false.B)
+      dut.io.downReq.bits.memAttr.device.expect(true.B)
+      dut.io.downReq.bits.memAttr.ewa.expect(false.B)
       val downTxn = BigInt(1) << (d.txnIdBits - 1)
       dut.clock.step()
 
@@ -843,7 +849,10 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.downReq.valid.expect(true.B)
       dut.io.downReq.bits.opcode.expect(DownstreamOpcode.WriteNoSnpPtl)
       dut.io.downReq.bits.order.expect(2.U)
-      dut.io.downReq.bits.memAttr.expect(2.U)
+      dut.io.downReq.bits.memAttr.allocate.expect(false.B)
+      dut.io.downReq.bits.memAttr.cacheable.expect(false.B)
+      dut.io.downReq.bits.memAttr.device.expect(true.B)
+      dut.io.downReq.bits.memAttr.ewa.expect(false.B)
       dut.clock.step()
 
       dut.io.downRsp.valid.poke(true.B)

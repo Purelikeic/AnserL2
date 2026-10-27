@@ -2,13 +2,17 @@
 
 AnserL2 is a standalone, non-Diplomacy L2 cache written in Chisel. It presents a Compact CHI interface to the upstream L1D, L1I and PTW agents and drives an AMBA CHI Issue E.b interface downstream.
 
-The implementation is based on the control and replacement structure of CoupledL2, with the upstream boundary rebuilt around Compact CHI. The RTL includes cache storage, directory state, MSHRs, victim/writeback handling, upstream snoops, downstream Retry/P-Credit handling, MMIO forwarding and a physical best-offset prefetcher.
+AnserL2 keeps its existing TaskBundle, L2Param-equivalent CacheParams, MSHR and MainPipe structure. The active downstream path is the copied CoupledL2 CHI stack under `src/main/scala/anserl2/chi`: E.b Message/Opcode definitions, NetworkLayer SAM, LinkLayer flit/credit/sysco control, and TXREQ/TXDAT/TXRSP/RXSNP controllers. The top-level `io.chi` port is the downstream physical CHI link. Storage ECC, DFT and MBIST are off; CHI DataCheck and Poison remain transport fields.
+
 
 ## Current status
 
 The repository is at an initial RTL development complete milestone. The current baseline covers:
 
 - Compact CHI request, event, response, data and snoop transport;
+- CoupledL2 CHI Message/Opcode/NetworkLayer/LinkLayer stack with physical flit, flit-valid, L-Credit and sysco signals;
+- copied CoupledL2 downstream TXREQ/TXDAT/TXRSP/RXSNP control with AnserL2 TaskBundle field mapping;
+- ECC, DFT and MBIST disabled; CHI DataCheck and Poison retained;
 - four cache slices with directory and DataStorage;
 - non-blocking MSHR and refill handling;
 - SC/UC/UD cache state tracking and upstream client tracking;
@@ -54,6 +58,7 @@ src/main/scala/anserl2/
   MMIOBridge.scala            Non-cacheable multi-entry forwarding
   CCHI*.scala                 Compact CHI channel adapters
   CHI*.scala                  Downstream AMBA CHI channel adapters
+  chi/                       Copied CoupledL2 CHI message, link and downstream controllers
   compactchi/                  Reusable Compact CHI port and edge definitions
   prefetch/                    Physical PBOP implementation
   utils/                       Replacement and local helpers

@@ -32,6 +32,9 @@ class CHITXRSP(d: ChiParams, p: CacheParams) extends Module {
   }
 
   val encoded = Wire(new CHIRSPFlit(d))
+  encoded.qos := 0.U
+  encoded.cBusy := 0.U
+  encoded.tagOp := 0.U
   encoded.txnID := taskReg.txnID
   encoded.srcID := io.l2NodeId
   encoded.tgtID := taskReg.srcID

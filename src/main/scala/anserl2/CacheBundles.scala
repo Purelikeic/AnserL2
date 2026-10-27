@@ -75,6 +75,11 @@ class MSHRInfo(p: CacheParams) extends Bundle {
   val sVictimReq = Bool()
   val sCmoResp = Bool()
   val sCmoMetaW = Bool()
+  // CoupledL2 RXSNP observation names retained at the AnserL2 boundary.
+  val wGrantFirst = Bool()
+  val sRelease = Bool()
+  val wReleaseAck = Bool()
+  val wRprobeAckLast = Bool()
   val replaceData = Bool()
   val victimToClean = Bool()
 }

@@ -5,8 +5,8 @@ import chisel3.util._
 
 class CHIRXDAT(d: ChiParams) extends Module {
   val io = IO(new Bundle {
-    val dat = Flipped(Decoupled(new CHIDownstreamData(d)))
-    val data = Output(Valid(new CHIDownstreamData(d)))
+    val dat = Flipped(Decoupled(new chi.CHIDAT(d)))
+    val data = Output(Valid(new chi.CHIDAT(d)))
   })
 
   val supported = io.dat.bits.opcode === DownstreamDataOpcode.CompData ||

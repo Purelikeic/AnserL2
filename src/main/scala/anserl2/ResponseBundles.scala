@@ -27,31 +27,6 @@ class CCHIDataResp(c: CompactChiParams) extends Bundle {
   val resp = UInt(c.respBits.W)
 }
 
-class CHIDownstreamResp(d: ChiParams) extends Bundle {
-  val txnID = UInt(d.txnIdBits.W)
-  val srcID = UInt(d.nodeIdBits.W)
-  val tgtID = UInt(d.nodeIdBits.W)
-  val opcode = UInt(d.rspOpcodeBits.W)
-  val dbID = UInt(d.dbidBits.W)
-  val respErr = UInt(d.respErrBits.W)
-  val resp = UInt(d.respBits.W)
-  val pCrdType = UInt(4.W)
-  val cBusy = UInt(3.W)
-  val traceTag = Bool()
-}
+class CHIDownstreamResp(d: ChiParams) extends chi.CHIRSP(d)
 
-class CHIDownstreamData(d: ChiParams) extends Bundle {
-  val txnID = UInt(d.txnIdBits.W)
-  val srcID = UInt(d.nodeIdBits.W)
-  val tgtID = UInt(d.nodeIdBits.W)
-  val opcode = UInt(d.datOpcodeBits.W)
-  val dbID = UInt(d.dbidBits.W)
-  val homeNID = UInt(d.nodeIdBits.W)
-  val respErr = UInt(d.respErrBits.W)
-  val resp = UInt(d.respBits.W)
-  val dataID = UInt(d.dataIdBits.W)
-  val data = UInt(d.dataBits.W)
-  val traceTag = Bool()
-  val dataCheck = UInt(d.dataCheckBits.W)
-  val poison = UInt(d.poisonBits.W)
-}
+class CHIDownstreamData(d: ChiParams) extends chi.CHIDAT(d)

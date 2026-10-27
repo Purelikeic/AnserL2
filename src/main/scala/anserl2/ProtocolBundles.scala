@@ -52,6 +52,17 @@ object ProtocolWidths {
   val dbId = 12
 }
 
+class MergeTaskSnapshot(p: CacheParams) extends Bundle {
+  val off = UInt(6.W)
+  val alias = UInt(p.aliasWidth.W)
+  val vaddr = UInt(ProtocolWidths.vaddr.W)
+  val isKeyword = Bool()
+  val opcode = UInt(4.W)
+  val param = UInt(3.W)
+  val sourceId = UInt(ProtocolWidths.nodeId.W)
+  val meta = new MetaSnapshot(p)
+}
+
 class TaskBundle(p: CacheParams) extends Bundle {
   val tag = UInt(p.tagBits.W)
   val set = UInt(p.setBits.W)
@@ -126,7 +137,40 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val prefetchMergedDemand = Bool()
   val writeBackFull = Bool()
 
-  def isReq: Bool = channel === TaskChannel.Req
+  // CoupledL2 downstream controller compatibility fields.  The existing
+  // AnserL2 fields above remain authoritative; these fields preserve the
+  // copied RXSNP task shape without introducing a conversion bundle.
+  val param = UInt(3.W)
+  val sourceId = UInt(ProtocolWidths.nodeId.W)
+  val bufIdx = UInt(p.mshrBits.W)
+  val needProbeAckData = Bool()
+  val aliasTask = Bool()
+  val useProbeData = Bool()
+  val mshrRetry = Bool()
+  val readProbeDataDown = Bool()
+  val isKeyword = Bool()
+  val needHint = Bool()
+  val dirty = Bool()
+  val metaWen = Bool()
+  val tagWen = Bool()
+  val dsWen = Bool()
+  val replTask = Bool()
+  val cmoTask = Bool()
+  val reqSource = UInt(ProtocolWidths.nodeId.W)
+  val mergeA = Bool()
+  val aMergeTask = new MergeTaskSnapshot(p)
+  val snpHitRelease = Bool()
+  val snpHitReleaseToInval = Bool()
+  val snpHitReleaseToClean = Bool()
+  val snpHitReleaseWithData = Bool()
+  val snpHitReleaseIdx = UInt(p.mshrBits.W)
+  val snpHitReleaseMeta = new MetaSnapshot(p)
+
+  def toTXREQ: Bool = txTarget(TxTarget.ChiReq)
+  def toTXRSP: Bool = txTarget(TxTarget.ChiRsp)
+  def toTXDAT: Bool = txTarget(TxTarget.ChiDat)
+  def fromSnoop: Bool = channel === TaskChannel.Snp && !mshrTask
+
   def isMshr: Bool = mshrTask
   def hasTarget(bit: Int): Bool = txTarget(bit)
 }

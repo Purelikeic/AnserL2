@@ -15,6 +15,8 @@ final case class ChiParams(
   snpOpcodeBits: Int = 5,
   respErrBits: Int = 2,
   respBits: Int = 3,
+  dataCheck: Option[String] = Some("oddparity"),
+  enablePoison: Boolean = true,
   // System Address Map for TXREQ TgtID; unmatched addresses use homeNodeId.
   sam: Seq[SamEntry] = Seq.empty
 ) {
@@ -119,46 +121,10 @@ class CCHITXRSPFlit(c: CompactChiParams) extends compactchi.CompactChiDownRspFli
 
 class CCHISNPFlit(c: CompactChiParams) extends compactchi.CompactChiSnpFlit(c)
 
-class CHISNPFlit(d: ChiParams) extends Bundle {
-  val txnID = UInt(d.txnIdBits.W)
-  val srcID = UInt(d.nodeIdBits.W)
-  val opcode = UInt(d.snpOpcodeBits.W)
-  val addr = UInt(d.snoopAddrBits.W)
-  val fwdNID = UInt(d.nodeIdBits.W)
-  val fwdTxnID = UInt(d.txnIdBits.W)
-  val retToSrc = Bool()
-  val ns = Bool()
-  val traceTag = Bool()
-}
+class CHISNPFlit(d: ChiParams) extends chi.CHISNP(d)
 
-class CHIRSPFlit(d: ChiParams) extends Bundle {
-  val txnID = UInt(d.txnIdBits.W)
-  val srcID = UInt(d.nodeIdBits.W)
-  val tgtID = UInt(d.nodeIdBits.W)
-  val opcode = UInt(d.rspOpcodeBits.W)
-  val dbID = UInt(d.dbidBits.W)
-  val respErr = UInt(d.respErrBits.W)
-  val resp = UInt(d.respBits.W)
-  val fwdState = UInt(d.respBits.W)
-  val pCrdType = UInt(4.W)
-  val traceTag = Bool()
-}
+class CHIRSPFlit(d: ChiParams) extends chi.CHIRSP(d)
 
-class CHITXREQFlit(d: ChiParams) extends Bundle {
-  val txnID = UInt(d.txnIdBits.W)
-  val srcID = UInt(d.nodeIdBits.W)
-  val tgtID = UInt(d.nodeIdBits.W)
-  val opcode = UInt(d.reqOpcodeBits.W)
-  val size = UInt(3.W)
-  val addr = UInt(d.addrBits.W)
-  val ns = Bool()
-  val order = UInt(2.W)
-  val memAttr = UInt(4.W)
-  val likelyShared = Bool()
-  val expCompAck = Bool()
-  val allowRetry = Bool()
-  val pCrdType = UInt(4.W)
-  val traceTag = Bool()
-}
+class CHITXREQFlit(d: ChiParams) extends chi.CHIREQ(d)
 
 class CCHITXDATFlit(c: CompactChiParams) extends compactchi.CompactChiDownDatFlit(c)

@@ -24,12 +24,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val upSnp = Decoupled(new CCHISNPFlit(c))
     val upRspIn = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
     val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
-    val downReq = Decoupled(new CHITXREQFlit(d))
-    val downRsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
-    val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
-    val downSnp = Flipped(Decoupled(new CHISNPFlit(d)))
-    val downTxRsp = Decoupled(new CHIRSPFlit(d))
-    val downTxDat = Decoupled(new CHITXDATFlit(d))
+    val downReq = Decoupled(new chi.CHIREQ(d))
+    val downRsp = Flipped(Decoupled(new chi.CHIRSP(d)))
+    val downDat = Flipped(Decoupled(new chi.CHIDAT(d)))
+    val downSnp = Flipped(Decoupled(new chi.CHISNP(d)))
+    val downTxRsp = Decoupled(new chi.CHIRSP(d))
+    val downTxDat = Decoupled(new chi.CHIDAT(d))
     val taskToPipe_s2 = Output(Valid(new TaskBundle(p)))
     val dirResp_s3 = Output(Valid(new DirResult(p)))
     val replResp_s3 = Output(Valid(new ReplacerResult(p)))
@@ -62,21 +62,35 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val dataStorage = Module(new DataStorage(p))
   val txRsp = Module(new CCHITXRSP(c, p))
   val txDat = Module(new CCHITXDAT(c, p))
-  val txReq = Module(new CHITXREQ(d, p))
-  val rxRsp = Module(new CHIRXRSP(d))
-  val rxDat = Module(new CHIRXDAT(d))
+  val txReq = Module(new chi.TXREQ(d, p))
   val refillBuffer = Module(new RefillBuffer(p))
   val writeBackBuffer = Module(new WriteBackBuffer(p))
-  val rxSnp = Module(new CHIRXSNP(d, p))
+  val rxSnp = Module(new chi.RXSNP(d, p))
   val txSnp = Module(new CCHITXSNP(c))
   val upRxRsp = Module(new CCHIRXRSP(c))
   val upRxDat = Module(new CCHIRXDAT(c, p))
   val upstreamRespCtl = Module(new UpstreamRespCtl(c, p))
   val writeBackCtl = Module(new WriteBackCtl(c, p))
-  val downTxRsp = Module(new CHITXRSP(d, p))
-  val downTxDat = Module(new CHITXDAT(d, p))
-  val dctTxDat = Module(new CHITXDAT(d, p))
-  val downDatArb = Module(new StableArbiter(new CHITXDATFlit(d), 2))
+  val downTxRsp = Module(new chi.TXRSP(d, p))
+  val downTxDat = Module(new chi.TXDAT(d, p))
+  val dctTxDat = Module(new chi.TXDAT(d, p))
+  val txReqBlock = Wire(new chi.TXBlockBundle)
+  val downTxRspBlock = Wire(new chi.TXRSPBlockBundle)
+  val downTxDatBlock = Wire(new chi.TXDATBlockBundle)
+  val dctTxDatBlock = Wire(new chi.TXDATBlockBundle)
+  val dctTxDatFull = Wire(Bool())
+  txReqBlock := txReq.io.toReqArb
+  downTxRspBlock := downTxRsp.io.toReqArb
+  downTxDatBlock := downTxDat.io.toReqArb
+  dctTxDatBlock := dctTxDat.io.toReqArb
+  dctTxDatFull := dctTxDat.io.block
+  dontTouch(txReqBlock)
+  dontTouch(downTxRspBlock)
+  dontTouch(downTxDatBlock)
+  dontTouch(dctTxDatBlock)
+  dontTouch(dctTxDatFull)
+  dontTouch(dctTxDat.io.block)
+  val downDatArb = Module(new StableArbiter(new chi.CHIDAT(d), 2))
   val taskQueueDepth = math.max(4, p.mshrCount)
   val cchiRspQueue = Module(new Queue(new TaskBundle(p), taskQueueDepth))
   // An empty data queue must not add a cycle. flow bypasses only while empty;
@@ -121,10 +135,10 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     mainPipe.io.statusVecToTX.map(s => s.valid && s.bits.channel === TaskChannel.Snp).reduce(_ || _)
   io.flushDone := flushCtl.io.done
 
-  requestArb.io.snpTask <> rxSnp.io.task
-  rxSnp.io.snp <> io.downSnp
+  rxSnp.io.rxsnp <> io.downSnp
   rxSnp.io.msInfo := mshrCtl.io.msInfo
   rxSnp.io.wbbInfo := writeBackCtl.io.info
+  requestArb.io.snpTask <> rxSnp.io.task
   mshrTaskArb.io.in(0) <> mshrCtl.io.mshrTask
   mshrTaskArb.io.in(1) <> writeBackCtl.io.drainTask
   requestArb.io.mshrTask <> mshrTaskArb.io.out
@@ -278,19 +292,44 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.upRsp <> txRsp.io.rsp
   io.upDat <> txDat.io.dat
 
-  rxRsp.io.rsp <> io.downRsp
-  rxDat.io.dat <> io.downDat
-  mshrCtl.io.chiRXRSP := rxRsp.io.resp
-  mshrCtl.io.chiRXDAT := rxDat.io.data
-  txReq.io.task <> mshrCtl.io.chiTXREQTask
-  txReq.io.pipeTask <> mainPipe.io.chiTXREQTask
+  io.downRsp.ready := true.B
+  io.downDat.ready := true.B
+  assert(!io.downRsp.valid || Seq(
+    DownstreamResponseOpcode.RespSepData, DownstreamResponseOpcode.Comp,
+    DownstreamResponseOpcode.CompDBIDResp, DownstreamResponseOpcode.RetryAck,
+    DownstreamResponseOpcode.PCrdGrant).map(io.downRsp.bits.opcode === _).reduce(_ || _),
+    "unsupported cacheable downstream RSP opcode")
+  assert(!io.downDat.valid || Seq(DownstreamDataOpcode.CompData,
+    DownstreamDataOpcode.DataSepResp).map(io.downDat.bits.opcode === _).reduce(_ || _),
+    "unsupported cacheable downstream DAT opcode")
+  assert(!io.downDat.valid || !ChiDataIntegrity.checkError(
+    io.downDat.bits.data, io.downDat.bits.dataCheck, d.dataCheckBits),
+    "cacheable downstream RXDAT has a DataCheck error")
+  mshrCtl.io.chiRXRSP.valid := io.downRsp.valid
+  mshrCtl.io.chiRXRSP.bits := io.downRsp.bits
+  mshrCtl.io.chiRXDAT.valid := io.downDat.valid
+  mshrCtl.io.chiRXDAT.bits := io.downDat.bits
+  txReq.io.mshrReq <> mshrCtl.io.chiTXREQTask
+  txReq.io.pipeReq <> mainPipe.io.chiTXREQTask
   for (i <- 0 until 2) txReq.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
   for (i <- 0 until 3) txReq.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
+  for (i <- 0 until 2) {
+    downTxRsp.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
+    downTxDat.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
+    dctTxDat.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
+  }
+  for (i <- 0 until 3) {
+    downTxRsp.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
+    downTxDat.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
+    dctTxDat.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
+  }
   txReq.io.sliceId := io.sliceId
   mshrCtl.io.sliceId := io.sliceId
   txReq.io.l2NodeId := io.l2NodeId
   txReq.io.homeNodeId := io.homeNodeId
-  io.downReq <> txReq.io.req
+  io.downReq.valid := txReq.io.out.valid
+  io.downReq.bits := txReq.io.out.bits
+  txReq.io.out.ready := io.downReq.ready
   refillBuffer.io.w := mshrCtl.io.refillWrite
   refillBuffer.io.read := requestArb.io.refillBufRead_s2
   writeBackBuffer.io.read := requestArb.io.writeBackBufRead_s2
@@ -325,17 +364,24 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   upstreamRespCtl.io.compAck.bits := upRxRsp.io.compAck.bits
   upRxRsp.io.compAck.ready := true.B
 
-  downTxRsp.io.task <> chiRspQueue.io.deq
+  downTxRsp.io.pipeRsp <> chiRspQueue.io.deq
   downTxRsp.io.mshrRsp <> mshrCtl.io.chiTXRSP
   downTxRsp.io.l2NodeId := io.l2NodeId
-  io.downTxRsp <> downTxRsp.io.rsp
-  downTxDat.io.task <> chiDatQueue.io.deq
-  downTxDat.io.l2NodeId := io.l2NodeId
-  dctTxDat.io.task <> dctQueue.io.deq
-  dctTxDat.io.l2NodeId := io.l2NodeId
-  downDatArb.io.in(0) <> downTxDat.io.dat
-  downDatArb.io.in(1) <> dctTxDat.io.dat
-  io.downTxDat <> downDatArb.io.out
+  io.downTxRsp.valid := downTxRsp.io.out.valid
+  io.downTxRsp.bits := downTxRsp.io.out.bits
+  downTxRsp.io.out.ready := io.downTxRsp.ready
+  downTxDat.io.in <> chiDatQueue.io.deq
+  dctTxDat.io.in.valid := dctQueue.io.deq.valid
+  dctTxDat.io.in.bits := Mux(dctQueue.io.deq.valid,
+    dctQueue.io.deq.bits, 0.U.asTypeOf(new TaskWithData(p)))
+  dctQueue.io.deq.ready := dctTxDat.io.in.ready
+  downDatArb.io.in(0) <> downTxDat.io.out
+  downDatArb.io.in(1).valid := dctTxDat.io.out.valid
+  downDatArb.io.in(1).bits := dctTxDat.io.out.bits
+  dctTxDat.io.out.ready := downDatArb.io.in(1).ready
+  io.downTxDat.valid := downDatArb.io.out.valid
+  io.downTxDat.bits := downDatArb.io.out.bits
+  downDatArb.io.out.ready := io.downTxDat.ready
 
   io.taskToPipe_s2 := requestArb.io.taskToPipe_s2
   io.dirResp_s3 := directory.io.resp
@@ -360,7 +406,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     refillBuffer.io.resp.valid, writeBackBuffer.io.resp.valid) ++
     mainPipe.io.statusVecToTX.map(_.valid)) +& directory.io.pending
   io.resources.serializers := PopCount(Seq(txRsp.io.rsp.valid, txDat.io.dat.valid,
-    downTxRsp.io.rsp.valid, downTxDat.io.dat.valid, dctTxDat.io.dat.valid))
+    downTxRsp.io.out.valid, downTxDat.io.out.valid, dctTxDat.io.out.valid))
   io.resources.controllers := PopCount(Seq(flushCtl.io.busy, upstreamRespCtl.io.held,
     reqBuffer.io.held, rxreq.io.held, reqEntranceArb.io.held, mshrTaskArb.io.held, downDatArb.io.held))
 }

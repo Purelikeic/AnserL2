@@ -42,12 +42,15 @@ class L2Cache(
     val upRspIn = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
     val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
 
-    val downReq = Decoupled(new CHITXREQFlit(d))
-    val downRsp = Flipped(Decoupled(new CHIDownstreamResp(d)))
-    val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
-    val downSnp = Flipped(Decoupled(new CHISNPFlit(d)))
-    val downTxRsp = Decoupled(new CHIRSPFlit(d))
-    val downTxDat = Decoupled(new CHITXDATFlit(d))
+    // Downstream compatibility views are fed from the same pre-link decoupled
+    // streams; the active external boundary is `chi` below.
+    val downReq = Decoupled(new anserl2.chi.CHIREQ(d))
+    val downRsp = Flipped(Decoupled(new anserl2.chi.CHIRSP(d)))
+    val downDat = Flipped(Decoupled(new anserl2.chi.CHIDAT(d)))
+    val downSnp = Flipped(Decoupled(new anserl2.chi.CHISNP(d)))
+    val downTxRsp = Decoupled(new anserl2.chi.CHIRSP(d))
+    val downTxDat = Decoupled(new anserl2.chi.CHIDAT(d))
+    val chi = new anserl2.chi.PortIO(d)
 
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
@@ -222,10 +225,14 @@ class L2Cache(
   val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), sliceCount + 1))
   val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), sliceCount + 1))
   val upSnpArb = Module(new StableArbiter(new CCHISNPFlit(c), sliceCount))
-  val downReqArb = Module(new RoundRobinArbiter(new CHITXREQFlit(d), sliceCount + 1))
+  val downReqArb = Module(new RoundRobinArbiter(new chi.CHIREQ(d), sliceCount + 1))
   // Downstream TXRSP/TXDAT rotate like CoupledL2 fastArb; a stalled flit stays selected.
-  val downRspArb = Module(new RoundRobinArbiter(new CHIRSPFlit(d), sliceCount))
-  val downDatArb = Module(new RoundRobinArbiter(new CHITXDATFlit(d), sliceCount + 1))
+  val downRspArb = Module(new RoundRobinArbiter(new chi.CHIRSP(d), sliceCount))
+  val downDatArb = Module(new RoundRobinArbiter(new chi.CHIDAT(d), sliceCount + 1))
+  val linkMonitor = Module(new anserl2.chi.LinkMonitor(d, txSourceReady = false, enableL2Flush = true))
+  linkMonitor.io.nodeID := io.l2NodeId
+  linkMonitor.io.exitco := io.flush
+  io.chi <> linkMonitor.io.out
 
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     upRspArb.io.in(i).valid := slice.io.upRsp.valid
@@ -260,9 +267,26 @@ class L2Cache(
   io.upRsp <> upRspArb.io.out
   io.upDat <> upDatArb.io.out
   io.upSnp <> upSnpArb.io.out
-  io.downReq <> downReqArb.io.out
-  io.downTxRsp <> downRspArb.io.out
-  io.downTxDat <> downDatArb.io.out
+  linkMonitor.io.in.tx.req.valid := downReqArb.io.out.valid
+  linkMonitor.io.in.tx.req.bits := downReqArb.io.out.bits
+  downReqArb.io.out.ready := linkMonitor.io.in.tx.req.ready || io.downReq.ready
+  linkMonitor.io.in.tx.rsp.valid := downRspArb.io.out.valid
+  linkMonitor.io.in.tx.rsp.bits := downRspArb.io.out.bits
+  downRspArb.io.out.ready := linkMonitor.io.in.tx.rsp.ready || io.downTxRsp.ready
+  linkMonitor.io.in.tx.dat.valid := downDatArb.io.out.valid
+  linkMonitor.io.in.tx.dat.bits := downDatArb.io.out.bits
+  downDatArb.io.out.ready := linkMonitor.io.in.tx.dat.ready || io.downTxDat.ready
+  // Legacy decoupled views observe the same pre-link flits. They do not
+  // participate in the active handshake; the CHI link owns backpressure.
+  io.downReq.valid := downReqArb.io.out.valid
+  io.downReq.bits := downReqArb.io.out.bits
+  io.downTxRsp.valid := downRspArb.io.out.valid
+  io.downTxRsp.bits := downRspArb.io.out.bits
+  io.downTxDat.valid := downDatArb.io.out.valid
+  io.downTxDat.bits := downDatArb.io.out.bits
+  // The three decoupled views are retained as a direct test/harness view of
+  // the same CHI flits; the physical `chi` link remains the active boundary.
+
 
   val upRspSlice = CompactChiIdLayout.slice(io.upRspIn.bits.txnID, upstreamLocalBits, sliceBits)
   val upDatSlice = CompactChiIdLayout.slice(io.upDatIn.bits.txnID, upstreamLocalBits, sliceBits)
@@ -291,59 +315,89 @@ class L2Cache(
     Mux(upstreamDatMmioValid, mmio.io.upDatIn.ready,
       Mux1H(UIntToOH(upDatSlice, sliceCount), slices.map(_.io.upDatIn.ready))), true.B)
 
-  val downRspSlice = CompactChiIdLayout.slice(io.downRsp.bits.txnID, downstreamLocalBits, sliceBits)
-  val downDatSlice = CompactChiIdLayout.slice(io.downDat.bits.txnID, downstreamLocalBits, sliceBits)
+  val downRspLink = linkMonitor.io.in.rx.rsp
+  val downDatLink = linkMonitor.io.in.rx.dat
+  val downSnpLink = linkMonitor.io.in.rx.snp
+  val downRsp = Wire(Decoupled(new chi.CHIRSP(d)))
+  val downDat = Wire(Decoupled(new chi.CHIDAT(d)))
+  val downSnp = Wire(Decoupled(new chi.CHISNP(d)))
+  val legacyRsp = io.downRsp.valid
+  val legacyDat = io.downDat.valid
+  val legacySnp = io.downSnp.valid
+  downRsp.valid := Mux(legacyRsp, io.downRsp.valid, downRspLink.valid)
+  downRsp.bits := Mux(legacyRsp, io.downRsp.bits, downRspLink.bits)
+  downDat.valid := Mux(legacyDat, io.downDat.valid, downDatLink.valid)
+  downDat.bits := Mux(legacyDat, io.downDat.bits, downDatLink.bits)
+  downSnp.valid := Mux(legacySnp, io.downSnp.valid, downSnpLink.valid)
+  downSnp.bits := Mux(legacySnp, io.downSnp.bits, downSnpLink.bits)
+  val downRspSlice = CompactChiIdLayout.slice(downRsp.bits.txnID, downstreamLocalBits, sliceBits)
+  val downDatSlice = CompactChiIdLayout.slice(downDat.bits.txnID, downstreamLocalBits, sliceBits)
   val downstreamRspCacheValid = CompactChiIdLayout.cacheableValid(
-    io.downRsp.bits.txnID, d.txnIdBits, downstreamLocalBits, sliceBits)
+    downRsp.bits.txnID, d.txnIdBits, downstreamLocalBits, sliceBits)
   val downstreamDatCacheValid = CompactChiIdLayout.cacheableValid(
-    io.downDat.bits.txnID, d.txnIdBits, downstreamLocalBits, sliceBits)
-  val downstreamRspMmioValid = CompactChiIdLayout.mmioValid(io.downRsp.bits.txnID, d.txnIdBits, mmioLocalBits)
-  val downstreamDatMmioValid = CompactChiIdLayout.mmioValid(io.downDat.bits.txnID, d.txnIdBits, mmioLocalBits)
-  val isPCrdGrant = io.downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
+    downDat.bits.txnID, d.txnIdBits, downstreamLocalBits, sliceBits)
+  val downstreamRspMmioValid = CompactChiIdLayout.mmioValid(downRsp.bits.txnID, d.txnIdBits, mmioLocalBits)
+  val downstreamDatMmioValid = CompactChiIdLayout.mmioValid(downDat.bits.txnID, d.txnIdBits, mmioLocalBits)
+  val isPCrdGrant = downRsp.bits.opcode === DownstreamResponseOpcode.PCrdGrant
   val downstreamRspRouteValid = isPCrdGrant || downstreamRspCacheValid || downstreamRspMmioValid
   val downstreamDatRouteValid = downstreamDatCacheValid || downstreamDatMmioValid
-  assert(!io.downRsp.valid || downstreamRspRouteValid,
+  assert(!downRsp.valid || downstreamRspRouteValid,
     "downstream RSP TxnID has an illegal namespace/prefix")
-  assert(!io.downDat.valid || downstreamDatRouteValid,
+  assert(!downDat.valid || downstreamDatRouteValid,
     "downstream DAT TxnID has an illegal namespace/prefix")
   val downRspMMIO = downstreamRspMmioValid
   val downDatMMIO = downstreamDatMmioValid
   val credits = Module(new RetryOwnerCtl(d, p, p.mmioBridgeSize))
-  credits.io.retry.valid := io.downRsp.fire &&
-    io.downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck
-  credits.io.retry.bits := io.downRsp.bits
-  credits.io.pCrdGrant.valid := io.downRsp.valid && isPCrdGrant
-  credits.io.pCrdGrant.bits := io.downRsp.bits
+  credits.io.retry.valid := downRsp.fire &&
+    downRsp.bits.opcode === DownstreamResponseOpcode.RetryAck
+  credits.io.retry.bits := downRsp.bits
+  credits.io.pCrdGrant.valid := downRsp.valid && isPCrdGrant
+  credits.io.pCrdGrant.bits := downRsp.bits
   val creditSlice = credits.io.routed.bits.owner(downstreamLocalBits + sliceBits - 1, downstreamLocalBits)
   val creditMmio = credits.io.routed.bits.owner >= (1 << (downstreamLocalBits + sliceBits)).U
   val creditMmioId = credits.io.routed.bits.owner - (1 << (downstreamLocalBits + sliceBits)).U
-  val dispatchCredit = credits.io.routed.valid && !(io.downRsp.valid && !isPCrdGrant)
-  credits.io.routed.ready := !(io.downRsp.valid && !isPCrdGrant) &&
+  val dispatchCredit = credits.io.routed.valid && !(downRsp.valid && !isPCrdGrant)
+  credits.io.routed.ready := !(downRsp.valid && !isPCrdGrant) &&
     Mux(creditMmio, mmio.io.downRsp.ready,
       Mux1H(UIntToOH(creditSlice, sliceCount), slices.map(_.io.downRsp.ready)))
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
-    slice.io.downRsp.valid := (io.downRsp.valid && !downRspMMIO && !isPCrdGrant && downstreamRspCacheValid && downRspSlice === i.U) ||
+    slice.io.downRsp.valid := (downRsp.valid && !downRspMMIO && !isPCrdGrant && downstreamRspCacheValid && downRspSlice === i.U) ||
       (dispatchCredit && !creditMmio && creditSlice === i.U)
-    slice.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.pCrdGrant, io.downRsp.bits)
+    slice.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.pCrdGrant, downRsp.bits)
     slice.io.downRsp.bits.txnID := Mux(dispatchCredit,
       credits.io.routed.bits.owner(downstreamLocalBits - 1, 0),
-      io.downRsp.bits.txnID(downstreamLocalBits - 1, 0))
-    slice.io.downDat.valid := io.downDat.valid && !downDatMMIO && downstreamDatCacheValid && downDatSlice === i.U
-    slice.io.downDat.bits := io.downDat.bits
-    slice.io.downDat.bits.txnID := io.downDat.bits.txnID(downstreamLocalBits - 1, 0)
+      downRsp.bits.txnID(downstreamLocalBits - 1, 0))
+    slice.io.downDat.valid := downDat.valid && !downDatMMIO && downstreamDatCacheValid && downDatSlice === i.U
+    slice.io.downDat.bits := downDat.bits
+    slice.io.downDat.bits.txnID := downDat.bits.txnID(downstreamLocalBits - 1, 0)
   }
-  mmio.io.downRsp.valid := (io.downRsp.valid && downRspMMIO && !isPCrdGrant) ||
+  mmio.io.downRsp.valid := (downRsp.valid && downRspMMIO && !isPCrdGrant) ||
     (dispatchCredit && creditMmio)
-  mmio.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.pCrdGrant, io.downRsp.bits)
+  mmio.io.downRsp.bits := Mux(dispatchCredit, credits.io.routed.bits.pCrdGrant, downRsp.bits)
   mmio.io.downRsp.bits.txnID := Mux(dispatchCredit,
-    CompactChiIdLayout.mmioEncoded(creditMmioId(mmioLocalBits - 1, 0), d.txnIdBits, mmioLocalBits), io.downRsp.bits.txnID)
-  mmio.io.downDat.valid := io.downDat.valid && downDatMMIO
-  mmio.io.downDat.bits := io.downDat.bits
-  io.downRsp.ready := Mux(isPCrdGrant, credits.io.pCrdGrant.ready,
+    CompactChiIdLayout.mmioEncoded(creditMmioId(mmioLocalBits - 1, 0), d.txnIdBits, mmioLocalBits), downRsp.bits.txnID)
+  mmio.io.downDat.valid := downDat.valid && downDatMMIO
+  mmio.io.downDat.bits := downDat.bits
+  downRsp.ready := Mux(isPCrdGrant, credits.io.pCrdGrant.ready,
     Mux(downRspMMIO, mmio.io.downRsp.ready,
       Mux(downstreamRspCacheValid, Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready)), true.B)))
-  io.downDat.ready := Mux(downDatMMIO, mmio.io.downDat.ready,
+  downDat.ready := Mux(downDatMMIO, mmio.io.downDat.ready,
     Mux(downstreamDatCacheValid, Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)), true.B))
+  io.downRsp.ready := legacyRsp && downRsp.ready
+  downRspLink.ready := !legacyRsp && downRsp.ready
+  io.downDat.ready := legacyDat && downDat.ready
+  downDatLink.ready := !legacyDat && downDat.ready
+
+  // Downstream Snoop enters through the link layer and is routed by slice bits.
+  val downSnpSlice = downSnp.bits.addr(4, 3)
+  for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
+    slice.io.downSnp.valid := downSnp.valid && downSnpSlice === i.U
+    slice.io.downSnp.bits := downSnp.bits
+  }
+  downSnp.ready := Mux1H(UIntToOH(downSnpSlice, sliceCount),
+    slices.map(_.io.downSnp.ready))
+  io.downSnp.ready := legacySnp && downSnp.ready
+  downSnpLink.ready := !legacySnp && downSnp.ready
 
   // Pure observation: never feed resource summaries into functional admission.
   val observedFields = io.resources.elements.keys.filter(_ != "ready")
@@ -357,11 +411,4 @@ class L2Cache(
     PopCount(Seq(mmio.io.busy, pbopBusy, trainArb.io.held, feedbackArb.io.held, reqOffered, pftOffered, pftArb.io.held,
       upRspArb.io.held, upDatArb.io.held, upSnpArb.io.held, downReqArb.io.held, downRspArb.io.held, downDatArb.io.held))
 
-  val downSnpSlice = io.downSnp.bits.addr(4, 3)
-  for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
-    slice.io.downSnp.valid := io.downSnp.valid && downSnpSlice === i.U
-    slice.io.downSnp.bits := io.downSnp.bits
-  }
-  io.downSnp.ready := Mux1H(UIntToOH(downSnpSlice, sliceCount),
-    slices.map(_.io.downSnp.ready))
 }
