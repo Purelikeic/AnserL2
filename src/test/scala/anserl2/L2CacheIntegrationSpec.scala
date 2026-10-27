@@ -798,6 +798,58 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "write back a dirty victim with WriteBackFull before refilling its way" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      // Slice 2, set 0: three tags for a two-way set.
+      val addrs = Seq(0x1080, 0x1280, 0x1480).map(BigInt(_))
+      val words = addrs.indices.map(i => Seq(BigInt(0x3100 + i), (BigInt(1) << 240) + 0x77 + i))
+      for (i <- 0 until 2) {
+        t.acquire(addrs(i), 1 + i, words(i), resp = 6) // UD_PD
+        t.readDone(1 + i, words(i))
+        t.idle()
+      }
+
+      val reqBefore = t.downReqs.size
+      t.issue(addrs(2), 3, CompactChiOpcode.Req.ReadOnce)
+      t.until("refill read")(t.downReqs.size > reqBefore)
+      val read = t.downReqs(reqBefore)
+      read.op shouldBe DownstreamOpcode.ReadNotSharedDirty.litValue
+      read.addr shouldBe addrs(2)
+      downSlice(read.txn) shouldBe 2
+      t.downData(read.txn, DownstreamDataOpcode.CompData, words(2), resp = 1, dbid = 43)
+
+      // Equal RRPVs evict way 0, i.e. the first fill.
+      t.until("WriteBackFull")(t.downReqs.exists(_.op == DownstreamOpcode.WriteBackFull.litValue))
+      val wbf = t.downReqs.find(_.op == DownstreamOpcode.WriteBackFull.litValue).get
+      wbf.addr shouldBe addrs(0)
+      wbf.tgt shouldBe home
+      wbf.expCompAck shouldBe false
+      downSlice(wbf.txn) shouldBe 2
+      for (_ <- 0 until 4) t.tick()
+      t.downDats shouldBe empty        // CopyBackWrData waits for the DBID
+      t.upDats.count(_.txn == 3) shouldBe 0 // the refill waits for the victim
+
+      t.response(wbf.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 73)
+      t.until("victim data")(t.downDats.count(_.txn == 73) == 2)
+      val wb = t.downDats.filter(_.txn == 73)
+      wb.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.CopyBackWrData.litValue)
+      wb.map(_.id) shouldBe Seq(0, 2)
+      wb.map(_.data) shouldBe words(0)
+      wb.map(_.resp).distinct shouldBe Seq(BigInt(6)) // UD_PD
+      wb.map(_.tgt).distinct shouldBe Seq(BigInt(home))
+      t.readDone(3, words(2))
+      t.idle()
+      // A CompDBIDResp WriteBackFull needs no victim CompAck.
+      t.downRsps.exists(_.txn == 73) shouldBe false
+      t.downReqs.count(_.op == DownstreamOpcode.WriteBackFull.litValue) shouldBe 1
+
+      // The surviving way and the new line both hit.
+      t.hit(addrs(1), 4, words(1))
+      t.hit(addrs(2), 5, words(2))
+      t.upSnps shouldBe 0
+    }
+  }
+
   // T4A_TESTS
 }
 
