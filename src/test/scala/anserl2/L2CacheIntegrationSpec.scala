@@ -850,6 +850,82 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "address refill CompAck by HomeNID/DBID and answer forwarded Snoops with DCT" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (dut, t) =>
+      // (a) CompAck goes to CompData.HomeNID with TxnID = CompData.DBID, not to homeNodeId.
+      val clean = BigInt(0x10c0) // Slice 3, refilled SC
+      val dirty = BigInt(0x1000) // Slice 0, refilled UD_PD
+      val cw = Seq(BigInt(0x5150), BigInt(0x5151))
+      val dw = Seq(BigInt(0xd0d0), (BigInt(1) << 200) + 0xd1)
+      t.acquire(clean, 1, cw, resp = 1, homeNid = 12)
+      t.readDone(1, cw)
+      t.idle()
+      t.downRsps.filter(_.op == DownstreamResponseOpcode.CompAck.litValue) shouldBe
+        Seq(DRsp(DownstreamResponseOpcode.CompAck.litValue, 41, 12, 0, 0))
+      t.acquire(dirty, 2, dw, resp = 6)
+      t.readDone(2, dw)
+      t.idle()
+      t.downRsps.filter(_.op == DownstreamResponseOpcode.CompAck.litValue).last shouldBe
+        DRsp(DownstreamResponseOpcode.CompAck.litValue, 42, home, 0, 0)
+
+      def snoop(addr: BigInt, txn: Int, fwdTxn: Int): Unit = {
+        val s = dut.io.downSnp.bits
+        s.opcode.poke(DownstreamSnoopOpcode.SnpSharedFwd)
+        s.addr.poke((addr >> 3).U)
+        s.txnID.poke(txn.U)
+        s.srcID.poke(home.U)
+        s.fwdNID.poke(30.U)
+        s.fwdTxnID.poke(fwdTxn.U)
+        s.retToSrc.poke(false.B)
+        s.ns.poke(false.B)
+        s.traceTag.poke(false.B)
+        dut.io.downSnp.valid.poke(true.B)
+        t.until(s"Snoop $txn ready")(dut.io.downSnp.ready.peek().litToBoolean)
+        t.tick()
+        dut.io.downSnp.valid.poke(false.B)
+      }
+      def dct(fwdTxn: Int, snpTxn: Int, words: Seq[BigInt]): Unit = {
+        t.until(s"DCT CompData $fwdTxn")(t.downDats.count(_.txn == fwdTxn) == 2)
+        val beats = t.downDats.filter(_.txn == fwdTxn)
+        beats.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.CompData.litValue)
+        beats.map(_.tgt).distinct shouldBe Seq(BigInt(30))     // FwdNID
+        beats.map(_.homeNID).distinct shouldBe Seq(BigInt(home)) // Snoop SrcID
+        beats.map(_.dbID).distinct shouldBe Seq(BigInt(snpTxn))  // Snoop TxnID
+        beats.map(_.resp).distinct shouldBe Seq(BigInt(1))       // SC forwarded
+        beats.map(_.id) shouldBe Seq(0, 2)
+        beats.map(_.data) shouldBe words
+      }
+
+      // (b) SC line: no data back to Home, SnpRespFwded on TXRSP plus DCT.
+      snoop(clean, 300, 60)
+      t.until("SnpRespFwded")(t.downRsps.exists(_.txn == 300))
+      t.downRsps.find(_.txn == 300).get shouldBe
+        DRsp(DownstreamResponseOpcode.SnpRespFwded.litValue, 300, home, 1, 1) // SC, FwdState SC
+      dct(60, 300, cw)
+      t.idle()
+      t.downDats.exists(_.txn == 300) shouldBe false
+
+      // (c) UD line: SnpRespDataFwded passes the dirty data to Home and DCT forwards SC.
+      snoop(dirty, 301, 61)
+      t.until("SnpRespDataFwded")(t.downDats.count(_.txn == 301) == 2)
+      val back = t.downDats.filter(_.txn == 301)
+      back.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.SnpRespDataFwded.litValue)
+      back.map(_.tgt).distinct shouldBe Seq(BigInt(home))
+      back.map(_.resp).distinct shouldBe Seq(BigInt(5)) // SC_PD
+      back.map(_.fwdState).distinct shouldBe Seq(BigInt(1))
+      back.map(_.id) shouldBe Seq(0, 2)
+      back.map(_.data) shouldBe dw
+      dct(61, 301, dw)
+      t.idle()
+      t.downRsps.exists(_.txn == 301) shouldBe false
+
+      // Both lines stay valid as SC.
+      t.hit(clean, 3, cw)
+      t.hit(dirty, 4, dw)
+      t.upSnps shouldBe 0
+    }
+  }
+
   // T4A_TESTS
 }
 
