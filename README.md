@@ -132,27 +132,34 @@ The path must point to the directory containing `firtool`, not to the binary its
 
 All test gates call Mill directly. There is no runner script, lock file or acceptance JSON; record the pass count and HEAD by hand when evidence is needed.
 
-| Target | Scope | Suites / tests | Wall time (M-series, measured 2026-10-27) | Use |
+| Target | Scope | Suites / tests | Wall time (M-series, measured 2026-10-28) | Use |
 | --- | --- | --- | --- | --- |
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
-| `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 11 | ~8 min idle, 20 min under load | top-level integration |
-| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | 49 / 312 | ~32 min | release gate |
+| `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 18 | ~8 min | top-level integration |
+| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | 49 / 319 | ~28 min | release gate |
 
 `unit` now includes `L2CacheSpec`, which the removed `run-units.py` used to exclude; that and the new `L2CacheIntegrationSpec` account for the change from the old 46 / 296.
 
 The `SlowTest` and `FocusedTest` tags in `src/test/scala/anserl2/TestTags.scala` are kept for ad hoc filtering (`mill anserL2.test -l SlowTest`); no gate depends on them.
 
-`L2CacheIntegrationSpec` holds five top-level smoke tests (read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, `ReadNoSnp` MMIO forwarding) and four protocol scenarios:
+`L2CacheIntegrationSpec` holds five top-level smoke tests (read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, `ReadNoSnp` MMIO forwarding) and eleven protocol scenarios:
 
 - CMO: `CleanShared` on a dirty line → `WriteCleanFull` + `CopyBackWrData` → `CleanShared` → `CompCMO`; then `CleanInvalid` → `Evict` → `CleanInvalid` → `CompCMO`, checked by a real miss.
 - Dirty victim: `WriteBackFull`, `CopyBackWrData` only after `CompDBIDResp` (DataID 0/2, TxnID = DBID), refill held until the victim leaves.
 - Refill `CompAck` to `CompData.HomeNID` with TxnID = `CompData.DBID`; `SnpSharedFwd` on SC (`SnpRespFwded`) and UD (`SnpRespDataFwded`, SC_PD) with DCT `CompData` to `FwdNID`.
 - Ordered MMIO: `ReadReceipt` gates upstream data and the next `ReadNoSnp`; ordered `WriteNoSnpFull` completes with `DBIDRespOrd` + `Comp`; TgtID from a two-row SAM with `homeNodeId` fallback.
+- RetryAck/PCrdGrant: owners in two Slices, an early credit held until its owner retries, a credit from another SrcID left unmatched, and a dirty `WriteBackFull` reissued with `AllowRetry=0` and the granted `PCrdType`.
+- Clean victims: `WriteEvictOrEvict` answered by `Comp` (victim `CompAck` to the DBID, no data) or by `CompDBIDResp` (clean `CopyBackWrData`).
+- `SnpUniqueFwd`: UD and SC lines invalidate and forward with DCT (`FwdState` UD_PD / UC); a miss answers `SnpResp_I` with no DCT.
+- Cross-Slice contention: four Slices and MMIO behind stalled `downReq`, `upDat`, `downTxRsp` and `downTxDat`; every flit arrives once with its own TxnID and data.
+- Core EVT: `WriteBackFull` → `CompDBIDResp` → Core `CopyBackWrData` installs UD in L2; `Evict` → `Comp` drops the Core client, so a later Home Snoop is answered without an upstream Snoop.
+- Upgrades: `ReadUnique` on SC and `MakeUnique` on a miss go downstream with CompAck; a Home `SnpUnique` then becomes `SnpToInvalid` and the Core's dirty `SnpRespData` goes to Home.
+- Non-forwarding Snoops on dirty lines: `SnpOnce`, `SnpCleanShared`, `SnpShared`, `SnpClean` and `SnpUnique` responses from L2 state, and `SnpShared` → `SnpToShared` → Core `SnpRespData_SC_PD` with the Core data kept in L2 as SC.
 
 `CoreIntegrationSpec` is the minimal Core ↔ L2Cache ↔ Home loop from the integration contract (`docs/l2cache/CoreIntegration.md`): all sidebands tied off and the first request issued after `resources.ready`; ReadShared miss with CompAck on both sides; Home `SnpUnique` → `SnpToInvalid` → Core `SnpResp` → Home `SnpResp`; MMIO `ReadNoSnp` bypass; boundary assertion for an unsupported opcode.
 
-Not covered at the top level: RetryAck/PCrdGrant, `Evict` with CompAck (`WriteEvictOrEvict`), Unique-type forwarded Snoops, and cross-Slice contention.
+Not covered at the top level: Stash, prefetch interaction with Snoops, RespErr/Poison paths and `DataSepResp`/`RespSepData` refills.
 
 To run one suite directly:
 
