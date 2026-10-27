@@ -646,7 +646,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
 
     def issue(addr: BigInt, txn: Int, opcode: UInt, order: Int = 0, size: Int = 6,
-              expData: Option[Boolean] = None): Unit = {
+              expData: Option[Boolean] = None, expStash: Boolean = false): Unit = {
       val r = dut.io.req.bits
       r.opcode.poke(opcode)
       r.addr.poke(addr.U)
@@ -657,6 +657,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       r.order.poke(order.U)
       r.excl.poke(false.B)
       r.expCompData.poke(expData.getOrElse(opcode.litValue == CompactChiOpcode.Req.ReadOnce.litValue).B)
+      r.expCompStash.poke(expStash.B)
       r.wayValid.poke(false.B)
       r.traceTag.poke(false.B)
       dut.io.req.valid.poke(true.B)
@@ -667,11 +668,11 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
     /** Two downstream DAT beats (DataID 0/2) for downstream TxnID `txn`. */
     def downData(txn: BigInt, opcode: UInt, words: Seq[BigInt], resp: Int, dbid: Int,
-                 src: Int = home, homeNid: Int = home): Unit =
-      for (beat <- 0 until 2) downBeat(txn, opcode, beat, words(beat), resp, dbid, src, homeNid)
+                 src: Int = home, homeNid: Int = home, respErr: Int = 0, poison: Int = 0): Unit =
+      for (beat <- 0 until 2) downBeat(txn, opcode, beat, words(beat), resp, dbid, src, homeNid, respErr, poison)
 
     def downBeat(txn: BigInt, opcode: UInt, beat: Int, word: BigInt, resp: Int, dbid: Int,
-                 src: Int = home, homeNid: Int = home): Unit = {
+                 src: Int = home, homeNid: Int = home, respErr: Int = 0, poison: Int = 0): Unit = {
       val b = dut.io.downDat.bits
       locally {
         b.opcode.poke(opcode)
@@ -681,12 +682,12 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
         b.homeNID.poke(homeNid.U)
         b.dbID.poke(dbid.U)
         b.resp.poke(resp.U)
-        b.respErr.poke(0.U)
+        b.respErr.poke(respErr.U)
         b.traceTag.poke(false.B)
         b.dataID.poke((beat * 2).U)
         b.data.poke(word.U)
         b.dataCheck.poke(ChiTestIntegrity.oddParity(word).U)
-        b.poison.poke(0.U)
+        b.poison.poke(poison.U)
         dut.io.downDat.valid.poke(true.B)
         until(s"downDat txn $txn beat $beat ready")(dut.io.downDat.ready.peek().litToBoolean)
         tick()
@@ -1595,6 +1596,56 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       // L2 keeps a clean SC copy of the Core data.
       t.hit(e, 5, cw)
       t.downReqs.size shouldBe reads + 1
+    }
+  }
+
+  it should "refill from DataSepResp + RespSepData in either order and CompAck to RespSepData" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      val sn = 12 // DataSepResp source (DMT from a Subordinate)
+      val a = BigInt(0x1000) // Slice 0
+      val b = BigInt(0x1040) // Slice 1
+      val aw = Seq(BigInt(0x5a0), BigInt(0x5a1))
+      val bw = Seq(BigInt(0x5b0), BigInt(0x5b1))
+
+      def read(addr: BigInt, txn: Int): DReq = {
+        val before = t.downReqs.size
+        t.issue(addr, txn, CompactChiOpcode.Req.ReadOnce)
+        t.until(s"ReadNotSharedDirty $txn")(t.downReqs.size == before + 1)
+        val r = t.downReqs.last
+        r.op shouldBe DownstreamOpcode.ReadNotSharedDirty.litValue
+        r.addr shouldBe addr
+        r
+      }
+      def ack(dbid: Int): Unit = {
+        t.until(s"CompAck $dbid")(t.downRsps.exists(_.txn == dbid))
+        t.downRsps.filter(_.txn == dbid) shouldBe Seq(DRsp(DownstreamResponseOpcode.CompAck.litValue, dbid, home, 0, 0))
+      }
+
+      // RespSepData first: no CompAck until the data, which carries no completion.
+      val ra = read(a, 1)
+      t.response(ra.txn, DownstreamResponseOpcode.RespSepData, dbid = 61, resp = 1)
+      for (_ <- 0 until 8) t.tick()
+      t.downRsps shouldBe empty
+      t.upDats shouldBe empty
+      t.downData(ra.txn, DownstreamDataOpcode.DataSepResp, aw, resp = 1, dbid = 99, src = sn, homeNid = sn)
+      t.readDone(1, aw)
+      ack(61)
+      t.idle()
+
+      // Data first: L2 still waits for RespSepData before the CompAck.
+      val rb = read(b, 2)
+      t.downData(rb.txn, DownstreamDataOpcode.DataSepResp, bw, resp = 1, dbid = 98, src = sn, homeNid = sn)
+      for (_ <- 0 until 8) t.tick()
+      t.downRsps.exists(_.txn == 62) shouldBe false
+      t.downRsps.exists(_.txn == 98) shouldBe false
+      t.response(rb.txn, DownstreamResponseOpcode.RespSepData, dbid = 62, resp = 1)
+      t.readDone(2, bw)
+      ack(62)
+      t.idle()
+      t.downRsps.size shouldBe 2
+
+      t.hit(a, 3, aw)
+      t.hit(b, 4, bw)
     }
   }
 
