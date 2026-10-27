@@ -652,9 +652,13 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
     /** Two downstream DAT beats (DataID 0/2) for downstream TxnID `txn`. */
     def downData(txn: BigInt, opcode: UInt, words: Seq[BigInt], resp: Int, dbid: Int,
+                 src: Int = home, homeNid: Int = home): Unit =
+      for (beat <- 0 until 2) downBeat(txn, opcode, beat, words(beat), resp, dbid, src, homeNid)
+
+    def downBeat(txn: BigInt, opcode: UInt, beat: Int, word: BigInt, resp: Int, dbid: Int,
                  src: Int = home, homeNid: Int = home): Unit = {
       val b = dut.io.downDat.bits
-      for (beat <- 0 until 2) {
+      locally {
         b.opcode.poke(opcode)
         b.txnID.poke(txn.U)
         b.srcID.poke(src.U)
@@ -665,8 +669,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
         b.respErr.poke(0.U)
         b.traceTag.poke(false.B)
         b.dataID.poke((beat * 2).U)
-        b.data.poke(words(beat).U)
-        b.dataCheck.poke(ChiTestIntegrity.oddParity(words(beat)).U)
+        b.data.poke(word.U)
+        b.dataCheck.poke(ChiTestIntegrity.oddParity(word).U)
         b.poison.poke(0.U)
         dut.io.downDat.valid.poke(true.B)
         until(s"downDat txn $txn beat $beat ready")(dut.io.downDat.ready.peek().litToBoolean)
@@ -922,6 +926,100 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       // Both lines stay valid as SC.
       t.hit(clean, 3, cw)
       t.hit(dirty, 4, dw)
+      t.upSnps shouldBe 0
+    }
+  }
+
+  it should "order MMIO by ReadReceipt and DBIDRespOrd and target SAM-selected Homes" taggedAs(FocusedTest, SlowTest) in {
+    val homeA = 20
+    val homeB = 21
+    val d = ChiParams(sam = Seq(
+      SamEntry(base = BigInt("80000000", 16), mask = BigInt("0fffffff", 16), nodeId = homeA),
+      SamEntry(base = BigInt("90000000", 16), mask = BigInt("0fffffff", 16), nodeId = homeB)))
+    runTop(d) { (dut, t) =>
+      val mmioTxn = (entry: Int) => (BigInt(1) << (d.txnIdBits - 1)) | entry
+      val ra = BigInt("80000000", 16)
+      val rb = BigInt("90000040", 16)
+      val wd = BigInt("a0000000", 16) // no SAM row: homeNodeId
+      val aw = Seq(BigInt(0xa0a0), BigInt(0xa1a1))
+      val bw = Seq(BigInt(0xb0b0), BigInt(0xb1b1))
+
+      // Ordered ReadNoSnp to Home A.
+      t.issue(ra, 10, CompactChiOpcode.Req.ReadNoSnp, order = 2)
+      t.until("ordered ReadNoSnp")(t.downReqs.nonEmpty)
+      t.downReqs.head shouldBe DReq(DownstreamOpcode.ReadNoSnp.litValue, ra, mmioTxn(0), 1, homeA, 2, false)
+
+      // An unordered ReadNoSnp to Home B is held while A awaits its ReadReceipt.
+      t.issue(rb, 11, CompactChiOpcode.Req.ReadNoSnp)
+      t.downBeat(mmioTxn(0), DownstreamDataOpcode.CompData, 0, aw(0), resp = 0, dbid = 0, src = homeA)
+      for (_ <- 0 until 8) {
+        dut.io.upDat.valid.expect(false.B) // no data before ReadReceipt
+        dut.io.downDat.ready.expect(false.B) // beat 0 still held
+        t.tick()
+      }
+      t.downReqs.size shouldBe 1
+
+      t.response(mmioTxn(0), DownstreamResponseOpcode.ReadReceipt, src = homeA)
+      t.until("held ReadNoSnp released")(t.downReqs.size == 2)
+      t.downReqs(1) shouldBe DReq(DownstreamOpcode.ReadNoSnp.litValue, rb, mmioTxn(1), 1, homeB, 0, false)
+      t.downBeat(mmioTxn(0), DownstreamDataOpcode.CompData, 1, aw(1), resp = 0, dbid = 0, src = homeA)
+      t.until("ordered read data")(t.upDats.count(_.txn == 10) == 2)
+      t.upDats.filter(_.txn == 10) shouldBe Seq(UDat(10, 2, 0, aw(0), 0), UDat(10, 2, 1, aw(1), 0))
+
+      // The unordered read needs no ReadReceipt.
+      t.downData(mmioTxn(1), DownstreamDataOpcode.CompData, bw, resp = 0, dbid = 0, src = homeB)
+      t.until("unordered read data")(t.upDats.count(_.txn == 11) == 2)
+      t.upDats.filter(_.txn == 11) shouldBe Seq(UDat(11, 2, 0, bw(0), 0), UDat(11, 2, 1, bw(1), 0))
+      for (_ <- 0 until 4) t.tick()
+      t.upRsps shouldBe empty // reads complete with CompData only
+
+      // Ordered WriteNoSnpFull to the default Home, completed with DBIDRespOrd + Comp.
+      val ww = Seq(BigInt(0xc0c0), BigInt(0xc1c1))
+      t.issue(wd, 12, CompactChiOpcode.Req.WriteNoSnpFull, order = 2)
+      t.until("upstream DBIDResp")(t.upRsps.nonEmpty)
+      val dbid = t.upRsps.head
+      dbid.op shouldBe CompactChiOpcode.Rsp.DBIDResp.litValue
+      dbid.txn shouldBe 12
+      dbid.tgt shouldBe 2
+      for (beat <- 0 until 2) {
+        val u = dut.io.upDatIn.bits
+        u.opcode.poke(CompactChiOpcode.Dat.NonCopyBackWrData)
+        u.txnID.poke(dbid.dbID.U)
+        u.srcID.poke(2.U)
+        u.tgtID.poke(1.U)
+        u.respErr.poke(0.U)
+        u.resp.poke(0.U)
+        u.dataID.poke(beat.U)
+        u.data.poke(ww(beat).U)
+        u.byteEnable.poke(((BigInt(1) << 32) - 1).U)
+        u.traceTag.poke(false.B)
+        dut.io.upDatIn.valid.poke(true.B)
+        t.until(s"write data beat $beat")(dut.io.upDatIn.ready.peek().litToBoolean)
+        t.tick()
+        dut.io.upDatIn.valid.poke(false.B)
+      }
+      t.until("WriteNoSnpFull")(t.downReqs.size == 3)
+      val w = t.downReqs(2)
+      w.op shouldBe DownstreamOpcode.WriteNoSnpFull.litValue
+      (w.addr, w.src, w.tgt, w.order) shouldBe ((wd, BigInt(1), BigInt(home), BigInt(2)))
+      for (_ <- 0 until 4) t.tick()
+      t.downDats shouldBe empty
+
+      t.response(w.txn, DownstreamResponseOpcode.DBIDRespOrd, dbid = 77)
+      t.until("write data downstream")(t.downDats.count(_.txn == 77) == 2)
+      val wdat = t.downDats.filter(_.txn == 77)
+      wdat.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.NonCopyBackWrData.litValue)
+      wdat.map(_.tgt).distinct shouldBe Seq(BigInt(home))
+      wdat.map(_.id) shouldBe Seq(0, 2)
+      wdat.map(_.data) shouldBe ww
+      for (_ <- 0 until 4) t.tick()
+      t.upRsps.size shouldBe 1 // upstream Comp waits for the downstream Comp
+      t.response(w.txn, DownstreamResponseOpcode.Comp)
+      t.until("upstream Comp")(t.upRsps.size == 2)
+      t.upRsps(1).op shouldBe CompactChiOpcode.Rsp.Comp.litValue
+      (t.upRsps(1).txn, t.upRsps(1).tgt, t.upRsps(1).respErr) shouldBe ((BigInt(12), BigInt(2), BigInt(0)))
+      for (_ <- 0 until 8) t.tick()
+      t.downReqs.size shouldBe 3
       t.upSnps shouldBe 0
     }
   }
