@@ -132,7 +132,7 @@ The path must point to the directory containing `firtool`, not to the binary its
 
 All test gates call Mill directly. There is no runner script, lock file or acceptance JSON; record the pass count and HEAD by hand when evidence is needed.
 
-| Target | Scope | Suites / tests | Wall time (M-series, measured 2026-10-28) | Use |
+| Target | Scope | Suites / tests | Wall time (M-series, measured 2026-10-27; integration and unit 2026-10-28) | Use |
 | --- | --- | --- | --- | --- |
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
