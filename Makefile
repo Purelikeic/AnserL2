@@ -28,7 +28,7 @@ clean:
 compile:
 	$(MILL) anserL2.compile
 
-# Full unit test suite (48 suites / 306 tests). Release gate.
+# Full unit test suite (48 suites / 310 tests). Release gate.
 unit:
 	$(MILL) anserL2.test
 
@@ -59,7 +59,7 @@ unit-focused:
 		anserl2.EvictSpec \
 		anserl2.IndexedTreadleSpec
 
-# Top-level L2Cache smoke tests (1 suite / 5 tests). Not in unit-focused.
+# Top-level L2Cache integration tests (1 suite / 9 tests). Not in unit-focused.
 test-integration:
 	$(MILL) anserL2.test.testOnly anserl2.L2CacheIntegrationSpec
 

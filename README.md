@@ -136,14 +136,21 @@ All test gates call Mill directly. There is no runner script, lock file or accep
 | --- | --- | --- | --- | --- |
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
-| `make test-integration` | `L2CacheIntegrationSpec` only (not in `unit-focused`) | 1 / 5 | ~3 min | top-level smoke |
-| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec` and `L2CacheIntegrationSpec` | 48 / 306 | ~21 min | release gate |
+| `make test-integration` | `L2CacheIntegrationSpec` only (not in `unit-focused`) | 1 / 9 | ~5 min | top-level integration |
+| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec` and `L2CacheIntegrationSpec` | 48 / 310 | ~25 min | release gate |
 
 `unit` now includes `L2CacheSpec`, which the removed `run-units.py` used to exclude; that and the new `L2CacheIntegrationSpec` account for the change from the old 46 / 296.
 
 The `SlowTest` and `FocusedTest` tags in `src/test/scala/anserl2/TestTags.scala` are kept for ad hoc filtering (`mill anserL2.test -l SlowTest`); no gate depends on them.
 
-`L2CacheIntegrationSpec` holds five top-level smoke tests: read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, and `ReadNoSnp` MMIO forwarding. It does not yet cover CMO, dirty-victim WriteBackFull/Evict, Snoop with CompAck/forward/DCT, or ordered MMIO with ReadReceipt/DBIDRespOrd and multi-Home SAM.
+`L2CacheIntegrationSpec` holds five top-level smoke tests (read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, `ReadNoSnp` MMIO forwarding) and four protocol scenarios:
+
+- CMO: `CleanShared` on a dirty line → `WriteCleanFull` + `CopyBackWrData` → `CleanShared` → `CompCMO`; then `CleanInvalid` → `Evict` → `CleanInvalid` → `CompCMO`, checked by a real miss.
+- Dirty victim: `WriteBackFull`, `CopyBackWrData` only after `CompDBIDResp` (DataID 0/2, TxnID = DBID), refill held until the victim leaves.
+- Refill `CompAck` to `CompData.HomeNID` with TxnID = `CompData.DBID`; `SnpSharedFwd` on SC (`SnpRespFwded`) and UD (`SnpRespDataFwded`, SC_PD) with DCT `CompData` to `FwdNID`.
+- Ordered MMIO: `ReadReceipt` gates upstream data and the next `ReadNoSnp`; ordered `WriteNoSnpFull` completes with `DBIDRespOrd` + `Comp`; TgtID from a two-row SAM with `homeNodeId` fallback.
+
+Not covered at the top level: RetryAck/PCrdGrant, `Evict` with CompAck (`WriteEvictOrEvict`), Unique-type forwarded Snoops, and cross-Slice contention.
 
 To run one suite directly:
 
