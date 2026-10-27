@@ -1685,6 +1685,47 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "complete StashShared/StashUnique with CompStash only when ExpCompStash is set" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (dut, t) =>
+      val a = BigInt(0x1000) // Slice 0
+      val b = BigInt(0x1040) // Slice 1
+      val aw = Seq(BigInt(0x7a0), BigInt(0x7a1))
+      val bw = Seq(BigInt(0x7b0), BigInt(0x7b1))
+
+      // StashShared miss, ExpCompStash=1: ReadNotSharedDirty, then CompStash and no CompData.
+      t.issue(a, 1, CompactChiOpcode.Req.StashShared, expData = Some(false), expStash = true)
+      t.until("stash read")(t.downReqs.size == 1)
+      t.downReqs(0).op shouldBe DownstreamOpcode.ReadNotSharedDirty.litValue
+      t.downData(t.downReqs(0).txn, DownstreamDataOpcode.CompData, aw, resp = 1, dbid = 41)
+      t.until("CompStash")(t.upRsps.exists(_.txn == 1))
+      t.upRsps.find(_.txn == 1).get shouldBe URsp(CompactChiOpcode.Rsp.CompStash.litValue, 1, 2, 0, 0)
+      t.until("refill CompAck")(t.downRsps.exists(_.txn == 41))
+      t.idle()
+      t.upDats shouldBe empty
+      dut.io.resources.responses.expect(0.U)
+
+      // StashUnique miss, ExpCompStash=0: ReadUnique and no upstream response at all.
+      t.issue(b, 2, CompactChiOpcode.Req.StashUnique, expData = Some(false))
+      t.until("stash unique read")(t.downReqs.size == 2)
+      t.downReqs(1).op shouldBe DownstreamOpcode.ReadUnique.litValue
+      t.downData(t.downReqs(1).txn, DownstreamDataOpcode.CompData, bw, resp = 2, dbid = 42)
+      t.until("refill CompAck")(t.downRsps.exists(_.txn == 42))
+      t.idle()
+      t.upRsps.exists(_.txn == 2) shouldBe false
+
+      // StashShared hit, ExpCompStash=1: local CompStash, no downstream request.
+      t.issue(a, 3, CompactChiOpcode.Req.StashShared, expData = Some(false), expStash = true)
+      t.until("CompStash on hit")(t.upRsps.exists(_.txn == 3))
+      t.upRsps.find(_.txn == 3).get.op shouldBe CompactChiOpcode.Rsp.CompStash.litValue
+      t.idle()
+      t.downReqs.size shouldBe 2
+
+      t.hit(a, 4, aw)
+      t.hit(b, 5, bw)
+      t.upSnps shouldBe 0
+    }
+  }
+
   // T4A_TESTS
 }
 
