@@ -1649,6 +1649,42 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "report DERR for RespErr/Poison refills and NDERR without installing the line" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      val x = BigInt(0x1000) // Slice 0: DERR
+      val y = BigInt(0x1040) // Slice 1: Poison
+      val z = BigInt(0x1080) // Slice 2: NDERR
+      val w = Seq(BigInt(0xe0), BigInt(0xe1))
+      def errs(txn: Int): Seq[BigInt] = t.upDats.filter(_.txn == txn).map(_.respErr).toSeq
+      def fill(addr: BigInt, txn: Int, respErr: Int, poison: Int): Unit = {
+        val before = t.downReqs.size
+        t.issue(addr, txn, CompactChiOpcode.Req.ReadOnce)
+        t.until(s"read $txn")(t.downReqs.size == before + 1)
+        t.downData(t.downReqs.last.txn, DownstreamDataOpcode.CompData, w, resp = 1, dbid = 40 + txn,
+          respErr = respErr, poison = poison)
+        t.until(s"CompData $txn")(t.upDats.count(_.txn == txn) == 2)
+        t.until(s"CompAck $txn")(t.downRsps.exists(_.txn == 40 + txn))
+        t.idle()
+      }
+
+      // DERR and Poison: data is delivered as DERR and the line stays, still marked DERR.
+      fill(x, 1, respErr = 2, poison = 0)
+      errs(1).last shouldBe 2
+      fill(y, 2, respErr = 0, poison = 1)
+      errs(2).last shouldBe 2
+      t.hit(x, 3, w); errs(3) shouldBe Seq(2, 2)
+      t.hit(y, 4, w); errs(4) shouldBe Seq(2, 2)
+
+      // NDERR: NDERR upstream, nothing installed, so the next read misses again.
+      fill(z, 5, respErr = 3, poison = 0)
+      errs(5) shouldBe Seq(3, 3)
+      fill(z, 6, respErr = 0, poison = 0)
+      errs(6) shouldBe Seq(0, 0)
+      t.upDats.filter(_.txn == 6).map(_.data).toSeq shouldBe w
+      t.upSnps shouldBe 0
+    }
+  }
+
   // T4A_TESTS
 }
 
