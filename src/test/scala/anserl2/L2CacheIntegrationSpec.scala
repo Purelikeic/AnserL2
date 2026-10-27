@@ -561,6 +561,10 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     // (allowRetry, pCrdType) of each entry in downReqs.
     val downReqRetry = scala.collection.mutable.ArrayBuffer.empty[(Boolean, BigInt)]
     var upSnps = 0
+    // Upstream CompData DBID per TxnID, and every upstream Snoop as (opcode, txnID, addr).
+    val upDatDbid = scala.collection.mutable.Map.empty[BigInt, BigInt]
+    val upDatResp = scala.collection.mutable.Map.empty[BigInt, BigInt]
+    val upSnpLog = scala.collection.mutable.ArrayBuffer.empty[(BigInt, BigInt, BigInt)]
 
     dut.io.l2NodeId.poke(1.U)
     dut.io.homeNodeId.poke(home.U)
@@ -614,12 +618,18 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
         ud.bits.opcode.expect(CompactChiOpcode.Dat.CompData)
         upDats += UDat(ud.bits.txnID.peek().litValue, ud.bits.tgtID.peek().litValue,
           ud.bits.dataID.peek().litValue.toInt, ud.bits.data.peek().litValue, ud.bits.respErr.peek().litValue)
+        upDatDbid(ud.bits.txnID.peek().litValue) = ud.bits.dbID.peek().litValue
+        upDatResp(ud.bits.txnID.peek().litValue) = ud.bits.resp.peek().litValue
       }
       val ur = dut.io.upRsp
       if (fire(ur.valid, ur.ready))
         upRsps += URsp(ur.bits.opcode.peek().litValue, ur.bits.txnID.peek().litValue,
           ur.bits.tgtID.peek().litValue, ur.bits.dbID.peek().litValue, ur.bits.respErr.peek().litValue)
-      if (fire(dut.io.upSnp.valid, dut.io.upSnp.ready)) upSnps += 1
+      if (fire(dut.io.upSnp.valid, dut.io.upSnp.ready)) {
+        upSnps += 1
+        upSnpLog += ((dut.io.upSnp.bits.opcode.peek().litValue, dut.io.upSnp.bits.txnID.peek().litValue,
+          dut.io.upSnp.bits.addr.peek().litValue))
+      }
       dut.clock.step()
     }
 
@@ -635,7 +645,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       for (_ <- 0 until 4) tick()
     }
 
-    def issue(addr: BigInt, txn: Int, opcode: UInt, order: Int = 0, size: Int = 6): Unit = {
+    def issue(addr: BigInt, txn: Int, opcode: UInt, order: Int = 0, size: Int = 6,
+              expData: Option[Boolean] = None): Unit = {
       val r = dut.io.req.bits
       r.opcode.poke(opcode)
       r.addr.poke(addr.U)
@@ -645,7 +656,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       r.txnID.poke(txn.U)
       r.order.poke(order.U)
       r.excl.poke(false.B)
-      r.expCompData.poke((opcode.litValue == CompactChiOpcode.Req.ReadOnce.litValue).B)
+      r.expCompData.poke(expData.getOrElse(opcode.litValue == CompactChiOpcode.Req.ReadOnce.litValue).B)
       r.wayValid.poke(false.B)
       r.traceTag.poke(false.B)
       dut.io.req.valid.poke(true.B)
@@ -683,7 +694,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       }
     }
 
-    def response(txn: BigInt, opcode: UInt, dbid: Int = 0, src: Int = home, kind: Int = 0): Unit = {
+    def response(txn: BigInt, opcode: UInt, dbid: Int = 0, src: Int = home, kind: Int = 0,
+                 resp: Int = 0): Unit = {
       val b = dut.io.downRsp.bits
       b.opcode.poke(opcode)
       b.txnID.poke(txn.U)
@@ -691,7 +703,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       b.tgtID.poke(1.U)
       b.dbID.poke(dbid.U)
       b.respErr.poke(0.U)
-      b.resp.poke(0.U)
+      b.resp.poke(resp.U)
       b.pCrdType.poke(kind.U)
       b.cBusy.poke(0.U)
       b.traceTag.poke(false.B)
@@ -725,6 +737,79 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       beats.map(_.data).toSeq shouldBe words
       beats.foreach(_.tgt shouldBe 2)
     }
+
+    /** Home Snoop on the downstream SNP channel. */
+    def homeSnoop(opcode: UInt, addr: BigInt, txn: Int): Unit = {
+      val b = dut.io.downSnp.bits
+      b.opcode.poke(opcode)
+      b.addr.poke((addr >> 3).U)
+      b.txnID.poke(txn.U)
+      b.srcID.poke(home.U)
+      b.fwdNID.poke(0.U)
+      b.fwdTxnID.poke(0.U)
+      b.retToSrc.poke(false.B)
+      b.ns.poke(false.B)
+      b.traceTag.poke(false.B)
+      dut.io.downSnp.valid.poke(true.B)
+      until(s"Snoop $txn ready")(dut.io.downSnp.ready.peek().litToBoolean)
+      tick()
+      dut.io.downSnp.valid.poke(false.B)
+    }
+
+    /** Core EVT (Evict / WriteBackFull) from Core node 2. */
+    def evt(addr: BigInt, txn: Int, opcode: UInt): Unit = {
+      val e = dut.io.evt.bits
+      e.opcode.poke(opcode)
+      e.addr.poke(addr.U)
+      e.srcID.poke(2.U)
+      e.tgtID.poke(1.U)
+      e.txnID.poke(txn.U)
+      e.ns.poke(false.B)
+      e.memAttr.poke(false.B)
+      e.wayValid.poke(false.B)
+      e.way.poke(0.U)
+      e.traceTag.poke(false.B)
+      dut.io.evt.valid.poke(true.B)
+      until(s"evt txn $txn ready")(dut.io.evt.ready.peek().litToBoolean)
+      tick()
+      dut.io.evt.valid.poke(false.B)
+    }
+
+    /** Core CompAck / SnpResp with TxnID = an L2 DBID or Snoop TxnID. */
+    def coreRsp(opcode: UInt, txn: BigInt, resp: Int = 0): Unit = {
+      val r = dut.io.upRspIn.bits
+      r.opcode.poke(opcode)
+      r.txnID.poke(txn.U)
+      r.srcID.poke(2.U)
+      r.tgtID.poke(1.U)
+      r.respErr.poke(0.U)
+      r.resp.poke(resp.U)
+      r.traceTag.poke(false.B)
+      dut.io.upRspIn.valid.poke(true.B)
+      until(s"Core RSP $txn ready")(dut.io.upRspIn.ready.peek().litToBoolean)
+      tick()
+      dut.io.upRspIn.valid.poke(false.B)
+    }
+
+    /** Two Core DAT beats (DataID 0/1) with TxnID = an L2 DBID or Snoop TxnID. */
+    def coreData(opcode: UInt, txn: BigInt, words: Seq[BigInt], resp: Int): Unit =
+      for (beat <- 0 until 2) {
+        val b = dut.io.upDatIn.bits
+        b.opcode.poke(opcode)
+        b.txnID.poke(txn.U)
+        b.srcID.poke(2.U)
+        b.tgtID.poke(1.U)
+        b.respErr.poke(0.U)
+        b.resp.poke(resp.U)
+        b.dataID.poke(beat.U)
+        b.data.poke(words(beat).U)
+        b.byteEnable.poke(((BigInt(1) << b.byteEnable.getWidth) - 1).U)
+        b.traceTag.poke(false.B)
+        dut.io.upDatIn.valid.poke(true.B)
+        until(s"Core DAT $txn beat $beat ready")(dut.io.upDatIn.ready.peek().litToBoolean)
+        tick()
+        dut.io.upDatIn.valid.poke(false.B)
+      }
 
     /** ReadOnce hit: data returns without any new downstream request. */
     def hit(addr: BigInt, txn: Int, words: Seq[BigInt]): Unit = {
@@ -1311,6 +1396,71 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       t.idle()
       t.downRsps.size shouldBe 4
       t.upSnps shouldBe 0
+    }
+  }
+
+  it should "take Core WriteBackFull data as UD and drop the Core client on Evict" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (dut, t) =>
+      val a = BigInt(0x1000) // Slice 0
+      val b = BigInt(0x1040) // Slice 1
+      val aw = Seq(BigInt(0xa0), BigInt(0xa1))
+      val nw = Seq(BigInt(0xbeef0), (BigInt(1) << 240) + 0xbeef1) // Core-written data
+      val bw = Seq(BigInt(0xb0), BigInt(0xb1))
+
+      // ReadUnique miss: downstream ReadUnique, Home UC, Core CompData UC + CompAck.
+      t.issue(a, 1, CompactChiOpcode.Req.ReadUnique, expData = Some(true))
+      t.until("ReadUnique")(t.downReqs.size == 1)
+      val ru = t.downReqs.head
+      ru.op shouldBe DownstreamOpcode.ReadUnique.litValue
+      ru.expCompAck shouldBe true
+      t.downData(ru.txn, DownstreamDataOpcode.CompData, aw, resp = 2, dbid = 41)
+      t.readDone(1, aw)
+      t.upDatResp(1) shouldBe 2 // UC
+      t.until("refill CompAck")(t.downRsps.exists(_.txn == 41))
+      t.coreRsp(CompactChiOpcode.Rsp.CompAck, t.upDatDbid(1))
+      t.idle()
+      dut.io.resources.responses.expect(0.U)
+
+      // WriteBackFull: CompDBIDResp, then CopyBackWrData UC_PD to that DBID; no downstream traffic.
+      t.evt(a, 2, CompactChiOpcode.Evt.WriteBackFull)
+      t.until("CompDBIDResp")(t.upRsps.exists(_.txn == 2))
+      val c = t.upRsps.find(_.txn == 2).get
+      c.op shouldBe CompactChiOpcode.Rsp.CompDBIDResp.litValue
+      c.tgt shouldBe 2
+      c.respErr shouldBe 0
+      t.coreData(CompactChiOpcode.Dat.CopyBackWrData, c.dbID, nw, resp = 6)
+      t.idle()
+      t.downReqs.size shouldBe 1
+      t.hit(a, 3, nw)
+
+      // ReadShared then Evict: Comp to the Core, line stays in L2 without a client.
+      t.issue(b, 4, CompactChiOpcode.Req.ReadShared, expData = Some(true))
+      t.until("ReadNotSharedDirty")(t.downReqs.size == 2)
+      t.downReqs(1).op shouldBe DownstreamOpcode.ReadNotSharedDirty.litValue
+      t.downData(t.downReqs(1).txn, DownstreamDataOpcode.CompData, bw, resp = 1, dbid = 44)
+      t.readDone(4, bw)
+      t.upDatResp(4) shouldBe 1 // SC
+      t.until("refill CompAck")(t.downRsps.exists(_.txn == 44))
+      t.coreRsp(CompactChiOpcode.Rsp.CompAck, t.upDatDbid(4))
+      t.idle()
+      t.evt(b, 5, CompactChiOpcode.Evt.Evict)
+      t.until("Evict Comp")(t.upRsps.exists(_.txn == 5))
+      t.upRsps.find(_.txn == 5).get.op shouldBe CompactChiOpcode.Rsp.Comp.litValue
+      t.idle()
+
+      // Home SnpUnique: neither line has a Core client, so L2 answers alone.
+      t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, a, 330)
+      t.until("SnpRespData UD")(t.downDats.count(_.txn == 330) == 2)
+      val sd = t.downDats.filter(_.txn == 330)
+      sd.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.SnpRespData.litValue)
+      sd.map(_.resp).distinct shouldBe Seq(BigInt(4)) // I_PD: the written-back data is dirty
+      sd.sortBy(_.id).map(_.data) shouldBe nw
+      t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, b, 331)
+      t.until("SnpResp SC")(t.downRsps.exists(_.txn == 331))
+      t.downRsps.find(_.txn == 331).get shouldBe DRsp(DownstreamResponseOpcode.SnpResp.litValue, 331, home, 0, 0)
+      t.idle()
+      t.upSnps shouldBe 0
+      t.downReqs.size shouldBe 2
     }
   }
 
