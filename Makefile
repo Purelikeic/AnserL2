@@ -18,7 +18,7 @@ export CHISEL_FIRTOOL_PATH
 endif
 endif
 
-.PHONY: compile unit unit-fast unit-focused test clean compactchi-test verilog lint init
+.PHONY: compile unit unit-fast unit-focused test-integration test clean verilog lint init
 
 clean:
 	@echo "Cleaning AnserL2 build outputs"
@@ -32,7 +32,7 @@ compile:
 unit:
 	$(MILL) anserL2.test
 
-# Fast unit tests: 6 core suites only (~5 minutes). Daily development.
+# Fast unit tests: 6 suites / 139 tests (~6 min). Daily development.
 unit-fast:
 	$(MILL) anserL2.test.testOnly \
 		anserl2.MainPipeSpec \
@@ -42,7 +42,7 @@ unit-fast:
 		anserl2.CCHIRXREQSpec \
 		anserl2.prefetch.PBestOffsetPrefetchSpec
 
-# Focused unit tests: commit-critical suites. Commit gate.
+# Focused unit tests: 13 suites / 163 tests (~17 min). Commit gate.
 unit-focused:
 	$(MILL) anserL2.test.testOnly \
 		anserl2.MainPipeSpec \
@@ -50,14 +50,18 @@ unit-focused:
 		anserl2.RequestBufferSpec \
 		anserl2.RequestArbSpec \
 		anserl2.CCHIRXREQSpec \
-		anserl2.PBestOffsetPrefetchSpec \
-		anserl2.SnoopIntegrationSpec \
-		anserl2.MMIOBridgeSpec \
-		anserl2.MMIORetrySpec \
-		anserl2.FlushCtlSpec \
-		anserl2.WriteBackCtlSpec \
-		anserl2.UpstreamRespCtlSpec \
-		anserl2.L2CacheIntegrationSpec
+		anserl2.prefetch.PBestOffsetPrefetchSpec \
+		anserl2.PrefetchConflictSpec \
+		anserl2.PrefetchArbitrationSpec \
+		anserl2.CompactChiIdLayoutSpec \
+		anserl2.L2CacheSpec \
+		anserl2.L2SliceSpec \
+		anserl2.EvictSpec \
+		anserl2.IndexedTreadleSpec
+
+# Top-level L2Cache smoke tests (1 suite / 5 tests). Not in unit-focused.
+test-integration:
+	$(MILL) anserL2.test.testOnly anserl2.L2CacheIntegrationSpec
 
 # Mill unit regression only. Compact CHI node integration is a separate target.
 test:

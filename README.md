@@ -22,7 +22,7 @@ The repository is at an initial RTL development complete milestone. The current 
 - PBOP physical prefetch training and terminal feedback;
 - critical-beat early restart with partial/full replay and shared response DBID lifetime;
 - ChiselTest unit, slice and top-level regressions;
-- a standalone Compact CHI Verilator test frontend with independent protocol, storage and architectural checkers.
+- the `l2-test` Compact CHI Verilator frontend as a submodule (not wired into any Makefile gate; see [Native tester](#native-tester)).
 
 The current default L2 geometry is 1 MiB total, four slices, eight ways, 512 sets per slice, 64-byte lines, two 32-byte data beats, 16 MSHRs per slice and eight WriteBackBuffer/Snoop reservation entries per slice.
 
@@ -59,8 +59,7 @@ src/main/scala/anserl2/
   utils/                       Replacement and local helpers
 
 src/test/scala/anserl2/         ChiselTest module and integration suites
-src/test/*.py                   Test selectors, acceptance records and verification runners
-l2-test/                        Adapted Compact CHI tester submodule
+l2-test/                        Adapted Compact CHI tester submodule (manual use only)
 build.sc                        Mill modules and dependency declarations
 Makefile                        Build, unit, RTL and integration targets
 ```
@@ -79,9 +78,9 @@ The versions used by `build.sc` are:
 - ChiselTest 6.0.0 for the test module;
 - Mill as the build tool.
 
-The local toolchain also needs a working JDK, Python 3 and GNU Make. Chisel invokes CIRCT `firtool` during SystemVerilog emission. The default Chisel tool download is version 1.62.1; on Apple Silicon, use a native firtool binary through `CHISEL_FIRTOOL_PATH` when the cached default binary cannot run natively.
+The local toolchain also needs a working JDK and GNU Make. Chisel invokes CIRCT `firtool` during SystemVerilog emission. The default Chisel tool download is version 1.62.1; on Apple Silicon, use a native firtool binary through `CHISEL_FIRTOOL_PATH` when the cached default binary cannot run natively.
 
-### Standalone Compact CHI integration tests
+### Native tester (manual use only)
 
 The `l2-test` submodule builds a C++20 Verilator host and uses:
 
@@ -92,7 +91,7 @@ The `l2-test` submodule builds a C++20 Verilator host and uses:
 - `make`;
 - LZ4 development headers and library for the native tester build.
 
-Initialize the submodule before using the integration targets:
+Initialize the submodule before building it:
 
 ```sh
 git submodule update --init --recursive
@@ -108,8 +107,8 @@ Run commands from the repository root.
 # Compile the Chisel modules
 make compile
 
-# Run the complete module/Slice unit scope selected by run-units.py
-make unit
+# Run the daily unit scope (6 suites)
+make unit-fast
 
 # Emit SystemVerilog
 make verilog
@@ -131,115 +130,31 @@ The path must point to the directory containing `firtool`, not to the binary its
 
 ## Test targets
 
-### ChiselTest
+All test gates call Mill directly. There is no runner script, lock file or acceptance JSON; record the pass count and HEAD by hand when evidence is needed.
 
-```sh
-# Fast development scope
-make unit-fast
+| Target | Scope | Suites / tests | Wall time (M-series, measured 2026-10-27) | Use |
+| --- | --- | --- | --- | --- |
+| `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
+| `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
+| `make test-integration` | `L2CacheIntegrationSpec` only (not in `unit-focused`) | 1 / 5 | ~3 min | top-level smoke |
+| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec` and `L2CacheIntegrationSpec` | 48 / 306 | ~21 min | release gate |
 
-# Focused scope, including the real L2Cache seam and prefetch conflict tests
-make unit-focused
+`unit` now includes `L2CacheSpec`, which the removed `run-units.py` used to exclude; that and the new `L2CacheIntegrationSpec` account for the change from the old 46 / 296.
 
-# Complete project Mill target, including top-level L2Cache suites
-make test
-```
+The `SlowTest` and `FocusedTest` tags in `src/test/scala/anserl2/TestTags.scala` are kept for ad hoc filtering (`mill anserL2.test -l SlowTest`); no gate depends on them.
 
-`make unit`, `make unit-fast` and `make unit-focused` run `src/test/run-units.py`. The script serializes Mill execution under `build/verification.lock` and records source and runner digests in the corresponding `build/*-acceptance.json` file. The ordinary `unit` scope excludes the slow top-level `L2CacheSpec`; `unit-focused` includes the main top-level integration seam; `make test` runs the complete Mill test target.
+`L2CacheIntegrationSpec` holds five top-level smoke tests: read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, and `ReadNoSnp` MMIO forwarding. It does not yet cover CMO, dirty-victim WriteBackFull/Evict, Snoop with CompAck/forward/DCT, or ordered MMIO with ReadReceipt/DBIDRespOrd and multi-Home SAM.
 
 To run one suite directly:
 
 ```sh
 mill anserL2.test.testOnly anserl2.L2CacheSpec
-mill anserL2.test.testOnly anserl2.MSHRCtlSpec
+mill anserL2.test.testOnly anserl2.prefetch.PBestOffsetPrefetchSpec
 ```
 
-### Compact CHI tester foundation
+### Native tester
 
-Build and validate the host-side tester components before running a DUT profile:
-
-```sh
-make tester-foundation
-```
-
-This checks the independent memory model, Home model, requester, trace, directory, DataStorage, Snoop, transition, transport and related checker components. It is host/tester evidence, not DUT architectural acceptance.
-
-### Finite DUT profiles
-
-All finite profiles build the current RTL and native Compact CHI runner, then run seeded traces with independent checkers:
-
-```sh
-make deterministic-test
-make random-read-test
-make lower-snoop-test
-make victim-test
-make node-actions-test
-make configured-node-test
-make random-actions-test
-```
-
-The default seeds are controlled by `SEEDS`:
-
-```sh
-make victim-test SEEDS="42 7"
-```
-
-The input configuration can be changed with `TLTEST_INI`; the mixed-operation profile uses `RANDOM_ACTIONS_INI`:
-
-```sh
-TLTEST_INI=/path/to/cchitest.ini make configured-node-test SEEDS="42"
-RANDOM_ACTIONS_INI=/path/to/random-actions.ini make random-actions-test SEEDS="42"
-```
-
-### Sustained verification
-
-The supported pressure and endpoint verification target is:
-
-```sh
-make verification-test
-```
-
-Useful overrides are:
-
-```sh
-make verification-test \
-  SEEDS="42 7" \
-  STRESS_CYCLES=20000 \
-  STRESS_INI=/path/to/stress.ini
-```
-
-This is a bounded supported profile. It checks real handshakes, stalls, Retry/P-Credit activity, endpoint completion, storage/resource drain and selected architectural transitions. It is not a complete formal protocol signoff.
-
-### Direct Compact CHI build and run
-
-After generating RTL:
-
-```sh
-make compactchi-test
-```
-
-The target builds `l2-test`'s Verilator host, runs the default Compact CHI configuration and stores evidence under `build/`. The default fixture contains one coherent L1D-like node, two transient TL-UL-like nodes representing L1I and PTW, and one MMIO node.
-
-The lower-level commands are:
-
-```sh
-make verilog
-make -C l2-test compactchi-build \
-  THREADS_BUILD=4 \
-  DUT_SV="$PWD/build/L2Cache.sv" \
-  COMPACTCHI_OBJ_DIR="$PWD/build/compactchi-obj"
-```
-
-The native runner is then produced at the requested object directory. The exact run/check command and profile contract are documented in [l2-test/main/CompactCHI/README.md](l2-test/main/CompactCHI/README.md).
-
-### PBOP stream qualification
-
-The fixed PBOP stream uses the repository fixture at `src/test/config/pbop-stream.ini`:
-
-```sh
-make pbop-stream-test
-```
-
-This is a bounded physical prefetch qualification. It checks accepted training, predicted requests, terminal feedback, page-crossing suppression and resource drain. VBOP/TLB behavior is intentionally deferred.
+The `l2-test` submodule still contains the C++20 Verilator Compact CHI host, but this repository's Makefile targets for it (`compactchi-test`, `tester-foundation`, the finite DUT profiles, `verification-test`, `pbop-stream-test`) and the `src/test/*.py` runners were removed. No gate runs it. Its own build is documented in [l2-test/main/CompactCHI/README.md](l2-test/main/CompactCHI/README.md).
 
 ## Generated outputs and cleanup
 
@@ -253,10 +168,7 @@ make clean
 
 ## Performance baseline
 
-A single-seed sustained Compact CHI baseline is recorded in:
-
-- [build/performance-baseline.md](build/performance-baseline.md);
-- [build/performance-baseline.json](build/performance-baseline.json).
+A single-seed sustained Compact CHI baseline was recorded under `build/performance-baseline.{md,json}` by the native tester. Those files are not in the current `build/`, and the targets that produced them were removed, so the baseline cannot be regenerated with the current Makefile. This is a known gap from retiring the native tester, not a neutral change: there is currently no throughput evidence for the RTL at HEAD.
 
 The baseline measures stream, low-memory-latency stream, same-set conflict and mixed CMO/writeback/MMIO traffic. It is a relative architectural baseline, not a frequency target or a comparison against CoupledL2.
 
