@@ -1726,6 +1726,55 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "let Home Snoops downgrade and invalidate a prefetched line" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (dut, t) =>
+      val a = BigInt(0x1000) // Slice 0
+      val w = Seq(BigInt(0x8a0), BigInt(0x8a1))
+      def prefetch(addr: BigInt): Unit = {
+        val q = dut.io.prefetchTask
+        q.bits.address.poke(addr.U)
+        q.bits.unique.poke(false.B)
+        q.bits.source.poke(0.U)
+        q.bits.traceTag.poke(false.B)
+        q.valid.poke(true.B)
+        t.until("prefetch ready")(q.ready.peek().litToBoolean)
+        t.tick()
+        q.valid.poke(false.B)
+      }
+
+      prefetch(a)
+      t.until("prefetch read")(t.downReqs.size == 1)
+      t.downReqs(0).op shouldBe DownstreamOpcode.ReadNotSharedDirty.litValue
+      t.downReqs(0).addr shouldBe a
+      t.downData(t.downReqs(0).txn, DownstreamDataOpcode.CompData, w, resp = 2, dbid = 41)
+      t.until("prefetch CompAck")(t.downRsps.exists(_.txn == 41))
+      t.idle()
+      t.upRsps shouldBe empty
+      t.upDats shouldBe empty
+
+      // A resident line drops a repeated prefetch without a downstream request.
+      prefetch(a)
+      t.idle()
+      t.downReqs.size shouldBe 1
+
+      // SnpShared keeps SC; SnpUnique invalidates; neither reaches the Core.
+      t.homeSnoop(DownstreamSnoopOpcode.SnpShared, a, 360)
+      t.until("SnpResp SC")(t.downRsps.exists(_.txn == 360))
+      t.downRsps.find(_.txn == 360).get shouldBe DRsp(DownstreamResponseOpcode.SnpResp.litValue, 360, home, 1, 0)
+      t.idle()
+      t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, a, 361)
+      t.until("SnpResp I")(t.downRsps.exists(_.txn == 361))
+      t.downRsps.find(_.txn == 361).get shouldBe DRsp(DownstreamResponseOpcode.SnpResp.litValue, 361, home, 0, 0)
+      t.idle()
+      t.downDats shouldBe empty
+      t.upSnps shouldBe 0
+
+      // The demand read misses again.
+      t.acquire(a, 1, w, resp = 1)
+      t.readDone(1, w)
+    }
+  }
+
   // T4A_TESTS
 }
 
