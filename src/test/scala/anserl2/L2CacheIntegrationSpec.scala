@@ -1164,6 +1164,74 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "answer SnpUniqueFwd by invalidating and forwarding UD/SC data with DCT" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (dut, t) =>
+      val dirty = BigInt(0x1000) // Slice 0
+      val clean = BigInt(0x1040) // Slice 1
+      val absent = BigInt(0x1080) // Slice 2, never filled
+      val dw = Seq(BigInt(0xd1), BigInt(0xd2))
+      val cw = Seq(BigInt(0xc1), BigInt(0xc2))
+      t.acquire(dirty, 1, dw, resp = 6); t.readDone(1, dw); t.idle()
+      t.acquire(clean, 2, cw, resp = 1); t.readDone(2, cw); t.idle()
+
+      def snoop(addr: BigInt, txn: Int, fwdTxn: Int): Unit = {
+        val s = dut.io.downSnp.bits
+        s.opcode.poke(DownstreamSnoopOpcode.SnpUniqueFwd)
+        s.addr.poke((addr >> 3).U)
+        s.txnID.poke(txn.U)
+        s.srcID.poke(home.U)
+        s.fwdNID.poke(30.U)
+        s.fwdTxnID.poke(fwdTxn.U)
+        s.retToSrc.poke(false.B)
+        s.ns.poke(false.B)
+        s.traceTag.poke(false.B)
+        dut.io.downSnp.valid.poke(true.B)
+        t.until(s"Snoop $txn ready")(dut.io.downSnp.ready.peek().litToBoolean)
+        t.tick()
+        dut.io.downSnp.valid.poke(false.B)
+      }
+      def dct(fwdTxn: Int, snpTxn: Int, w: Seq[BigInt], resp: Int): Unit = {
+        t.until(s"DCT $fwdTxn")(t.downDats.count(_.txn == fwdTxn) == 2)
+        val beats = t.downDats.filter(_.txn == fwdTxn)
+        beats.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.CompData.litValue)
+        beats.map(_.tgt).distinct shouldBe Seq(BigInt(30))
+        beats.map(_.homeNID).distinct shouldBe Seq(BigInt(home))
+        beats.map(_.dbID).distinct shouldBe Seq(BigInt(snpTxn))
+        beats.map(_.resp).distinct shouldBe Seq(BigInt(resp))
+        beats.map(_.id) shouldBe Seq(0, 2)
+        beats.map(_.data) shouldBe w
+      }
+
+      // UD: no data to Home; SnpRespFwded I with FwdState UD_PD, dirty data forwarded.
+      snoop(dirty, 310, 70)
+      t.until("SnpRespFwded UD")(t.downRsps.exists(_.txn == 310))
+      t.downRsps.find(_.txn == 310).get shouldBe DRsp(DownstreamResponseOpcode.SnpRespFwded.litValue, 310, home, 0, 6)
+      dct(70, 310, dw, resp = 6)
+      t.idle()
+      t.downDats.exists(_.txn == 310) shouldBe false
+
+      // SC: SnpRespFwded I, forwarding UC (Home has removed every other copy).
+      snoop(clean, 311, 71)
+      t.until("SnpRespFwded UC")(t.downRsps.exists(_.txn == 311))
+      t.downRsps.find(_.txn == 311).get shouldBe DRsp(DownstreamResponseOpcode.SnpRespFwded.litValue, 311, home, 0, 2)
+      dct(71, 311, cw, resp = 2)
+      t.idle()
+
+      // Miss: plain SnpResp I, no DCT.
+      val datBefore = t.downDats.size
+      snoop(absent, 312, 72)
+      t.until("SnpResp on miss")(t.downRsps.exists(_.txn == 312))
+      t.downRsps.find(_.txn == 312).get shouldBe DRsp(DownstreamResponseOpcode.SnpResp.litValue, 312, home, 0, 0)
+      t.idle()
+      t.downDats.size shouldBe datBefore
+
+      // Both lines were invalidated: each read misses again.
+      t.acquire(dirty, 3, dw, resp = 1); t.readDone(3, dw); t.idle()
+      t.acquire(clean, 4, cw, resp = 1); t.readDone(4, cw)
+      t.upSnps shouldBe 0
+    }
+  }
+
   // T4A_TESTS
 }
 
