@@ -1775,6 +1775,48 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "answer a Snoop that hits a dirty victim awaiting CompDBIDResp" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      val addrs = Seq(0x1080, 0x1280, 0x1480).map(BigInt(_)) // Slice 2, set 0
+      val words = addrs.indices.map(i => Seq(BigInt(0x4100 + i), (BigInt(1) << 241) + i))
+      for (i <- 0 until 2) {
+        t.acquire(addrs(i), 1 + i, words(i), resp = 6); t.readDone(1 + i, words(i)); t.idle()
+      }
+      val before = t.downReqs.size
+      t.issue(addrs(2), 3, CompactChiOpcode.Req.ReadOnce)
+      t.until("refill read")(t.downReqs.size > before)
+      t.downData(t.downReqs(before).txn, DownstreamDataOpcode.CompData, words(2), resp = 1, dbid = 43)
+      t.until("WriteBackFull")(t.downReqs.exists(_.op == DownstreamOpcode.WriteBackFull.litValue))
+      val wbf = t.downReqs.find(_.op == DownstreamOpcode.WriteBackFull.litValue).get
+      wbf.addr shouldBe addrs(0)
+
+      // Home snoops the victim before its CompDBIDResp: L2 answers from the
+      // WriteBackBuffer and passes the dirty data with the Snoop response.
+      t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, addrs(0), 370)
+      t.until("SnpRespData on victim")(t.downDats.count(_.txn == 370) == 2)
+      val sd = t.downDats.filter(_.txn == 370)
+      sd.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.SnpRespData.litValue)
+      sd.map(_.resp).distinct shouldBe Seq(BigInt(4)) // I_PD
+      sd.sortBy(_.id).map(_.data) shouldBe words(0)
+
+      // The WriteBackFull still completes, now as CopyBackWrData_I.
+      t.response(wbf.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 74)
+      t.until("victim data")(t.downDats.count(_.txn == 74) == 2)
+      val wb = t.downDats.filter(_.txn == 74)
+      wb.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.CopyBackWrData.litValue)
+      wb.map(_.resp).distinct shouldBe Seq(BigInt(0)) // I
+      wb.map(_.id) shouldBe Seq(0, 2)
+      t.readDone(3, words(2))
+      t.idle()
+      t.upSnps shouldBe 0
+      t.downRsps.exists(_.txn == 370) shouldBe false
+
+      // The victim is gone; the other two lines hit.
+      t.hit(addrs(1), 4, words(1))
+      t.hit(addrs(2), 5, words(2))
+    }
+  }
+
   // T4A_TESTS
 }
 

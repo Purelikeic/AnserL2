@@ -143,7 +143,7 @@ All test gates call Mill directly. There is no runner script, lock file or accep
 
 The `SlowTest` and `FocusedTest` tags in `src/test/scala/anserl2/TestTags.scala` are kept for ad hoc filtering (`mill anserL2.test -l SlowTest`); no gate depends on them.
 
-`L2CacheIntegrationSpec` holds five top-level smoke tests (read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, `ReadNoSnp` MMIO forwarding) and eleven protocol scenarios:
+`L2CacheIntegrationSpec` holds five top-level smoke tests (read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, `ReadNoSnp` MMIO forwarding) and sixteen protocol scenarios:
 
 - CMO: `CleanShared` on a dirty line → `WriteCleanFull` + `CopyBackWrData` → `CleanShared` → `CompCMO`; then `CleanInvalid` → `Evict` → `CleanInvalid` → `CompCMO`, checked by a real miss.
 - Dirty victim: `WriteBackFull`, `CopyBackWrData` only after `CompDBIDResp` (DataID 0/2, TxnID = DBID), refill held until the victim leaves.
@@ -156,10 +156,15 @@ The `SlowTest` and `FocusedTest` tags in `src/test/scala/anserl2/TestTags.scala`
 - Core EVT: `WriteBackFull` → `CompDBIDResp` → Core `CopyBackWrData` installs UD in L2; `Evict` → `Comp` drops the Core client, so a later Home Snoop is answered without an upstream Snoop.
 - Upgrades: `ReadUnique` on SC and `MakeUnique` on a miss go downstream with CompAck; a Home `SnpUnique` then becomes `SnpToInvalid` and the Core's dirty `SnpRespData` goes to Home.
 - Non-forwarding Snoops on dirty lines: `SnpOnce`, `SnpCleanShared`, `SnpShared`, `SnpClean` and `SnpUnique` responses from L2 state, and `SnpShared` → `SnpToShared` → Core `SnpRespData_SC_PD` with the Core data kept in L2 as SC.
+- Separated refill: `DataSepResp` + `RespSepData` in either order; `CompAck` waits for both and uses the `RespSepData` SrcID/DBID.
+- Refill errors: `RespErr=DERR` or Poison reaches the Core as DERR and the line stays marked; `NDERR` reaches the Core as NDERR and nothing is installed.
+- Stash: `StashShared`/`StashUnique` refill without CompData; `CompStash` only when `ExpCompStash=1`, also on a hit.
+- Prefetched line: no upstream response, a repeated prefetch is dropped, and Home `SnpShared`/`SnpUnique` downgrade and invalidate it without an upstream Snoop.
+- Nested victim Snoop: Home `SnpUnique` hits a dirty victim waiting for `CompDBIDResp`; L2 returns `SnpRespData_I_PD` from the WriteBackBuffer, then completes the writeback with `CopyBackWrData_I`.
 
 `CoreIntegrationSpec` is the minimal Core ↔ L2Cache ↔ Home loop from the integration contract (`docs/l2cache/CoreIntegration.md`): all sidebands tied off and the first request issued after `resources.ready`; ReadShared miss with CompAck on both sides; Home `SnpUnique` → `SnpToInvalid` → Core `SnpResp` → Home `SnpResp`; MMIO `ReadNoSnp` bypass; boundary assertion for an unsupported opcode.
 
-Not covered at the top level: Stash, prefetch interaction with Snoops, RespErr/Poison paths and `DataSepResp`/`RespSepData` refills.
+Not covered at the top level: Snoop/refill races and other same-line victim-race interleavings, PBOP-generated prefetches, and `flush`.
 
 To run one suite directly:
 
