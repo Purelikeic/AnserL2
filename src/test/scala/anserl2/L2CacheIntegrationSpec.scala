@@ -1464,6 +1464,77 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "upgrade with ReadUnique/MakeUnique and return Core dirty data on a Home Snoop" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      val c = BigInt(0x1080) // Slice 2
+      val d = BigInt(0x10c0) // Slice 3
+      val sw = Seq(BigInt(0xc0), BigInt(0xc1))
+      val cw = Seq(BigInt(0xcc0), (BigInt(1) << 220) + 0xcc1) // Core-written data
+      val dw = Seq(BigInt(0xdd0), (BigInt(1) << 210) + 0xdd1)
+
+      def coreAck(dbid: BigInt): Unit = {
+        t.coreRsp(CompactChiOpcode.Rsp.CompAck, dbid)
+        t.idle()
+      }
+      /** Home SnpUnique on a line the Core owns: SnpToInvalid upstream, Core
+        * SnpRespData I_PD, then downstream SnpRespData I_PD with the Core data. */
+      def snoopCore(addr: BigInt, txn: Int, w: Seq[BigInt]): Unit = {
+        val snps = t.upSnpLog.size
+        t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, addr, txn)
+        t.until(s"upstream Snoop $txn")(t.upSnpLog.size == snps + 1)
+        val (op, snpTxn, _) = t.upSnpLog.last
+        op shouldBe CompactChiOpcode.Snp.SnpToInvalid.litValue
+        t.downDats.exists(_.txn == txn) shouldBe false
+        t.coreData(CompactChiOpcode.Dat.SnpRespData, snpTxn, w, resp = 4)
+        t.until(s"SnpRespData $txn")(t.downDats.count(_.txn == txn) == 2)
+        val beats = t.downDats.filter(_.txn == txn)
+        beats.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.SnpRespData.litValue)
+        beats.map(_.resp).distinct shouldBe Seq(BigInt(4))
+        beats.sortBy(_.id).map(_.data) shouldBe w
+        t.idle()
+      }
+
+      // ReadShared miss -> SC, then ReadUnique on SC upgrades through downstream ReadUnique.
+      t.issue(c, 1, CompactChiOpcode.Req.ReadShared, expData = Some(true))
+      t.until("ReadNotSharedDirty")(t.downReqs.size == 1)
+      t.downData(t.downReqs(0).txn, DownstreamDataOpcode.CompData, sw, resp = 1, dbid = 41)
+      t.readDone(1, sw)
+      t.until("refill CompAck 41")(t.downRsps.exists(_.txn == 41))
+      coreAck(t.upDatDbid(1))
+      t.issue(c, 2, CompactChiOpcode.Req.ReadUnique, expData = Some(true))
+      t.until("ReadUnique upgrade")(t.downReqs.size == 2)
+      val ru = t.downReqs(1)
+      ru.op shouldBe DownstreamOpcode.ReadUnique.litValue
+      ru.addr shouldBe c
+      ru.expCompAck shouldBe true
+      t.downData(ru.txn, DownstreamDataOpcode.CompData, sw, resp = 2, dbid = 42)
+      t.readDone(2, sw)
+      t.upDatResp(2) shouldBe 2 // UC
+      t.until("refill CompAck 42")(t.downRsps.exists(_.txn == 42))
+      coreAck(t.upDatDbid(2))
+      t.upSnps shouldBe 0
+      snoopCore(c, 340, cw)
+
+      // MakeUnique miss: downstream MakeUnique, Home Comp UC, Core Comp, CompAck on both sides.
+      t.issue(d, 3, CompactChiOpcode.Req.MakeUnique, expData = Some(false))
+      t.until("MakeUnique")(t.downReqs.size == 3)
+      val mu = t.downReqs(2)
+      mu.op shouldBe DownstreamOpcode.MakeUnique.litValue
+      mu.addr shouldBe d
+      mu.expCompAck shouldBe true
+      t.response(mu.txn, DownstreamResponseOpcode.Comp, dbid = 43, resp = 2)
+      t.until("Core Comp")(t.upRsps.exists(_.txn == 3))
+      val comp = t.upRsps.find(_.txn == 3).get
+      comp.op shouldBe CompactChiOpcode.Rsp.Comp.litValue
+      comp.respErr shouldBe 0
+      t.upDats.exists(_.txn == 3) shouldBe false
+      t.until("MakeUnique CompAck 43")(t.downRsps.exists(_.txn == 43))
+      coreAck(comp.dbID)
+      snoopCore(d, 341, dw)
+      t.downReqs.size shouldBe 3
+    }
+  }
+
   // T4A_TESTS
 }
 
