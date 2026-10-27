@@ -558,6 +558,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     val downRsps = scala.collection.mutable.ArrayBuffer.empty[DRsp]
     val upDats = scala.collection.mutable.ArrayBuffer.empty[UDat]
     val upRsps = scala.collection.mutable.ArrayBuffer.empty[URsp]
+    // (allowRetry, pCrdType) of each entry in downReqs.
+    val downReqRetry = scala.collection.mutable.ArrayBuffer.empty[(Boolean, BigInt)]
     var upSnps = 0
 
     dut.io.l2NodeId.poke(1.U)
@@ -589,6 +591,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
         downReqs += DReq(q.bits.opcode.peek().litValue, q.bits.addr.peek().litValue,
           q.bits.txnID.peek().litValue, q.bits.srcID.peek().litValue, q.bits.tgtID.peek().litValue,
           q.bits.order.peek().litValue, q.bits.expCompAck.peek().litToBoolean)
+      if (fire(q.valid, q.ready))
+        downReqRetry += ((q.bits.allowRetry.peek().litToBoolean, q.bits.pCrdType.peek().litValue))
       val td = dut.io.downTxDat
       if (fire(td.valid, td.ready)) {
         td.bits.srcID.expect(1.U)
@@ -679,7 +683,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       }
     }
 
-    def response(txn: BigInt, opcode: UInt, dbid: Int = 0, src: Int = home): Unit = {
+    def response(txn: BigInt, opcode: UInt, dbid: Int = 0, src: Int = home, kind: Int = 0): Unit = {
       val b = dut.io.downRsp.bits
       b.opcode.poke(opcode)
       b.txnID.poke(txn.U)
@@ -688,7 +692,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       b.dbID.poke(dbid.U)
       b.respErr.poke(0.U)
       b.resp.poke(0.U)
-      b.pCrdType.poke(0.U)
+      b.pCrdType.poke(kind.U)
       b.cBusy.poke(0.U)
       b.traceTag.poke(false.B)
       dut.io.downRsp.valid.poke(true.B)
@@ -1021,6 +1025,83 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       for (_ <- 0 until 8) t.tick()
       t.downReqs.size shouldBe 3
       t.upSnps shouldBe 0
+    }
+  }
+
+  it should "route RetryAck/PCrdGrant across Slices, hold early credits and retry a dirty victim" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (dut, t) =>
+      val a = BigInt(0x1040) // Slice 1
+      val b = BigInt(0x1080) // Slice 2
+      val aw = Seq(BigInt(0xa1), BigInt(0xa2))
+      val bw = Seq(BigInt(0xb1), BigInt(0xb2))
+      t.issue(a, 1, CompactChiOpcode.Req.ReadOnce)
+      t.until("read A")(t.downReqs.size == 1)
+      t.issue(b, 2, CompactChiOpcode.Req.ReadOnce)
+      t.until("read B")(t.downReqs.size == 2)
+      val (ra, rb) = (t.downReqs(0), t.downReqs(1))
+      (downSlice(ra.txn), downSlice(rb.txn)) shouldBe ((1, 2))
+      t.downReqRetry.take(2) shouldBe Seq((true, BigInt(0)), (true, BigInt(0)))
+
+      // A credit that arrives before any RetryAck is held, not lost and not used.
+      t.response(0xfff, DownstreamResponseOpcode.PCrdGrant, kind = 3)
+      dut.io.resources.credits.expect(1.U)
+      t.response(rb.txn, DownstreamResponseOpcode.RetryAck, kind = 3)
+      t.response(ra.txn, DownstreamResponseOpcode.RetryAck, kind = 5)
+      // B matches the held credit; A (type 5) keeps waiting.
+      t.until("B reissue")(t.downReqs.size == 3)
+      t.downReqs(2) shouldBe rb
+      t.downReqRetry(2) shouldBe ((false, BigInt(3)))
+      for (_ <- 0 until 10) t.tick()
+      t.downReqs.size shouldBe 3
+      dut.io.resources.retryOwners.expect(1.U)
+      dut.io.resources.credits.expect(0.U)
+      // A credit from another Home matches no owner.
+      t.response(0xfff, DownstreamResponseOpcode.PCrdGrant, src = 9, kind = 5)
+      for (_ <- 0 until 10) t.tick()
+      t.downReqs.size shouldBe 3
+      t.response(0xfff, DownstreamResponseOpcode.PCrdGrant, kind = 5)
+      t.until("A reissue")(t.downReqs.size == 4)
+      t.downReqs(3) shouldBe ra
+      t.downReqRetry(3) shouldBe ((false, BigInt(5)))
+      dut.io.resources.retryOwners.expect(0.U)
+      dut.io.resources.credits.expect(1.U) // the Home 9 credit stays unmatched
+
+      t.downData(rb.txn, DownstreamDataOpcode.CompData, bw, resp = 1, dbid = 42)
+      t.downData(ra.txn, DownstreamDataOpcode.CompData, aw, resp = 1, dbid = 41)
+      t.readDone(1, aw)
+      t.readDone(2, bw)
+      t.idle()
+
+      // Dirty victim WriteBackFull retried with its credit, then completed.
+      val v = Seq(0x10c0, 0x12c0, 0x14c0).map(BigInt(_)) // Slice 3, set 0
+      val vw = v.indices.map(i => Seq(BigInt(0xc10 + i), BigInt(0xc20 + i)))
+      for (i <- 0 until 2) {
+        t.acquire(v(i), 3 + i, vw(i), resp = 6)
+        t.readDone(3 + i, vw(i))
+        t.idle()
+      }
+      val before = t.downReqs.size
+      t.issue(v(2), 5, CompactChiOpcode.Req.ReadOnce)
+      t.until("refill read")(t.downReqs.size > before)
+      t.downData(t.downReqs(before).txn, DownstreamDataOpcode.CompData, vw(2), resp = 1, dbid = 45)
+      t.until("WriteBackFull")(t.downReqs.drop(before).exists(_.op == DownstreamOpcode.WriteBackFull.litValue))
+      val wi = t.downReqs.indexWhere(_.op == DownstreamOpcode.WriteBackFull.litValue)
+      val wbf = t.downReqs(wi)
+      t.downReqRetry(wi) shouldBe ((true, BigInt(0)))
+      t.response(wbf.txn, DownstreamResponseOpcode.RetryAck, kind = 7)
+      for (_ <- 0 until 6) t.tick()
+      t.downDats shouldBe empty
+      t.response(0xfff, DownstreamResponseOpcode.PCrdGrant, kind = 7)
+      t.until("WriteBackFull reissue")(t.downReqs.size == wi + 2)
+      t.downReqs(wi + 1) shouldBe wbf
+      t.downReqRetry(wi + 1) shouldBe ((false, BigInt(7)))
+      t.response(wbf.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 75)
+      t.until("victim data")(t.downDats.count(_.txn == 75) == 2)
+      t.downDats.filter(_.txn == 75).map(_.data) shouldBe vw(0)
+      t.readDone(5, vw(2))
+      t.idle()
+      dut.io.resources.retryOwners.expect(0.U)
+      dut.io.resources.credits.expect(1.U)
     }
   }
 
