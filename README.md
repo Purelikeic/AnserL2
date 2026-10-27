@@ -136,8 +136,8 @@ All test gates call Mill directly. There is no runner script, lock file or accep
 | --- | --- | --- | --- | --- |
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
-| `make test-integration` | `L2CacheIntegrationSpec` only (not in `unit-focused`) | 1 / 9 | ~5 min | top-level integration |
-| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec` and `L2CacheIntegrationSpec` | 48 / 310 | ~25 min | release gate |
+| `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 11 | ~8 min idle, 20 min under load | top-level integration |
+| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | 49 / 312 | ~28 min | release gate |
 
 `unit` now includes `L2CacheSpec`, which the removed `run-units.py` used to exclude; that and the new `L2CacheIntegrationSpec` account for the change from the old 46 / 296.
 
@@ -149,6 +149,8 @@ The `SlowTest` and `FocusedTest` tags in `src/test/scala/anserl2/TestTags.scala`
 - Dirty victim: `WriteBackFull`, `CopyBackWrData` only after `CompDBIDResp` (DataID 0/2, TxnID = DBID), refill held until the victim leaves.
 - Refill `CompAck` to `CompData.HomeNID` with TxnID = `CompData.DBID`; `SnpSharedFwd` on SC (`SnpRespFwded`) and UD (`SnpRespDataFwded`, SC_PD) with DCT `CompData` to `FwdNID`.
 - Ordered MMIO: `ReadReceipt` gates upstream data and the next `ReadNoSnp`; ordered `WriteNoSnpFull` completes with `DBIDRespOrd` + `Comp`; TgtID from a two-row SAM with `homeNodeId` fallback.
+
+`CoreIntegrationSpec` is the minimal Core ↔ L2Cache ↔ Home loop from the integration contract (`docs/l2cache/CoreIntegration.md`): all sidebands tied off and the first request issued after `resources.ready`; ReadShared miss with CompAck on both sides; Home `SnpUnique` → `SnpToInvalid` → Core `SnpResp` → Home `SnpResp`; MMIO `ReadNoSnp` bypass; boundary assertion for an unsupported opcode.
 
 Not covered at the top level: RetryAck/PCrdGrant, `Evict` with CompAck (`WriteEvictOrEvict`), Unique-type forwarded Snoops, and cross-Slice contention.
 
