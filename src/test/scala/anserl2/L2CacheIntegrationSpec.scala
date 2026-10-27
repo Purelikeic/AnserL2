@@ -1535,6 +1535,69 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "answer non-forwarding Snoops on dirty lines in L2 and in the Core" taggedAs(FocusedTest, SlowTest) in {
+    runTop() { (_, t) =>
+      val a = BigInt(0x1000) // Slice 0, L2 UD, no client
+      val b = BigInt(0x1040) // Slice 1, L2 UD, no client
+      val e = BigInt(0x1080) // Slice 2, Core UC then dirty
+      val aw = Seq(BigInt(0xa0), BigInt(0xa1))
+      val bw = Seq(BigInt(0xb0), BigInt(0xb1))
+      val ew = Seq(BigInt(0xe0), BigInt(0xe1))
+      val cw = Seq(BigInt(0xce0), (BigInt(1) << 230) + 0xce1) // Core-written data
+      t.acquire(a, 1, aw, resp = 6); t.readDone(1, aw); t.idle()
+      t.acquire(b, 2, bw, resp = 6); t.readDone(2, bw); t.idle()
+
+      def respData(txn: Int, resp: Int, w: Seq[BigInt]): Unit = {
+        t.until(s"SnpRespData $txn")(t.downDats.count(_.txn == txn) == 2)
+        val beats = t.downDats.filter(_.txn == txn)
+        beats.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.SnpRespData.litValue)
+        beats.map(_.tgt).distinct shouldBe Seq(BigInt(home))
+        beats.map(_.resp).distinct shouldBe Seq(BigInt(resp))
+        beats.sortBy(_.id).map(_.data) shouldBe w
+        t.idle()
+        t.downRsps.exists(_.txn == txn) shouldBe false
+      }
+      def resp(txn: Int, r: Int): Unit = {
+        t.until(s"SnpResp $txn")(t.downRsps.exists(_.txn == txn))
+        t.downRsps.find(_.txn == txn).get shouldBe DRsp(DownstreamResponseOpcode.SnpResp.litValue, txn, home, r, 0)
+        t.idle()
+        t.downDats.exists(_.txn == txn) shouldBe false
+      }
+
+      // a: SnpOnce keeps UD (SnpRespData_UD), SnpCleanShared passes dirty (UC_PD),
+      // then the clean UC line answers SnpShared without data (SC), SnpUnique (I).
+      t.homeSnoop(DownstreamSnoopOpcode.SnpOnce, a, 350); respData(350, 2, aw)
+      t.homeSnoop(DownstreamSnoopOpcode.SnpCleanShared, a, 351); respData(351, 6, aw)
+      t.homeSnoop(DownstreamSnoopOpcode.SnpShared, a, 352); resp(352, 1)
+      t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, a, 353); resp(353, 0)
+
+      // b: SnpShared passes dirty and keeps SC (SC_PD); SnpClean on SC is SnpResp_SC.
+      t.homeSnoop(DownstreamSnoopOpcode.SnpShared, b, 354); respData(354, 5, bw)
+      t.homeSnoop(DownstreamSnoopOpcode.SnpClean, b, 355); resp(355, 1)
+      t.hit(b, 3, bw)
+
+      // e: the Core holds UC and writes it; SnpShared becomes SnpToShared and the
+      // Core's SnpRespData_SC_PD goes downstream as SC_PD with the Core data.
+      val reads = t.downReqs.size
+      t.issue(e, 4, CompactChiOpcode.Req.ReadUnique, expData = Some(true))
+      t.until("ReadUnique")(t.downReqs.size == reads + 1)
+      t.downData(t.downReqs.last.txn, DownstreamDataOpcode.CompData, ew, resp = 2, dbid = 44)
+      t.readDone(4, ew)
+      t.until("refill CompAck 44")(t.downRsps.exists(_.txn == 44))
+      t.coreRsp(CompactChiOpcode.Rsp.CompAck, t.upDatDbid(4))
+      t.idle()
+      val snps = t.upSnpLog.size
+      t.homeSnoop(DownstreamSnoopOpcode.SnpShared, e, 356)
+      t.until("SnpToShared")(t.upSnpLog.size == snps + 1)
+      t.upSnpLog.last._1 shouldBe CompactChiOpcode.Snp.SnpToShared.litValue
+      t.coreData(CompactChiOpcode.Dat.SnpRespData, t.upSnpLog.last._2, cw, resp = 5)
+      respData(356, 5, cw)
+      // L2 keeps a clean SC copy of the Core data.
+      t.hit(e, 5, cw)
+      t.downReqs.size shouldBe reads + 1
+    }
+  }
+
   // T4A_TESTS
 }
 
