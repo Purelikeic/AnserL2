@@ -16,6 +16,7 @@ class TXDAT(val d: ChiParams, p: CacheParams) extends Module with HasCHIOpcodes 
   val io = IO(new Bundle {
     val in = Flipped(Decoupled(new TaskWithData(p)))
     val out = Decoupled(new CHIDAT(d))
+    val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val pipeStatusVec = Input(Vec(5, Valid(new PipeStatusWithCCHI(p))))
     val toReqArb = Output(new TXDATBlockBundle)
     val block = Output(Bool())
@@ -24,8 +25,9 @@ class TXDAT(val d: ChiParams, p: CacheParams) extends Module with HasCHIOpcodes 
     "CoupledL2 TXDAT requires two data beats of the configured line")
   assert(!io.in.valid || io.in.bits.task.toTXDAT, "txChannel is wrong for TXDAT")
 
-  val queue = Module(new Queue(new TaskBundle(p), p.mshrCount, flow = true))
-  val queueData = Module(new Queue(new DSBlock(p), p.mshrCount, flow = true))
+  private val queueDepth = math.max(4, p.mshrCount)
+  val queue = Module(new Queue(new TaskBundle(p), queueDepth, flow = true))
+  val queueData = Module(new Queue(new DSBlock(p), queueDepth, flow = true))
   queue.io.enq.valid := io.in.valid
   queue.io.enq.bits := io.in.bits.task
   queueData.io.enq.valid := io.in.valid
@@ -43,9 +45,9 @@ class TXDAT(val d: ChiParams, p: CacheParams) extends Module with HasCHIOpcodes 
     PopCount(Cat(pipeStatus_s2.map(s =>
       s.valid && Mux(s.bits.mshrTask, s.bits.txTarget(TxTarget.ChiDat), fromSnoop(s.bits))))) +
     queue.io.count
-  assert(inflightCnt <= p.mshrCount.U, "in-flight overflow at TXDAT")
-  val noSpaceForSnoop = inflightCnt >= p.mshrCount.U
-  val noSpaceForMSHR = inflightCnt >= (p.mshrCount - 2).U
+  assert(inflightCnt <= queueDepth.U, "in-flight overflow at TXDAT")
+  val noSpaceForSnoop = inflightCnt >= queueDepth.U
+  val noSpaceForMSHR = inflightCnt >= (queueDepth - 2).U
   io.toReqArb := 0.U.asTypeOf(new TXDATBlockBundle)
   io.toReqArb.blockSnpReqEntrance := noSpaceForSnoop
   io.toReqArb.blockMSHRReqEntrance := noSpaceForMSHR
@@ -82,7 +84,7 @@ class TXDAT(val d: ChiParams, p: CacheParams) extends Module with HasCHIOpcodes 
   io.out.bits.rsvdc := 0.U
   io.out.bits.dataSource := 0.U
   io.out.bits.tgtID := taskR.tgtID
-  io.out.bits.srcID := taskR.srcID
+  io.out.bits.srcID := io.l2NodeId
   io.out.bits.txnID := taskR.txnID
   io.out.bits.homeNID := taskR.homeNID
   io.out.bits.dbID := taskR.dbID

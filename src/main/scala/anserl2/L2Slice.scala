@@ -371,9 +371,11 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.downTxRsp.bits := downTxRsp.io.out.bits
   downTxRsp.io.out.ready := io.downTxRsp.ready
   downTxDat.io.in <> chiDatQueue.io.deq
+  downTxDat.io.l2NodeId := io.l2NodeId
   dctTxDat.io.in.valid := dctQueue.io.deq.valid
   dctTxDat.io.in.bits := Mux(dctQueue.io.deq.valid,
     dctQueue.io.deq.bits, 0.U.asTypeOf(new TaskWithData(p)))
+  dctTxDat.io.l2NodeId := io.l2NodeId
   dctQueue.io.deq.ready := dctTxDat.io.in.ready
   downDatArb.io.in(0) <> downTxDat.io.out
   downDatArb.io.in(1).valid := dctTxDat.io.out.valid

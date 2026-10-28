@@ -317,9 +317,9 @@ class CHIDAT(d: ChiParams) extends CHIBundle(d) {
   val respErr = UInt(RESPERR_WIDTH.W)
   val resp = UInt(RESP_WIDTH.W)
   val dataSource = UInt(DATASOURCE_WIDTH.W)
-  def fwdState = dataSource(FWDSTATE_WIDTH - 1, 0)
-  def dataPull = dataSource(DATAPULL_WIDTH - 1, 0)
-  def setFwdState(x: UInt): Unit = dataSource := x
+  def fwdState = dataSource
+  def dataPull = dataSource(2, 0)
+  def setFwdState(s: UInt): Unit = dataSource := Cat(0.U(1.W), s)
   val cBusy = UInt(CBUSY_WIDTH.W)
   val dbID = UInt(DBID_WIDTH.W)
   val ccID = UInt(CCID_WIDTH.W)
