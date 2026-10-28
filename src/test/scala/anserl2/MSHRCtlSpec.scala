@@ -137,7 +137,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "retain Snoop response tags across channels" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     for (withData <- Seq(false, true)) {
-      test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
         init(dut, p)
         driveAlloc(dut, 0, 7, hit = true)
         dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
@@ -180,7 +180,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "wait for full upgrade data without self-snoop or early beat" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 7, hit = true)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
@@ -220,7 +220,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "restore data response after requester invalidation" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 7, hit = true)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
@@ -260,7 +260,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "send one MSHR-indexed acquire after a prolonged queue stall" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.chiTXREQTask.ready.poke(false.B)
       dut.io.mshrAlloc_s3.bits.task.txnID.poke(77.U)
@@ -283,7 +283,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "read granted data for a hit upgrade and preserve dirty state" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = true)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
@@ -303,7 +303,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "back off after three retries and resume" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, 0, 0, 3)
       dut.clock.step()
@@ -329,7 +329,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   for (downstream <- Seq(false, true)) {
     it should s"leave alias ownership unchanged for a non-acquiring probe ($downstream)" in {
       val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-      test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
         init(dut, p)
         driveAlloc(dut, 0, 3, hit = true)
         dut.io.mshrAlloc_s3.bits.task.channel.poke(if (downstream) TaskChannel.Snp else TaskChannel.Req)
@@ -350,7 +350,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "reissue WriteEvictOrEvict with hints" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, 0, 0, 3)
       feedBeats(dut, 0, 7, 5)
@@ -394,7 +394,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "adapt every downstream Snoop row to the correct reverse probe" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       for (row <- SnoopCases.rows; state <- SnoopCases.states.drop(1)) {
         dut.reset.poke(true.B)
@@ -417,7 +417,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "accumulate simultaneous RSP and DAT errors for the same owner" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       for ((datError, rspError, denied, corrupt) <- Seq((2, 0, false, true),
         (3, 0, true, true), (0, 3, true, false), (2, 3, true, true))) {
@@ -451,7 +451,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "allocate the lowest free MSHR and broadcast its address" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 2, 0x44, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -468,7 +468,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "keep the request tag separate from the selected victim tag" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       dut.io.chiTXREQTask.ready.poke(false.B)
@@ -505,7 +505,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "route nested writeback by victim tag excluding CMO" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       dut.io.chiTXREQTask.ready.poke(false.B)
@@ -541,7 +541,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "write refill beats and schedule replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -574,7 +574,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "record downstream NDERR in replay context" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -598,7 +598,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "reserve the final MSHR for downstream Snoop traffic" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 1, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -611,7 +611,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "preserve downstream opcode across Retry after prefetch merge" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.StashUnique)
@@ -652,7 +652,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "replace prefetch context with a merged demand request" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.StashShared)
@@ -715,7 +715,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "probe replacement before early replay and retry the probe" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
@@ -778,7 +778,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "prioritize replacement probes across multiple partial refills" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       // Hold the replay port so both probes are visible at once and the
       // priority between the two misses is checked.
@@ -818,7 +818,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "send the critical refill beat before the full line replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
@@ -858,7 +858,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "send critical beat past pending victim after Snoop ACK" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
@@ -915,7 +915,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "arm client victim once across repeated replacements" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadUnique)
@@ -990,7 +990,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "delay refill installation until a clean victim is released" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -1038,7 +1038,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "write back a dirty victim before final refill replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -1092,7 +1092,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "write back dirty CMO data before issuing CleanInvalid" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
@@ -1139,7 +1139,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "capture dirty client data before CMO writeback" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = true)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
@@ -1211,7 +1211,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "reissue a request after RetryAck and matching PCrdGrant" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 1, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -1234,7 +1234,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "probe an L1D client before replaying an ordinary read" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
@@ -1253,7 +1253,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "emit an upstream Snoop task for an allocated client probe" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Snp)
@@ -1281,7 +1281,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "reuse an MSHR released in the same cycle" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 1, hit = false)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
@@ -1322,7 +1322,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "not release before both grant beats arrive" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       dut.io.chiRXDAT.valid.poke(true.B)
@@ -1346,7 +1346,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "not release before the downstream CompAck is sent" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.chiTXRSP.ready.poke(false.B)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
@@ -1367,7 +1367,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "retain replay completion until delayed CompAck" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       dut.io.chiTXRSP.ready.poke(false.B)
@@ -1392,7 +1392,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "not release before the refill replay is scheduled" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrTask.ready.poke(false.B)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
@@ -1412,7 +1412,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "not release before the replacement result arrives" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       feedBeats(dut, 0, dbID = 7, homeNID = 5)
@@ -1430,7 +1430,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "not release before the replace Snoop is sent and acknowledged" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 1, 0x22, hit = true)
@@ -1467,7 +1467,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "hold dirty victim until writeback completes" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       feedBeats(dut, 0, dbID = 7, homeNID = 5)
@@ -1512,7 +1512,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "deallocate a failed WriteBackFull victim before denied replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       feedBeats(dut, 0, dbID = 7, homeNID = 5)
@@ -1566,7 +1566,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "hold failed victim while CopyBackWrData backpressured" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       feedBeats(dut, 0, dbID = 7, homeNID = 5)
@@ -1607,7 +1607,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "not release a CMO before CompCMO is scheduled" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.CleanInvalid)
@@ -1663,7 +1663,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "not release a retried request before it completes" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 1)
       dut.clock.step() // first acquire fires
@@ -1697,7 +1697,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "issue downstream CMO after nested Snoop ACK" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
@@ -1731,7 +1731,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "accumulate CompData TraceTag independently" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.chiTXRSP.ready.poke(false.B)
       dut.io.mshrTask.ready.poke(false.B)
@@ -1762,7 +1762,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "complete a separated response only after both halves arrive" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.upstreamTraceTag.poke(true.B)
       dut.io.mshrAlloc_s3.bits.task.traceTag.poke(true.B)
@@ -1793,7 +1793,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "route the CompAck from Comp for a MakeUnique miss" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.MakeUnique)
@@ -1829,7 +1829,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       (CacheState.SC, false, 1), (CacheState.UC, false, 2))
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     for ((state, compOnly, copybackResp) <- rows) {
-      test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+      test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
         init(dut, p)
         allocReadMiss(dut, 0, 0, 99)
         feedBeats(dut, 0, 7, 5)
@@ -1908,7 +1908,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "ACK WriteEvictOrEvict Comp before freeing owner" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       feedBeats(dut, 0, dbID = 7, homeNID = 5)
@@ -1947,7 +1947,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "send clean CopyBackWrData on DBID branch" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.upstreamTraceTag.poke(true.B)
       dut.io.mshrAlloc_s3.bits.task.traceTag.poke(true.B)
@@ -1988,7 +1988,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "propagate NDERR from Comp into the replay context" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.MakeUnique)
@@ -2009,7 +2009,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "propagate DERR from CompData into the replay context" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       allocReadMiss(dut, id = 0, set = 0, tag = 3)
       dut.io.chiRXDAT.valid.poke(true.B)
@@ -2029,7 +2029,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "fold invalid DAT parity into corruption bit" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       for ((badParity, poison) <- Seq((false, false), (true, false), (false, true))) {
         dut.reset.poke(true.B)
         dut.clock.step(2)
@@ -2059,7 +2059,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "invalidate the old alias with an alias-mismatch probe" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 1, 0x22, hit = true)
@@ -2133,7 +2133,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "retain CleanShared client when Snoop data copied" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 7, hit = true)
       dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
@@ -2170,7 +2170,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "probe the client to Shared for CPL2 CleanShared nesting" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new MSHRCtl(c, ChiParams(), p)) { dut =>
       init(dut, p)
       dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
@@ -2192,7 +2192,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "progress mixed transactions independently" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4)
-    test(new MSHRCtl(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       // entry 0: a read miss held at its downstream CompAck
       dut.io.chiTXRSP.ready.poke(false.B)

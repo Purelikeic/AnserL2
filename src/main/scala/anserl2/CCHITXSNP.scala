@@ -13,11 +13,13 @@ class CCHITXSNP(c: CompactChiParams) extends Module {
 
   io.snp.valid := io.task.valid
   io.task.ready := io.snp.ready
+  io.snp.bits := 0.U.asTypeOf(new CCHISNPFlit(c))
   io.snp.bits.txnID := io.task.bits.snoopTxnID
   io.snp.bits.srcID := io.l2NodeId
   io.snp.bits.tgtID := io.task.bits.targetID
   io.snp.bits.opcode := io.task.bits.chiOpcode
   io.snp.bits.addr := io.task.bits.address(c.addrBits - 1, 3)
+  io.snp.bits.tagAlias := io.task.bits.tagAlias
   // SNP has no TagAlias field and no data payload: the snoop address is the
   // physical line address shifted by 3, with no alias bits overlaid.
   assert(!io.task.valid || Cat(io.snp.bits.addr, 0.U(3.W)) === io.task.bits.address,

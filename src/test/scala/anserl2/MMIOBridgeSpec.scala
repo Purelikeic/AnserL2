@@ -20,7 +20,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "hold the original downstream request even if live node configuration changes" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -50,7 +50,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "wait for ReadReceipt before returning an ordered MMIO read" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -113,7 +113,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "hold every ReadNoSnp while an ordered read awaits ReadReceipt" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 4)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -182,7 +182,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "select each MMIO TgtID from the SAM at request acceptance" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams(sam = Seq(SamEntry(base = 0x2000, mask = 0xfff, nodeId = 13)))
     val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -209,7 +209,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "allocate distinct MMIO IDs to two concurrent read entries" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -244,7 +244,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "complete two concurrent read entries independently" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, mmioBridgeSize = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -319,7 +319,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "cover every MMIO read size and separated completion errors" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -394,7 +394,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "write the addressed upper beat and retain combined completion errors" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -467,7 +467,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "join write completion with DBID and data in every legal arrival order" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -559,7 +559,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "forward ReadNoSnp and return Compact CHI data" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -609,7 +609,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "complete a WriteNoSnp transaction" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -681,7 +681,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "pass write byte enables through to the downstream data" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -737,7 +737,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "complete the split DBIDResp variant and forward the write error" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -812,7 +812,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "complete an ordered WriteNoSnp with DBIDRespOrd" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -886,7 +886,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "return an ordered read when ReadReceipt precedes CompData" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -935,7 +935,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "return poisoned MMIO read data as DERR and reject a DataCheck error" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     val downTxn = BigInt(1) << (d.txnIdBits - 1)
@@ -975,7 +975,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "reject an unsupported MMIO order encoding" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2)
     assertThrows[ChiselAssertionError] {

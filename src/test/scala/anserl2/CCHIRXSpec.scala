@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class CCHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "dispatch upstream CompAck and Snoop responses" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHIRXRSP(c)) { dut =>
       dut.io.rsp.valid.poke(true.B)
       dut.io.rsp.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)
@@ -39,7 +39,7 @@ class CCHIRXSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "forward upstream data beats with their transaction identity" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new CCHIRXDAT(c, p)) { dut =>
       dut.io.dat.valid.poke(true.B)

@@ -233,6 +233,7 @@ class UpstreamRespInfo(p: CacheParams) extends Bundle {
 
 class CCHISnoopTask(c: CompactChiParams) extends Bundle {
   val address = UInt(c.addrBits.W)
+  val tagAlias = UInt(c.tagAliasBits.W)
   val chiOpcode = UInt(c.snpOpcodeBits.W)
   val targetID = UInt(c.upstreamNodeIdBits.W)
   val snoopTxnID = UInt(c.dbidBits.W)

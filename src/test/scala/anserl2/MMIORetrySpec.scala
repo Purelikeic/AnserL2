@@ -136,7 +136,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "complete two MMIO entries after out-of-order Retry credits" taggedAs(SlowTest) in {
-    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)
@@ -194,7 +194,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "let a retrying read coexist with another MMIO write completion" taggedAs(SlowTest) in {
-    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)
@@ -262,7 +262,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   for (order <- Seq("retry-first", "credit-first", "adjacent" , "mismatch")) {
     it should s"retry an MMIO read with $order credit arrival and preserve every REQ field" in {
-      test(new L2Cache(CompactChiParams(), ChiParams(), p,
+      test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
         prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
         .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
         init(dut)
@@ -309,7 +309,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "grant one matching credit to only one of a Cacheable and MMIO request" in {
-    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)
@@ -369,7 +369,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   for (combined <- Seq(false, true)) {
   it should s"retain full MMIO write data through Retry with combined completion=$combined" in {
-    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)

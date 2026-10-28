@@ -54,7 +54,7 @@ class CompactChiResponseHarness(c: CompactChiParams) extends Module {
 
 class CompactChiEdgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "validate the supported Compact CHI endpoint message sets" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CompactChiEdgeHarness(c)) { dut =>
       dut.io.req.poke(CompactChiOpcode.Req.ReadShared)
       dut.io.evt.poke(CompactChiOpcode.Evt.WriteBackFull)
@@ -87,7 +87,7 @@ class CompactChiEdgeSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
 
   for ((txnBits, dbidBits) <- Seq((5, 9), (10, 7))) {
   it should s"route CompAck and SnpResp with independent TxnID=$txnBits DBID=$dbidBits widths" in {
-    val c = CompactChiParams(txnIdBits = txnBits, dbidBits = dbidBits)
+    val c = CompactChiParams(txnIdBits = txnBits, dbidBits = dbidBits, tagAliasBits = 1)
     test(new CompactChiResponseHarness(c)) { dut =>
       dut.io.rsp.txnID.getWidth shouldBe txnBits
       dut.io.rsp.dbID.getWidth shouldBe dbidBits
@@ -128,7 +128,7 @@ class CompactChiEdgeSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "separate assigned REQ encodings from the AnserL2 support profile" in {
-    test(new CompactChiEdgeHarness(CompactChiParams())) { dut =>
+    test(new CompactChiEdgeHarness(CompactChiParams(tagAliasBits = 1))) { dut =>
       val defined = Set(0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14, 16, 18) ++ (0x20 to 0x31)
       val supported = Set(0, 1, 2, 3, 4, 8, 9, 12, 13, 14, 16, 18)
       for (op <- 0 until 64) {

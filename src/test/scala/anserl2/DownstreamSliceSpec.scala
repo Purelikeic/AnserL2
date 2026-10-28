@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 
 /** CompactChiL2Adapter + L2Slice with every downstream channel exposed. */
 class DownstreamSliceHarness(d: ChiParams, p: CacheParams) extends Module {
-  private val c = CompactChiParams()
+  private val c = CompactChiParams(tagAliasBits = 1)
   val io = IO(new Bundle {
     val requester = Flipped(new CompactChiRequesterIO(c, p.wayBits))
     val downReq = Decoupled(new CHITXREQFlit(d))

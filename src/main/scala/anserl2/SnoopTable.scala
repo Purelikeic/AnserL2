@@ -5,12 +5,12 @@ import chisel3.util._
 
 /** Downstream CHI E.b Snoop state and response rules. */
 object DownstreamSnoopTable {
-  val RespI = 0.U(3.W)
-  val RespSC = 1.U(3.W)
-  val RespUC = 2.U(3.W)
-  val RespDirty = 6.U(3.W) // UC/UD with PassDirty
+  val RespI = CompactChiResp.I
+  val RespSC = CompactChiResp.SC
+  val RespUC = CompactChiResp.UC
+  val RespDirty = CompactChiResp.UC_PD // UC/UD with PassDirty
   private def baseState(state: CacheState.Type): UInt =
-    Mux(state === CacheState.UD, 2.U(2.W), state.asUInt)
+    Mux(state === CacheState.UD, CompactChiResp.UC(1, 0), state.asUInt)
   private def oneOf(op: UInt, ops: UInt*): Bool = ops.map(op === _).reduce(_ || _)
   def isFwded(op: UInt): Bool = oneOf(op,
     DownstreamSnoopOpcode.SnpSharedFwd, DownstreamSnoopOpcode.SnpCleanFwd,
@@ -78,8 +78,8 @@ object DownstreamSnoopTable {
     val sharedFwd = isFwded(op) && isToShared(op)
     val uniqueFwd = oneOf(op, DownstreamSnoopOpcode.SnpUniqueFwd, DownstreamSnoopOpcode.SnpPreferUniqueFwd)
     Mux(!hit || state === CacheState.I, 0.U,
-      Mux(sharedFwd, Mux(nested && !toClean, 0.U, 1.U),
-        Mux(uniqueFwd, Mux(state === CacheState.UD, 6.U, 2.U), 0.U)))
+      Mux(sharedFwd, Mux(nested && !toClean, CompactChiResp.I, CompactChiResp.SC),
+        Mux(uniqueFwd, Mux(state === CacheState.UD, CompactChiResp.UC_PD, CompactChiResp.UC), CompactChiResp.I)))
   }
   def dctRequired(op: UInt, hit: Bool): Bool = isFwded(op) && hit
   def metaWrite(op: UInt, hit: Bool, state: CacheState.Type, nested: Bool = false.B,

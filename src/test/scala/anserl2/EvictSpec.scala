@@ -11,7 +11,7 @@ class EvictSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
       debugObservation = true)
     val address = BigInt("1000", 16)
     val payload = Seq(BigInt("123456789abcdef", 16), BigInt("fedcba987654321", 16))
-    test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new L2Slice(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.prefetchTrain.ready.poke(true.B)
       dut.io.prefetchResp.ready.poke(true.B)

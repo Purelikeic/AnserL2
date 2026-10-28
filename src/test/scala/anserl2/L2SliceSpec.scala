@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class L2SliceSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
   it should "route an upstream request through buffering, arbitration, and directory" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Slice(c, d, p)) { dut =>
       dut.io.req.valid.poke(false.B)
@@ -76,7 +76,7 @@ class L2SliceSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
 
   it should "complete a miss through downstream refill and upstream data" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Slice(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
@@ -163,7 +163,7 @@ class L2SliceSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
 
   it should "return a downstream Snoop response for an invalid directory line" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Slice(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
@@ -206,7 +206,7 @@ class L2SliceSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
 
   it should "hold upstream data under a stalled sink and drain it exactly once" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Slice(c, d, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)

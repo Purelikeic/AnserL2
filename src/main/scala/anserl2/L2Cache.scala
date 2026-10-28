@@ -6,7 +6,7 @@ import chisel3.util._
 
 /** Four-slice cache top with address routing and transaction-ID return routing. */
 class L2Cache(
-  c: CompactChiParams = CompactChiParams(),
+  c: CompactChiParams = CompactChiParams(tagAliasBits = 1),
   d: ChiParams = ChiParams(),
   p: CacheParams = CacheParams(),
   sliceCount: Int = 4,

@@ -9,7 +9,7 @@ import org.scalatest.tagobjects.Slow
 class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "route a miss and its data response through the selected Slice" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
@@ -92,7 +92,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
   it should "train PBOP at s3 and leave it disabled until independent offset learning succeeds" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, wbbReserved = 2)
@@ -218,7 +218,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     intercept[IllegalArgumentException] {
       prefetch.PrefetchConfig(pbop = Some(prefetch.BOPParameters.vbop))
     }
-    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None))).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -262,7 +262,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "keep CompStash DBID zero after routing a nonzero Slice" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
-    test(new L2Cache(CompactChiParams(), ChiParams(), p,
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
@@ -372,7 +372,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "measure local ReadUnique hit latency after a UC refill" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, wbbReserved = 2)
-    test(new L2Cache(CompactChiParams(), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)
       dut.io.flush.poke(false.B)

@@ -18,7 +18,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "map a supported request and preserve its transaction context" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)
       dut.io.req.valid.poke(true.B)
@@ -74,7 +74,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "request one CompStash only when the requester expects it" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)
       dut.io.req.valid.poke(true.B)
@@ -90,7 +90,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "give an upstream request priority over a local prefetch" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)
       dut.io.req.valid.poke(true.B)
@@ -107,7 +107,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "turn a prefetch into a local Stash request when the request port is idle" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)
       dut.io.prefetchTask.valid.poke(true.B)
@@ -128,7 +128,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "block an unsupported request from entering the task path" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHIRXREQ(c, p)) { dut =>
       clear(dut)
       dut.io.req.valid.poke(true.B)
@@ -140,7 +140,7 @@ class CCHIRXREQSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "reject a non-zero cacheable order at the boundary" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     assertThrows[ChiselAssertionError] {
       test(new CCHIRXREQ(c, p)) { dut =>
         clear(dut)

@@ -16,7 +16,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   private val home = 8
 
   private def run(body: L2Cache => Unit): Unit =
-    test(new L2Cache(CompactChiParams(), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(l2.U)
       dut.io.homeNodeId.poke(home.U)
       dut.io.flush.poke(false.B)

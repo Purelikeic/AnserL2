@@ -250,16 +250,16 @@ class MainPipe(p: CacheParams) extends Module {
       s3TxTask.way := dir.way
       s3TxTask.dbID := io.writeBackAllocId
     }
-    s3TxTask.resp := Mux(task.denied, 0.U,
-      Mux(task.opcode === InternalOpcode.MakeUnique || readUniqueNoData, 2.U, 0.U))
+    s3TxTask.resp := Mux(task.denied, CompactChiResp.I,
+      Mux(task.opcode === InternalOpcode.MakeUnique || readUniqueNoData, CompactChiResp.UC, CompactChiResp.I))
     s3TxTask.denied := task.denied
     s3TxTask.corrupt := task.corrupt || dir.error
   }
   when (s3UpDatWant || s3DeferUpDat) {
     s3TxTask.beatMask := Mux(task.beatMask.orR, task.beatMask, Fill(p.beatCount, 1.U(1.W)))
-    s3TxTask.resp := Mux(task.denied, 0.U,
-      Mux(task.opcode === InternalOpcode.ReadUnique, 2.U,
-        Mux(task.opcode === InternalOpcode.ReadShared, 1.U, 0.U)))
+    s3TxTask.resp := Mux(task.denied, CompactChiResp.I,
+      Mux(task.opcode === InternalOpcode.ReadUnique, CompactChiResp.UC,
+        Mux(task.opcode === InternalOpcode.ReadShared, CompactChiResp.SC, CompactChiResp.I)))
   }
   when (s3DownRspWant) {
     s3TxTask.chiOpcode := Mux(doDct, DownstreamResponseOpcode.SnpRespFwded, DownstreamResponseOpcode.SnpResp)

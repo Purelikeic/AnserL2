@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  private val c = CompactChiParams()
+  private val c = CompactChiParams(tagAliasBits = 1)
   private val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
     mshrCount = 2, wbbReserved = 2)
   private def init(dut: WriteBackCtl): Unit = {

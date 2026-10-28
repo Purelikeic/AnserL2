@@ -236,7 +236,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
   }
 
   it should "replace real same-set lines through clean Comp clean DBID and dirty copyback paths" taggedAs(SlowTest) in {
-    test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new L2Slice(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       val ports = new Ports(dut)
       val addresses = Seq(0x1000, 0x1200, 0x1400, 0x1600, 0x1800).map(BigInt(_))
       val words = addresses.indices.map(i => Seq(BigInt(0x1100 + i), (BigInt(1) << 240) + i + 1))
@@ -266,7 +266,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
   }
 
   it should "invalidate a dirty victim after WriteBackFull NDERR and route its next read downstream" taggedAs(SlowTest) in {
-    test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new L2Slice(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       val ports = new Ports(dut)
       val addresses = Seq(0x1000, 0x1200, 0x1400).map(BigInt(_))
       val words = addresses.indices.map(i => Seq(BigInt(0x2100 + i), (BigInt(1) << 240) + i + 1))
@@ -295,7 +295,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
   }
 
   it should "write dirty CleanShared data and retain the clean line before a later invalidate" in {
-    test(new L2Slice(CompactChiParams(), ChiParams(), p)) { dut =>
+    test(new L2Slice(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       val ports = new Ports(dut)
       val address = BigInt(0x1000)
       val words = Seq(BigInt(0xabcdef), (BigInt(1) << 248) + 0x12345)

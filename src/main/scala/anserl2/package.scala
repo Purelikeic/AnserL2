@@ -4,4 +4,5 @@ package object anserl2 {
   val CompactChiParams = compactchi.CompactChiParams
   val CompactChiOpcode = compactchi.CompactChiOpcode
   val CompactChiRespErr = compactchi.CompactChiRespErr
+  val CompactChiResp = compactchi.CompactChiResp
 }

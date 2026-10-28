@@ -14,7 +14,7 @@ object Elaborate extends App {
     else stageArgs ++ Array("--target-dir", defaultTargetDir)
 
   ChiselStage.emitSystemVerilogFile(
-    new L2Cache(CompactChiParams(), ChiParams(),
+    new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(),
       CacheParams(debugObservation = debugObservation, storageClockGated = true)),
     targetArgs,
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info",

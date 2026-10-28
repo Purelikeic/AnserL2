@@ -7,7 +7,7 @@ import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-class CompactChiSliceHarness(c: CompactChiParams = CompactChiParams()) extends Module {
+class CompactChiSliceHarness(c: CompactChiParams = CompactChiParams(tagAliasBits = 1)) extends Module {
   private val d = ChiParams()
   private val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
   val io = IO(new Bundle {
@@ -53,7 +53,7 @@ class CompactChiSliceHarness(c: CompactChiParams = CompactChiParams()) extends M
 }
 
 class CompactChiSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  for (c <- Seq(CompactChiParams(), CompactChiParams(txnIdBits = 10, dbidBits = 7))) {
+  for (c <- Seq(CompactChiParams(tagAliasBits = 1), CompactChiParams(txnIdBits = 10, dbidBits = 7, tagAliasBits = 1))) {
   it should s"complete ReadShared and Evict through the port with TxnID=${c.txnIdBits} DBID=${c.dbidBits}" taggedAs(FocusedTest, SlowTest) in {
     test(new CompactChiSliceHarness(c)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       val requestTxn = if (c.txnIdBits == 8) 37 else 549

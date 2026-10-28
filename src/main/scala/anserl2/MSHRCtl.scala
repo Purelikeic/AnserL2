@@ -457,6 +457,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   snoopQueue.io.enq.valid := snoopValid && !snoopBlockedByResp && !pendingWbf(snoopId) && snoopQueue.io.count === 0.U
   snoopQueue.io.enq.bits.address := CacheAddress.restore(snoopTag, taskReg(snoopId).set,
     io.sliceId, 0.U(p.lineOffsetBits.W))
+  snoopQueue.io.enq.bits.tagAlias := taskReg(snoopId).alias
   val discardTarget = taskReg(snoopId).channel === TaskChannel.Req && dirReg(snoopId).hit &&
     (taskReg(snoopId).opcode === InternalOpcode.MakeUnique || taskReg(snoopId).opcode === InternalOpcode.MakeInvalid)
   val requestSnoop = Mux(discardTarget, CompactChiOpcode.Snp.SnpMakeInvalid,
@@ -793,7 +794,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // captured line before the old directory entry is deallocated.
   victimDataTask.denied := false.B
   victimDataTask.corrupt := corruptReg(victimDataId) || dirReg(victimDataId).meta.dataErr
-  victimDataTask.resp := Mux(dirReg(victimDataId).meta.state === CacheState.UD, 6.U,
+  victimDataTask.resp := Mux(dirReg(victimDataId).meta.state === CacheState.UD, CompactChiResp.UC_PD,
     dirReg(victimDataId).meta.state.asUInt)
   victimDataTask.txTarget := (1 << TxTarget.ChiDat).U
 

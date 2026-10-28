@@ -9,7 +9,7 @@ import scala.collection.mutable
 
 /** Test-only observations prove both producers contend at the real top seam. */
 private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParameters)
-  extends L2Cache(CompactChiParams(), ChiParams(), p,
+  extends L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
     prefetchConfig = prefetch.PrefetchConfig(pbop = Some(cfg))) {
   val arbitration = IO(new Bundle {
     val local = Output(Valid(new prefetch.PrefetchRequest(p)))

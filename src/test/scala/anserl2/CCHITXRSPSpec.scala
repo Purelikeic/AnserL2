@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class CCHITXRSPSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "hold and encode a WriteBackFull completion" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHITXRSP(c, p)) { dut =>
       dut.io.l2NodeId.poke(6.U)
       dut.io.task.valid.poke(true.B)
@@ -38,7 +38,7 @@ class CCHITXRSPSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "encode CMO and CompStash response opcodes" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHITXRSP(c, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.rsp.ready.poke(true.B)

@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class CCHIRXEVTSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "convert Evict and WriteBackFull events" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHIRXEVT(c, p)) { dut =>
       dut.io.task.ready.poke(true.B)
       dut.io.evt.valid.poke(true.B)

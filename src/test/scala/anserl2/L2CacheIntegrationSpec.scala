@@ -10,7 +10,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
   it should "handle read miss, refill, and hit" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
@@ -152,7 +152,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
   it should "handle write miss with victim eviction" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
@@ -266,7 +266,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
   it should "handle snoop invalidation" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
@@ -374,7 +374,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
   it should "handle prefetch request" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
@@ -478,7 +478,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
   it should "handle MMIO request" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
     test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
@@ -823,7 +823,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
   }
 
   private def runTop(d: ChiParams = ChiParams())(body: (L2Cache, Top) => Unit): Unit =
-    test(new L2Cache(CompactChiParams(), d, tp)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2Cache(CompactChiParams(tagAliasBits = 1), d, tp)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       val t = new Top(dut)
       for (_ <- 0 until 3) t.tick()
       body(dut, t)

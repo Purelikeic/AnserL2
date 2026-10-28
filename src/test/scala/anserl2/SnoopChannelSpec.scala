@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 class SnoopChannelSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "hold an upstream Compact CHI Snoop under backpressure" in {
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHITXSNP(c)) { dut =>
       dut.io.l2NodeId.poke(3.U)
       dut.io.task.valid.poke(true.B)

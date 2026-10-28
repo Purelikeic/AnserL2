@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "send the critical beat first and hold each flit under backpressure" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHITXDAT(c, p)) { dut =>
       dut.io.l2NodeId.poke(7.U)
       dut.io.task.valid.poke(true.B)
@@ -53,7 +53,7 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "reverse beat order when the request offset selects the upper beat" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHITXDAT(c, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.task.valid.poke(true.B)
@@ -78,7 +78,7 @@ class CCHITXDATSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   it should "send a single critical refill beat without waiting for the other beat" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
-    val c = CompactChiParams()
+    val c = CompactChiParams(tagAliasBits = 1)
     test(new CCHITXDAT(c, p)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.task.valid.poke(true.B)
