@@ -76,9 +76,18 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.clock.step()
     dut.io.req.valid.poke(false.B)
   }
+  // CHI REQ contains nested MemAttr/MPAM records. Snapshot every leaf so
+  // retry comparisons cover optional fields as well as the scalar header.
+  private def reqFields(data: Data, prefix: String = ""): Map[String, UInt] = data match {
+    case record: Record => record.elements.toSeq.flatMap { case (name, field) =>
+      reqFields(field, if (prefix.isEmpty) name else s"$prefix.$name")
+    }.toMap
+    case field: UInt => Map(prefix -> field)
+    case field => throw new IllegalArgumentException(s"unsupported REQ field $prefix: $field")
+  }
   private def takeReq(dut: L2Cache): Map[String, BigInt] = {
     waitFor(dut)(dut.io.downReq.valid.peek().litToBoolean)
-    val values = dut.io.downReq.bits.elements.map { case (n, d) => n -> d.asInstanceOf[UInt].peek().litValue }.toMap
+    val values = reqFields(dut.io.downReq.bits).map { case (name, field) => name -> field.peek().litValue }
     dut.io.downReq.ready.poke(true.B)
     dut.clock.step()
     dut.io.downReq.ready.poke(false.B)
@@ -108,6 +117,8 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   private def assertReissue(dut: L2Cache, first: Map[String, BigInt]): Unit = {
     waitFor(dut)(dut.io.downReq.valid.peek().litToBoolean)
     dut.io.downReq.valid.expect(true.B)
+    val fields = reqFields(dut.io.downReq.bits)
+    fields.keySet shouldBe first.keySet
     for (_ <- 0 until 5) {
       first.foreach { case (name, value) =>
         val expected = name match {
@@ -115,7 +126,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
           case "pCrdType" => BigInt(3)
           case _ => value
         }
-        dut.io.downReq.bits.elements(name).asInstanceOf[UInt].expect(expected.U)
+        fields(name).expect(expected.U)
       }
       dut.clock.step()
     }

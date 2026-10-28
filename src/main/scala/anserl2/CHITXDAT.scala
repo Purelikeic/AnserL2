@@ -40,6 +40,7 @@ class CHITXDAT(d: ChiParams, p: CacheParams) extends Module {
   }
 
   io.dat.valid := active
+  io.dat.bits := 0.U.asTypeOf(new CHITXDATFlit(d))
   io.dat.bits.txnID := taskReg.task.txnID
   io.dat.bits.srcID := io.l2NodeId
   io.dat.bits.tgtID := taskReg.task.tgtID
