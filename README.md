@@ -142,9 +142,9 @@ All test gates call Mill directly. There is no runner script, lock file or accep
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
 | `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 23 | ~12 min | top-level integration |
-| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | 50 / 326 | 43 min 44 s | release gate |
+| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | 47 / 304 | prior scope: 43 min 44 s | release gate |
 
-The full regression passed at `48d5192`: 50 suites, 326 tests, no failures. The local log is `build/unit.log`, copied from `../temp/make-unit-161ca6a-bundle-fixes.log`. Documentation-only count or commit-marker updates reuse this result.
+The current scope excludes 22 tests for retired downstream controllers (three entire suites and five cases from the mixed Snoop suite); the upstream Compact CHI Snoop test and active-path Slice, integration and link-layer tests remain. Before this cleanup, the full regression passed at `48d5192`: 50 suites, 326 tests, no failures. That historical log remains at `build/unit.log`, copied from `../temp/make-unit-161ca6a-bundle-fixes.log`. Documentation-only count or commit-marker updates reuse existing test results.
 
 `unit` now includes `L2CacheSpec`, which the removed `run-units.py` used to exclude; that and the new `L2CacheIntegrationSpec` account for the change from the old 46 / 296.
 

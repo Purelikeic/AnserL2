@@ -28,7 +28,7 @@ clean:
 compile:
 	$(MILL) anserL2.compile
 
-# Full unit test suite (50 suites / 326 tests). Release gate.
+# Full unit test suite (47 suites / 304 tests). Release gate.
 unit:
 	$(MILL) anserL2.test
 
