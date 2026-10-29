@@ -1796,7 +1796,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
-  it should "answer a Snoop that hits a dirty victim awaiting CompDBIDResp" taggedAs(FocusedTest, SlowTest) in {
+  it should "release one queued victim Snoop only after CompDBIDResp" taggedAs(FocusedTest, SlowTest) in {
     runTop() { (_, t) =>
       val addrs = Seq(0x1080, 0x1280, 0x1480).map(BigInt(_)) // Slice 2, set 0
       val words = addrs.indices.map(i => Seq(BigInt(0x4100 + i), (BigInt(1) << 241) + i))
@@ -1814,10 +1814,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       // A same-address Home Snoop must be blocked until CompDBIDResp.
       t.homeSnoopBlocked(DownstreamSnoopOpcode.SnpUnique, addrs(0), 370, 5)
 
-      // Once CompDBIDResp arrives, the WriteBackFull owns the line's final
-      // transition. The later Snoop observes the invalidated victim.
+      // Release the original queued Snoop without injecting another request.
       t.response(wbf.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 74)
-      t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, addrs(0), 370)
       t.until("SnpResp I after CompDBIDResp")(t.downRsps.exists(_.txn == 370))
       t.downRsps.find(_.txn == 370).get shouldBe DRsp(DownstreamResponseOpcode.SnpResp.litValue, 370, home, 0, 0)
 
@@ -1832,12 +1830,14 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       t.readDone(3, words(2))
       t.idle()
       t.upSnps shouldBe 0
-      t.downRsps.find(_.txn == 370).get shouldBe
-        DRsp(DownstreamResponseOpcode.SnpResp.litValue, 370, home, 0, 0)
 
-      // The victim is gone; the other two lines hit.
+      // The victim is gone; the other two lines hit. Continue observing outputs
+      // through these accesses so a delayed duplicate response is also caught.
       t.hit(addrs(1), 4, words(1))
       t.hit(addrs(2), 5, words(2))
+      t.downRsps.filter(_.txn == 370).toSeq shouldBe
+        Seq(DRsp(DownstreamResponseOpcode.SnpResp.litValue, 370, home, 0, 0))
+      t.downDats.filter(_.txn == 370) shouldBe empty
     }
   }
 
