@@ -1,116 +1,124 @@
 # Downstream controller copy manifest
 
-Status: **STOPPED at the RXSNP copy boundary; no production RTL changed.**
+Status: **RXSNP copied; 9 directed tests and 127 related tests pass.**
 
 ## Scope and baseline
 
-- Allowed work: downstream CHI E.b TXREQ, TXDAT, TXRSP, RXSNP, LinkLayer and the explicitly listed boundary integration fixes.
+- Task worktree: `/Users/pure/Projects/work/AnserL2-downstream-copy`, branch `downstream-copy`, based on clean `main@881e3ef`.
+- Source worktree `/Users/pure/Projects/work/AnserL2` remains on main and is not modified by this task. No push.
+- Reference: CoupledL2 `kunminghu-v2@101b7955c256286de81b8dfeaf0a67f14574422d`, `src/main/scala/coupledL2/tl2chi/`.
 - Frozen: L2Slice, MSHRCtl, MainPipe, MSHR, Directory/storage, upstream Compact CHI, ECC/DFT/MBIST.
-- Source worktree: `/Users/pure/Projects/work/AnserL2`, clean `main@881e3ef` at task start.
-- Task worktree: `/Users/pure/Projects/work/AnserL2-downstream-copy`, branch `downstream-copy`, based on `881e3ef`.
-- Reference: CoupledL2 `kunminghu-v2@101b7955c256286de81b8dfeaf0a67f14574422d`.
-- Recorded full-unit baseline: **47 suites / 304 tests, 304 passed**, 45 min 8 s, at `8f741d1a41aabb853ca70a5e40395a17bc869448`.
-- Baseline evidence: `../temp/make-unit-8f741d1.log`, `.head`, `.exit` (`0`). Between that tested commit and task base `881e3ef`, only README changed. This is an existing regression record, **not a newly executed full regression**.
-- New artifacts: `/Users/pure/Projects/work/temp/downstream-copy/`. Reference sources, hashes, source diffs and logs are preserved.
-- Manual: `../docs/guide/amba-chi-architecture-specification.pdf`, cover identifies **ARM IHI 0050E.b (ID081621)**. Fresh text extraction: `../temp/downstream-copy-IHI0050Eb.txt`. The pre-existing `../temp/chi-spec.txt` identifies Issue G and is not used as normative evidence here.
+- Recorded historical baseline: **47 suites / 304 tests, 304 passed**, 45 min 8 s, at `8f741d1a41aabb853ca70a5e40395a17bc869448`. Only README changed between that tested commit and task base `881e3ef`.
+- Historical evidence: `/Users/pure/Projects/work/temp/make-unit-8f741d1.log`, `.head`, `.exit` (`0`). This is not a newly executed full regression.
+- Task evidence directory: `/Users/pure/Projects/work/temp/downstream-copy/`. Exact reference files, hashes, source diffs and logs are preserved; no artifacts deleted.
+- Manual: `/Users/pure/Projects/work/docs/guide/amba-chi-architecture-specification.pdf`, **ARM IHI 0050E.b (ID081621)**. Fresh text: `/Users/pure/Projects/work/temp/downstream-copy-IHI0050Eb.txt`. Existing `temp/chi-spec.txt` identifies Issue G and is not normative evidence here.
+
+## Effective valid contract
+
+The operator selected option 1 after preparation commit `2120c8b` and narrowed rule 4:
+
+- Physical CHI, L-Credit and legacy interfaces retain their external valid/transfer contract.
+- Internal TaskBundle offers may be withdrawn when reference stall rises, provided the ingress queue retains the flit and the consumer does not depend on persistent valid.
+- RXSNP returns to the reference queue and handshake equations; no output held/skid state is added.
+- WBB/CMO blocking and nested-owner reservation are **adapter-only** extensions authorized by the operator. WBB blocking must not suppress nestedPending.
+- A stateful exception is considered only if the real consumer test fails. It has not failed after this change; option 2 is not used.
+
+The earlier pause is resolved by this corrected interface requirement. Reference task valid withdrawal is not an E.b defect. The original pre-fix evidence remains in git history and `rxsnp-baseline.log`.
 
 ## Controllers
 
-All reference paths below are relative to `src/main/scala/coupledL2/tl2chi/` at the reference commit. All current paths are relative to `src/main/scala/anserl2/`.
+Reference paths below are relative to `src/main/scala/coupledL2/tl2chi/`; current paths are relative to `src/main/scala/anserl2/`.
 
-| controller | reference file | current file | adapter / copy differences to resolve | tests | status |
+| controller | reference file | current file | adapter | tests | status |
 | --- | --- | --- | --- | --- | --- |
-| TXREQ | `TXREQ.scala` | `chi/TXREQ.scala` | Constructor/package/parameters; map TaskBundle to CHIREQ before the reference CHIREQ FIFO; map pipe status/txTarget and ID/address/SAM fields; preserve reference FIFO and reservation equations | Existing downstream Slice suites; new CMO regression remains to write | Reference snapshot + baseline diff saved; replacement not started |
-| TXDAT | `TXDAT.scala` | `chi/TXDAT.scala` | Constructor/TaskWithData/DSBlock fields and ID widths; retain reference task FIFO plus **two beat FIFOs**, selection and handshake; current full-block data FIFO and offset-priority serializer differ from reference; retain E.b transport DataCheck/Poison mapping | Existing downstream Slice suites; controller-directed beat/stall tests remain to write | Reference snapshot + baseline diff saved; replacement not started |
-| TXRSP | `TXRSP.scala` | `chi/TXRSP.scala` | Map TaskBundle fields, node IDs, pipe status and block ports; retain **one unified reference FIFO**; current pipeActive bypass and MSHR-only FIFO are behavior differences to remove by copying | New simultaneous-source/no-unhandshaken-enqueue/stable-valid regressions remain to write | Reference snapshot + baseline diff saved; replacement not started |
-| RXSNP | `RXSNP.scala` | `chi/RXSNP.scala` | Address/TaskBundle/MSHRInfo/state names are field mappings; `wbbInfo` and `nestedPending` have **no reference counterpart**; reference combinational stall gating conflicts with task rule 4 | `DownstreamCopyRXSNPSpec`: 3 tests, 2 passed / 1 expected failure | **BLOCKED: decision required before copying** |
-| LinkLayer | `chi/LinkLayer.scala` | `chi/LinkLayer.scala` | Constructor/message widths/parameter ports; retain link FSM, credit algorithms, syscoreq/syscoack; sysco admission and flushDone exit wiring belong outside copied controller; nonblocking RXDAT needs a separate boundary solution for MMIO | Existing `LinkLayerSpec`; new legacy/sysco/MMIO physical-link regressions remain to write | Reference snapshot + baseline diff saved; replacement not started |
-| RXRSP | `RXRSP.scala` | Existing receive path in `L2Slice.scala` / `L2Cache.scala` | No need for copying established; frozen core is not changed | Directed receive-path tests remain to write | Snapshot only; decision deferred at stop |
-| RXDAT | `RXDAT.scala` | Existing receive path in `L2Slice.scala` / `L2Cache.scala` / `MMIOBridge.scala` | No need for copying established; a boundary buffer may be needed to honor already issued credits while MMIO stalls | Back-to-back 64B MMIO regression remains to write | Snapshot only; decision deferred at stop |
+| RXSNP | `RXSNP.scala` | `chi/RXSNP.scala` | Copied RXSNPCore plus public RXSNP adapter; extraBlock and head observation ports; TaskBundle/MSHRInfo/address/state mapping | DownstreamCopyRXSNPSpec: **9/9**; **5 related suites / 127 tests pass** | PASS; one-controller commit |
+| TXREQ | `TXREQ.scala` | `chi/TXREQ.scala` | TaskBundle → CHIREQ before reference FIFO; status/ID/address/SAM mapping | CMO boundary regression prepared | Snapshot/diff saved; replacement not started |
+| TXDAT | `TXDAT.scala` | `chi/TXDAT.scala` | Task/data types, widths and IDs; retain reference task FIFO and two beat FIFOs | Existing downstream suites; new directed tests pending | Snapshot/diff saved; replacement not started |
+| TXRSP | `TXRSP.scala` | `chi/TXRSP.scala` | TaskBundle/ID/status/block-port mapping; retain unified reference FIFO | DownstreamCopyTXRSPSpec prepared | Snapshot/diff saved; replacement not started |
+| LinkLayer | `chi/LinkLayer.scala` | `chi/LinkLayer.scala` | Local parameters/message types; preserve FSM, L-Credit, syscoreq/syscoack | Existing LinkLayerSpec; new physical-boundary tests prepared | Snapshot/diff saved; replacement not started |
+| RXRSP | `RXRSP.scala` | Existing L2Slice/L2Cache receive path | No need for copy established | Directed reception coverage pending | Snapshot only; preserve current path unless required |
+| RXDAT | `RXDAT.scala` | Existing L2Slice/L2Cache/MMIOBridge receive path | 64B MMIO needs storage for both physical response beats | New physical back-to-back MMIO test prepared | Snapshot only; preserve current path unless required |
 
-`source-hashes.json` records SHA-256 for each of the five mandatory reference/current files. `*-baseline.diff` contains the complete reference-to-baseline diff; these are inspection artifacts, not candidate interface-only patches.
+`source-hashes.json` records initial SHA-256 for the five mandatory controllers. `*-baseline.diff` contains reference-to-initial-source comparisons. `RXSNP-reference-adapter.diff` contains the actual copied/adapted RXSNP comparison.
 
-## Stop evidence: RXSNP valid contract
+## RXSNP copy and adapter audit
 
-The task simultaneously requires:
+The core retains reference comments, conflict/nesting masks, depth-2 non-flow queue, combinational task handshake, stall counter and assertions. The only added core control term is the explicitly authorized `|| io.extraBlock`. There is no held task, extra FIFO, changed arbitration priority or replacement FSM.
 
-1. Copy reference valid/ready, queues, priorities and FSM without rewriting behavior (rules 1 and 2).
-2. Never withdraw an asserted valid before handshake (rule 4).
-3. Use reference RXSNP without the custom held path (known issue 5).
+| reference item | AnserL2 mapping |
+| --- | --- |
+| Parameters / TL2CHIL2Module | Explicit ChiParams/CacheParams and Module; original class becomes RXSNPCore |
+| reqTag | MSHRInfo.tag |
+| w_grantfirst, w_rprobeacklast, w_releaseack | wGrantFirst, wRprobeAckLast, wReleaseAck |
+| s_release, s_cmoresp, s_cmometaw | sRelease, sCmoResp, sCmoMetaW |
+| w_replResp, releaseToClean | wReplResp, victimToClean |
+| isValid / INVALID | CacheState.I comparison |
+| parseAddress | CacheAddress.tag/set and line offset extraction |
+| optional TaskBundle fields | Corresponding local fields, preserving values |
+| MetaEntry / MergeTaskBundle task storage | MetaSnapshot / MergeTaskSnapshot with bit-preserving metadata conversion |
+| utility.ParallelOR | Local bitwise-OR helper; no third-party utility dependency |
+| snpHitRelease fields | Preserved; adapter also maps to snpHitVictim aliases and owner way |
+| task opcode / destinations | InternalOpcode.Snoop; ChiRsp/ChiDat, plus Dct for forwarding snoops, using chi/Opcode.scala helpers |
 
-Reference `RXSNP.scala:112-115` is:
+Adapter-only added core ports:
+
+| port | direction | purpose |
+| --- | --- | --- |
+| extraBlock | Input Bool | WBB same set/tag conflict OR existing CMO victim-reservation guard |
+| headValid | Output Bool | Observe the queued head even when task.valid is withdrawn |
+| queued | Output UInt(2) | Preserve the existing public resource observation |
+
+The public RXSNP ports are unchanged, so L2Slice wiring remains byte-identical. Its adapter computes:
 
 ```scala
-val stall = reqBlockSnp || replaceBlockSnp || cmoBlockSnp
-io.task.valid := rxsnp.valid && !stall
-io.task.bits := task
-rxsnp.ready := io.task.ready && !stall
+core.io.extraBlock := wbfBlock || cmoVictimBlocked
+io.nestedPending.valid := core.io.headValid && task.snpHitRelease && !cmoVictimBlocked
+io.nestedPending.bits := task.snpHitReleaseIdx
 ```
 
-Its depth-2 queue is at reference lines 37-40. `stall` can change while the head is queued: for example, a matching MSHR asserts `w_grantfirst && blockRefill` (reference lines 57-62). No reference output register freezes the offered task or stall condition.
+`task.snpHitRelease` and its index come from the reference replaceNestSnpMask. **wbfBlock is absent from nestedPending.** The CMO guard retains its existing independent owner-reservation meaning, including the willFree window. Supported-opcode assertions remain at the adapter boundary, now using only `chi/Opcode.scala` constants.
 
-| cycle / condition | queued head valid | stall | task.ready | reference task.valid | task handshake |
-| --- | --- | --- | --- | --- | --- |
-| Offered but stalled by consumer | 1 | 0 | 0 | 1 | 0 |
-| Matching conflict appears | 1 | 1 | 0 | 0 | 0 |
-| Conflict clears | 1 | 0 | 0 | 1 | 0 |
+Non-interface differences from the raw reference are limited to the operator-authorized adapter extensions, preserved AnserL2 supported-profile assertion, provenance/SPEC comments and trailing-whitespace cleanup. Reference control equations are not otherwise rewritten. The removed held/heldTask behavior belonged to the old AnserL2 adaptation.
 
-The second row withdraws a previously offered valid without a handshake. Keeping this equation preserves reference behavior but violates the literal internal valid requirement. Adding a held/skid/output FIFO or freezing conflict changes the required control behavior, so it cannot be silently treated as a field mapping.
+## SPEC clauses
 
-The reference characterization test uses a **minimal handshake witness**, copying only the queue/handshake equations with `stall` supplied as an input. It is not the full reference module and does not prove that a particular trace occurs in CoupledL2's complete system. It proves the behavior under the stated interface trace; no invariant excluding that trace has been established for AnserL2.
+- **SPEC: IHI0050E.b §2.2.2:** SNP request fields and address representation.
+- **SPEC: IHI0050E.b §13.10.17, Table 13-15:** SNP opcodes; directed tests use SnpShared = 0x01. The adapter obtains constants/helpers from chi/Opcode.scala.
+- **SPEC: IHI0050E.b §13.10.17, Table 13-14:** SnpResp = 0x01, checked after real RequestArb/MainPipe consumption.
+- **SPEC: IHI0050E.b §13.10.17, Table 13-12:** CleanShared = 0x08, CleanInvalid = 0x09, MakeInvalid = 0x0a. The active aliases remain to fix in the integration step.
+- **SPEC: IHI0050E.b §14.2.1:** each physical flit consumes an issued L-Credit; receivers guarantee acceptance for issued credits; credits cannot be used in their arrival cycle.
+- **SPEC: IHI0050E.b §15.2 and §15.2.1:** four-phase sysco handshake, admission after SYSCOACK, and transaction/data drain before SYSCOREQ deassertion.
+- E.b does not specify the internal Chisel TaskBundle handshake. Revocable task offers, extraBlock and nestedPending are reference/adapter contracts, not invented E.b clauses. Historical TileLink comments retained in the reference core describe the reference design, not the upstream protocol of AnserL2.
 
-## Additional interface differences that cannot be dropped
+## RXSNP directed validation
 
-- Current `chi/RXSNP.scala:20`: `wbbInfo` contains independent live upstream WriteBackFull contexts. Current lines 66-68 add matching WBBs to `conflict`. Reference `RXSNP` has only `rxsnp`, `task` and `msInfo`. Ignoring WBB or folding it into reference `stall` changes admission behavior; neither is merely renaming a field.
-- Current `chi/RXSNP.scala:21` and lines 150-155: `nestedPending` reserves the victim owner while a nested snoop is pending. Reference has no such port. `L2Slice.scala:347-348` feeds it into `MSHRCtl.nestedSnoopPending`.
-- `MSHRCtl.scala:128-130` uses that input to suppress retirement; lines 632, 770, 805 and 844 also use it to suppress victim/replay progress. Tying the port to zero is an ownership behavior change. Inventing a new side adapter for this reservation would need an explicitly reviewed exception and tests; no such adapter was implemented.
+Command: `mill anserL2.test.testOnly anserl2.DownstreamCopyRXSNPSpec`.
 
-## SPEC clauses and their limits
+The suite is derived from the reference queue/handshake and the operator's adapter contract. It connects actual production RXSNP, with actual unchanged RequestArb/MainPipe for the consumer scenario.
 
-- **SPEC: IHI0050E.b §13.10.17, Table 13-12 (13-421):** CleanShared = `0x08`, CleanInvalid = `0x09`, MakeInvalid = `0x0a`. Active aliases in `CompactChi.scala:53-55` currently differ; `chi/Opcode.scala` already has the E.b encodings. No constants were changed at this stop.
-- **SPEC: IHI0050E.b §13.10.17, Table 13-15 (13-425):** SnpShared = `0x01`, used as the directed test's input.
-- **SPEC: IHI0050E.b §14.2.1 (14-445):** a transmitter needs an L-Credit per flit; the receiver guarantees acceptance for all issued credits; a credit cannot be used in its arrival cycle. This constrains physical-link/legacy/MMIO integration. The RXSNP test starts after link acceptance and does not claim to test physical credit accounting.
-- **SPEC: IHI0050E.b §15.2 and §15.2.1 (15-467):** four-phase sysco handshake; cache-enabling transactions wait for SYSCOACK; the RN drains required Reads/CopyBack/snoop data before deasserting SYSCOREQ. Current `L2Cache.scala:234` drives exitco from flush directly; that integration fix remains pending.
-- E.b does **not** specify the internal Chisel `Decoupled[TaskBundle]` interface or require its valid persistence. The persistence requirement in this report comes from **task hard rule 4**, not an invented SPEC clause. E.b does not decide whether to exempt this internal interface or add state outside the copied controller.
-
-## Directed test results
-
-Command (from task worktree):
-
-```sh
-mill anserL2.test.testOnly anserl2.DownstreamCopyRXSNPSpec
-```
-
-Production RTL: unchanged `881e3ef`. Source and test compilation succeeded. LSP diagnostics: none recorded.
-
-| test | result | evidence / purpose |
+| coverage | pre-fix | copied core + adapter |
 | --- | --- | --- |
-| Keep an offered task valid when matching MSHR conflict appears | PASS | Current held behavior meets hard rule 4 in this trace |
-| Deliver one accepted snoop exactly once across new conflict | **FAIL, expected pre-fix** | One input handshake produces **2** task handshakes; both carry TxnID 37. Reproduces known issue 5 |
-| Demonstrate reference valid withdrawal before handshake | PASS (characterization) | Minimal reference witness changes valid 1 → 0 when stall rises while ready remains 0; contradicts hard rule 4 if applied here |
+| Conflict withdraws task offer while queued flit remains | FAIL: held keeps valid high | PASS |
+| One input produces exactly one task handshake | FAIL: 2 deliveries | PASS: 1 delivery |
+| WBB blocks Snoop until conflict clears | PASS | PASS |
+| Nested owner remains reserved while WBB blocks delivery | FAIL: nestedPending suppressed | PASS: owner 1 retained |
+| Clean-release nested metadata and aliases | PASS | PASS |
+| CMO victim guard included in extraBlock | FAIL | PASS |
+| Two consecutive inputs retained and drained in FIFO order | PASS | PASS |
+| Real RequestArb/MainPipe ignore withdrawn offer and respond once | FAIL before copy | PASS: 1 acceptance / 1 SnpResp |
+| Minimal reference handshake characterization | PASS | PASS |
 
-Counts: **1 suite / 3 tests; 2 succeeded, 1 failed; no aborted suites**. Test runtime 1.483 s; build + test command 16.43 s; exit code 1.
+Pre-fix: **1 suite / 9 tests, 4 passed / 5 failed**, `rxsnp-adapter-red.log`.
+Post-fix: **1 suite / 9 tests, 9 passed**, `rxsnp-adapter-green.log`.
+The earlier stability test was updated to the operator's corrected internal interface requirement; no test is ignored or deleted. No production consumer code was changed to make the test pass.
 
-Log: `../temp/downstream-copy/rxsnp-baseline.log`.
-Command/result metadata: `../temp/downstream-copy/rxsnp-baseline-result.json`.
-
-There is **no post-fix pass**: no behavior change was authorized under the conflicting requirements. No test was deleted, ignored or weakened to make this result pass.
-
-## Decisions required to resume
-
-| option | required decision | risk / follow-up |
-| --- | --- | --- |
-| Preserve reference internal handshake | Explicitly exempt RXSNP `task` from the no-withdrawal rule; decide how WBB blocking and nested-owner reservation may be provided by a separate boundary adapter | Must prove interaction with frozen RequestArb/MSHRCtl; no claim that E.b alone validates the adapter |
-| Preserve persistent task valid | Explicitly allow a stateful RXSNP output/ownership adapter, or a reviewed change to RXSNP control beyond field mapping | Extra state and admission/ownership timing differ from reference; must prevent duplicate delivery and owner reuse |
-| Keep all current constraints | Leave copy blocked | Both reference control preservation and persistent internal task valid cannot be assumed under the demonstrated trace |
-
-No option was selected or implemented by the agent. None authorizes changes to the frozen core/upstream without a separate explicit scope decision.
+Related command: `mill anserL2.test.testOnly anserl2.RequestArbSpec anserl2.MainPipeSpec anserl2.DownstreamSliceSpec anserl2.ReplacementIntegrationSpec anserl2.MSHRCtlSpec`.
+Related result: **5 suites / 127 tests, 127 passed, no failures or aborted suites**, 13 min 38 s. Evidence: `rxsnp-related.log`, `rxsnp-related-result.json`. Together with the directed suite: **6 suites / 136 tests passed**; this is a targeted regression, not a full-unit count.
 
 ## Remaining work
 
-- Step 0: clean baseline verified, branch/worktree created, historical baseline recorded, manifest and exact reference snapshots saved.
-- Step 1: only RXSNP pre-fix failure and the boundary-contract evidence completed. The other five known-issue categories have **not** received new failing tests.
-- Step 2: **0/5** production controllers replaced or committed.
-- Step 3: CMO constants, TX legacy observation taps, sysco admission/exitco sequencing, and MMIO RXDAT buffering remain unfixed.
-- Step 4: `make unit`, `make test-integration`, elaboration and README/Plan completion updates were **not run/performed** after the stop. Do not report the historical 47/304 result as validation of this new branch.
-- No push, no history rewriting, no core/upstream edits, no temporary artifacts deleted.
+- RXSNP related validation completed; commit contains only this controller, its tests and manifest.
+- Run new failure tests for CMO, TXRSP, legacy tap, sysco and MMIO before changing their production paths.
+- Copy the four remaining mandatory controllers, compiling/testing/committing each separately.
+- Integrate CMO constant aliases, observation-only TX legacy ports, sysco admission/flushDone exit, and MMIO RXDAT buffering.
+- Run make unit + make test-integration + elaboration; record fresh counts/logs and update README/Plan. No new full-unit result is claimed yet.
