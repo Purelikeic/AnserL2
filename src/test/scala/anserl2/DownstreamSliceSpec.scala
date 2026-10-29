@@ -332,6 +332,99 @@ class DownstreamSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     }
   }
 
+  it should "bound cached Snoop data reservations and drain every 64B response once" in {
+    // Reference TXDAT has one active 64B serializer plus a four-entry task
+    // reservation budget. RXSNP can hold two additional unprocessed flits.
+    // SPEC: IHI0050E.b §13.10.17/49/50: SnpRespData, CCID and DataID.
+    val p = CacheParams(capacityBytes = 4096, ways = 2, mshrCount = 4, wbbReserved = 2)
+    run(ChiParams(), p) { dut =>
+      val up = dut.io.requester
+      up.req.bits.opcode.poke(CompactChiOpcode.Req.ReadOnce)
+      up.req.bits.addr.poke(0x1000.U)
+      up.req.bits.size.poke(6.U)
+      up.req.bits.srcID.poke(2.U)
+      up.req.bits.tgtID.poke(1.U)
+      up.req.bits.txnID.poke(3.U)
+      up.req.bits.expCompData.poke(true.B)
+      up.req.bits.wayValid.poke(false.B)
+      up.req.valid.poke(true.B)
+      waitFor(dut, "ReadOnce accepted")(up.req.ready.peek().litToBoolean)
+      dut.clock.step()
+      up.req.valid.poke(false.B)
+      waitFor(dut, "ReadOnce issued")(dut.io.downReq.valid.peek().litToBoolean)
+      val owner = dut.io.downReq.bits.txnID.peek().litValue
+      dut.clock.step()
+      var refillBeats = Seq.empty[BigInt]
+      def fillTick(): Unit = {
+        if (up.rxDat.valid.peek().litToBoolean) refillBeats :+= up.rxDat.bits.dataID.peek().litValue
+        dut.clock.step()
+      }
+      dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.opcode.poke(4.U)
+      dut.io.downDat.bits.txnID.poke(owner.U)
+      dut.io.downDat.bits.srcID.poke(8.U)
+      dut.io.downDat.bits.tgtID.poke(1.U)
+      dut.io.downDat.bits.homeNID.poke(8.U)
+      dut.io.downDat.bits.dbID.poke(41.U)
+      dut.io.downDat.bits.resp.poke(1.U)
+      dut.io.downDat.bits.respErr.poke(0.U)
+      dut.io.downDat.bits.be.poke("hffffffff".U)
+      dut.io.downDat.bits.poison.poke(0.U)
+      for (id <- Seq(0, 2)) {
+        dut.io.downDat.bits.dataID.poke(id.U)
+        dut.io.downDat.bits.data.poke((0x1000 + id).U)
+        dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(0x1000 + id).U)
+        fillTick()
+      }
+      dut.io.downDat.valid.poke(false.B)
+      var cycles = 0
+      while ((refillBeats.size < 2 || dut.io.mshrs.peek().litValue != 0) && cycles < 200) {
+        fillTick()
+        cycles += 1
+      }
+      refillBeats.sorted shouldBe Seq(BigInt(0), BigInt(1))
+      dut.io.mshrs.expect(0.U)
+      dut.clock.step(4)
+      dut.io.downTxDat.ready.poke(false.B)
+      var offered = 0
+      def offer(): Unit = {
+        dut.io.downSnp.valid.poke((offered < 12).B)
+        dut.io.downSnp.bits.opcode.poke(1.U)
+        dut.io.downSnp.bits.addr.poke((0x1000 >> 3).U)
+        dut.io.downSnp.bits.srcID.poke(8.U)
+        dut.io.downSnp.bits.txnID.poke((100 + offered).U)
+        dut.io.downSnp.bits.retToSrc.poke(true.B)
+      }
+      for (_ <- 0 until 100) {
+        offer()
+        if (dut.io.downSnp.ready.peek().litToBoolean) offered += 1
+        dut.clock.step()
+      }
+      offered shouldBe 1 + 4 + 2
+      dut.io.downSnp.ready.expect(false.B)
+      var data = Seq.empty[(BigInt, BigInt, BigInt)]
+      for (cycle <- 0 until 240) {
+        offer()
+        val ready = cycle % 3 != 1
+        dut.io.downTxDat.ready.poke(ready.B)
+        if (offered < 12 && dut.io.downSnp.ready.peek().litToBoolean) offered += 1
+        if (ready && dut.io.downTxDat.valid.peek().litToBoolean) {
+          dut.io.downTxDat.bits.opcode.expect(1.U)
+          dut.io.downTxDat.bits.srcID.expect(1.U)
+          dut.io.downTxDat.bits.tgtID.expect(8.U)
+          data :+= ((dut.io.downTxDat.bits.txnID.peek().litValue,
+            dut.io.downTxDat.bits.dataID.peek().litValue, dut.io.downTxDat.bits.data.peek().litValue))
+        }
+        dut.clock.step()
+      }
+      offered shouldBe 12
+      data shouldBe (100 until 112).flatMap(id => Seq(
+        (BigInt(id), BigInt(0), BigInt(0x1000)), (BigInt(id), BigInt(2), BigInt(0x1002))))
+      dut.io.queues.expect(0.U)
+      dut.io.downTxDat.valid.expect(false.B)
+    }
+  }
+
   it should "let forwarded-Snoop DCT replays use the reserved DCT queue slots" taggedAs(FocusedTest, SlowTest) in {
     // DCT queue depth = max(4, mshrCount) = 4. New DCT Snoops block at depth-2;
     // MSHR replays of forwarded Snoops must be admitted up to the full depth.
