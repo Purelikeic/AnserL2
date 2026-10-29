@@ -1,6 +1,6 @@
 # Downstream controller copy manifest
 
-Status: **RXSNP and TXRSP completed. Authorized Slice RSP reservation wiring passes all original 47 suites / 304 baseline cases, independent integration (2 suites / 23 tests) and elaboration. The complete unit gate still has seven known boundary failures outside this RSP change.**
+Status: **Step 1 (CMO mapping + TXREQ copy) implemented; CMO 3/3 and TXREQ/Slice 8/8 targeted tests pass. Post-commit full-unit failure-set verification is pending. No merge/push is authorized.**
 
 ## Scope and baseline
 
@@ -32,7 +32,7 @@ Reference paths below are relative to `src/main/scala/coupledL2/tl2chi/`; curren
 | controller | reference file | current file | adapter | tests | status |
 | --- | --- | --- | --- | --- | --- |
 | RXSNP | `RXSNP.scala` | `chi/RXSNP.scala` | Copied RXSNPCore plus public RXSNP adapter; extraBlock and head observation ports; TaskBundle/MSHRInfo/address/state mapping | DownstreamCopyRXSNPSpec: **9/9**; **5 related suites / 127 tests pass** | PASS; one-controller commit |
-| TXREQ | `TXREQ.scala` | `chi/TXREQ.scala` | TaskBundle → CHIREQ before reference FIFO; status/ID/address/SAM mapping | 3 active-path CMO regressions fail before integration fixes | Snapshot/diff saved; replacement not started |
+| TXREQ | `TXREQ.scala` | `chi/TXREQ.scala` | TaskBundle → CHIREQ before reference FIFO; status/ID/address/SAM mapping; active MSHRCtl CMO mapping uses chi.Opcode | CMO **3/3**; TXREQ + Slice **8/8** pass | Implemented; post-commit full unit pending |
 | TXDAT | `TXDAT.scala` | `chi/TXDAT.scala` | Task/data types, widths and IDs; retain reference task FIFO and two beat FIFOs | Existing downstream suites; new directed tests pending | Snapshot/diff saved; replacement not started |
 | TXRSP | `TXRSP.scala` | `chi/TXRSP.scala` | Unified reference FIFO and reservation equations; local type/ID/status mapping plus authorized L2Slice aggregate RSP reservations | **7 targeted tests pass**; original **47 suites / 304 cases pass**; independent **2 suites / 23 integration tests pass**; elaboration passes | RSP acceptance PASS; seven other planned boundary fixes remain |
 | LinkLayer | `chi/LinkLayer.scala` | `chi/LinkLayer.scala` | Local parameters/message types; preserve FSM, L-Credit, syscoreq/syscoack | Existing LinkLayerSpec; new legacy/sysco/MMIO physical-boundary regressions reproduce failures | Snapshot/diff saved; replacement not started |
@@ -85,7 +85,7 @@ Non-interface differences from the raw reference are limited to the operator-aut
 - **SPEC: IHI0050E.b §2.2.2:** SNP request fields and address representation.
 - **SPEC: IHI0050E.b §13.10.17, Table 13-15:** SNP opcodes; directed tests use SnpShared = 0x01. The adapter obtains constants/helpers from chi/Opcode.scala.
 - **SPEC: IHI0050E.b §13.10.17, Table 13-14:** SnpResp = 0x01, checked after real RequestArb/MainPipe consumption.
-- **SPEC: IHI0050E.b §13.10.17, Table 13-12:** CleanShared = 0x08, CleanInvalid = 0x09, MakeInvalid = 0x0a. The active aliases remain to fix in the integration step.
+- **SPEC: IHI0050E.b §13.10.17, Table 13-12:** CleanShared = 0x08, CleanInvalid = 0x09, MakeInvalid = 0x0a. Step 1 corrects the active MSHRCtl mapping and compatibility aliases to use chi/Opcode.scala.
 - **SPEC: IHI0050E.b §13.10.1–§13.10.3:** TgtID/SrcID/HomeNID meanings. The authorized direct-MSHR port mapping supplies the local SrcID before the Slice observation boundary; the saved HomeNID/DBID response context remains unchanged.
 - **SPEC: IHI0050E.b §14.2.1:** each physical flit consumes an issued L-Credit; receivers guarantee acceptance for issued credits; credits cannot be used in their arrival cycle.
 - **SPEC: IHI0050E.b §15.2 and §15.2.1:** four-phase sysco handshake, admission after SYSCOACK, and transaction/data drain before SYSCOREQ deassertion.
@@ -189,10 +189,33 @@ Before restarting the full gates, the corrected mixed-source case passed (txrsp-
 
 JUnit XML and raw test-runner results are copied into the evidence directory before subsequent commands can replace them. Full-unit JUnit analysis in txrsp-gates-v2-summary.json confirms **all original 47 suites / 304 cases passed**. The remaining thirteen passing cases are the nine RXSNP tests, two TXRSP tests and two new Slice boundary tests. All seven failures belong to DownstreamCopyBoundarySpec (CMO ×3, legacy ×1, sysco ×2, physical MMIO ×1). The full make unit command executed every case; the baseline selection is only a JUnit reporting breakdown, not an execution filter. The branch's complete unit gate remains red until those seven planned boundary fixes are implemented.
 
+## Step 1: CMO mapping and TXREQ copy
+
+The operator accepted checkpoint fbc910f as intermediate and authorized the ordered remaining stages, with a full unit run after each commit and a strictly non-increasing failure set. The seven fbc910f failures remain the baseline for this comparison. No merge or push is permitted before final all-green acceptance and a separate merge confirmation.
+
+- The active MSHRCtl first-request mapping now reads CleanShared/CleanInvalid/MakeInvalid directly from chi.Opcode. **SPEC: IHI0050E.b §13.10.17, Table 13-12: 0x08/0x09/0x0a.** Scheduling, state bits, retry capture/replay and other opcode mappings are unchanged.
+- chi/Opcode.scala exposes its existing E.b definitions through a canonical Opcode facade. The three compatibility names in CompactChi.scala point to those same definitions so existing callers and expected encodings cannot retain 0x10/0x11/0x0f. No upstream Compact CHI opcode was changed. This additional alias correction is part of the authorized CMO boundary mapping, not TXREQ control behavior.
+- TXREQ was copied from CoupledL2@101b795. The FIFO now stores CHIREQ, as in the reference, and the local TaskBundle is encoded before enqueue. Pipe priority, source valid/ready, fixed s1 reservation, s2 credit return, FIFO depth/flow and assertions retain the reference equations.
+- Package/module parameters and status fields map to local types; toTXREQ maps to the ChiReq destination bit. The shared TXBlockBundle type is reused from chi/Bundle.scala.
+- The input address omits the Slice selector; the copied output reconstruction reinserts Slice ID. SAM lookup uses the restored full address and the local homeNodeId fallback. Local l2NodeId supplies SrcID; the remaining REQ fields preserve the existing TaskBundle mapping. **SPEC: IHI0050E.b §13.9.1 and §13.10.1–§13.10.3** cover the REQ/ID fields.
+- The copied reference assertions are retained. The old TaskBundle-FIFO adaptation's additional enqueue diagnostics are not present in the reference source; replacing that adaptation with the reference CHIREQ FIFO removes those diagnostics without changing source handshake equations or weakening any test.
+- No L2Slice wiring, MainPipe, Directory, upstream logic or TXREQ control equation was changed in this stage. The only MSHRCtl edit is the explicitly authorized three-entry CMO constant mapping.
+
+Evidence in the task artifact directory:
+
+| check | result | log |
+| --- | --- | --- |
+| Active-path CMO opcodes (existing pre-fix failures) | **3 failures before → 3 passed** | step1-cmo-targeted.log |
+| TXREQ mapping, pipe/MSHR handshake and pipeline-slot reservation | **3/3 pass** | step1-txreq-related.log |
+| Related Slice routing, saturation/recovery, direct CompAck and DCT | **5/5 pass** | step1-txreq-related.log |
+| Post-commit make unit | Pending; expected remaining set is legacy ×1, sysco ×2, MMIO ×1 | step1-unit.log / step1-unit-summary.json |
+
+The new TXREQ tests are derived from reference queue/credit equations and E.b request fields. The existing CMO tests retain their literal E.b expected values; they were not rewritten to match the implementation. Source/test/build hashes and the JUnit failure-set comparison will be recorded with the full run. README/Plan remain intermediate until final all-green acceptance.
+
 ## Remaining work
 
 - RXSNP completed in `14aa7cf`; its 9 directed and 127 related tests pass.
-- Known-issue pre-fix tests completed in `50fca65`; all six categories have observed failures. TXRSP source tests now pass; seven CMO/legacy/sysco/MMIO regressions remain red pending their later fixes.
-- **2/5 mandatory production controllers completed.** RXSNP is committed in 14aa7cf; TXRSP and the authorized Slice RSP wiring are completed in the commit containing this manifest. TXREQ, TXDAT and LinkLayer have not been replaced.
-- CMO constant aliases, observation-only TX legacy ports, sysco admission/flushDone exit and MMIO RXDAT buffering remain unfixed.
-- Fresh validation completed: **original 47/304 all pass; total 50/324 has 317 pass and 7 known failures; independent integration 2/23 all pass; elaboration passes**. Historical baseline and the interrupted first attempt remain separately recorded. Latest LSP diagnostics for TXRSP, L2Slice and DownstreamSliceSpec: none recorded.
+- Known-issue pre-fix tests were committed in `50fca65`; all six categories have observed failures. At fbc910f, seven CMO/legacy/sysco/MMIO cases remained red; Step 1 turns the three CMO targeted cases green and awaits full verification of the remaining four.
+- **3/5 mandatory production controllers implemented.** RXSNP is committed in 14aa7cf and TXRSP in fbc910f. TXREQ + CMO are implemented in this stage and await the post-commit full-unit checkpoint. TXDAT and LinkLayer remain.
+- CMO mapping is corrected in Step 1. Observation-only TX legacy ports, sysco admission/flushDone exit and MMIO RXDAT buffering remain unfixed.
+- Accepted fbc910f checkpoint: original 47/304 all pass; total 50/324 has 317 pass and 7 known failures; independent integration 2/23 all pass; elaboration passes. Step 1's post-commit full-unit result is pending. Historical baseline and the interrupted SrcID attempt remain separately recorded.

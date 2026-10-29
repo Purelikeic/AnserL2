@@ -50,9 +50,10 @@ object DownstreamOpcode {
   val WriteNoSnpPtl = 0x1c.U(7.W)
   val WriteNoSnpFull = 0x1d.U(7.W)
   val ReadNotSharedDirty = 0x26.U(7.W)
-  val MakeInvalid = 0x0f.U(7.W)
-  val CleanShared = 0x10.U(7.W)
-  val CleanInvalid = 0x11.U(7.W)
+  // Compatibility names share the canonical downstream E.b definitions.
+  val MakeInvalid = chi.Opcode.MakeInvalid
+  val CleanShared = chi.Opcode.CleanShared
+  val CleanInvalid = chi.Opcode.CleanInvalid
 }
 
 object DownstreamResponseOpcode {

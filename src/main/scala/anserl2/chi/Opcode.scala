@@ -257,3 +257,8 @@ trait HasCHIOpcodes extends HasCHIMsgParameters {
     opcode === SnpRespData || opcode === SnpRespDataPtl || opcode === SnpRespDataFwded
   }
 }
+
+/** Canonical E.b encodings for local protocol mappings and compatibility aliases. */
+object Opcode extends HasCHIOpcodes {
+  val d: anserl2.ChiParams = anserl2.ChiParams()
+}
