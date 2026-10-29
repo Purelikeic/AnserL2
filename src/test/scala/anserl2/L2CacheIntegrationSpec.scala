@@ -740,7 +740,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
 
     /** Home Snoop on the downstream SNP channel. */
-    private def setHomeSnoop(opcode: UInt, addr: BigInt, txn: Int): Unit = {
+    def homeSnoop(opcode: UInt, addr: BigInt, txn: Int): Unit = {
       val b = dut.io.downSnp.bits
       b.opcode.poke(opcode)
       b.addr.poke((addr >> 3).U)
@@ -751,27 +751,6 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       b.retToSrc.poke(false.B)
       b.ns.poke(false.B)
       b.traceTag.poke(false.B)
-    }
-    def homeSnoopValid(opcode: UInt, addr: BigInt, txn: Int): Unit = {
-      setHomeSnoop(opcode, addr, txn)
-      dut.io.downSnp.valid.poke(true.B)
-    }
-    def homeSnoopBlocked(opcode: UInt, addr: BigInt, txn: Int, cycles: Int): Unit = {
-      setHomeSnoop(opcode, addr, txn)
-      dut.io.downSnp.valid.poke(true.B)
-      until(s"Snoop $txn accepted")(dut.io.downSnp.ready.peek().litToBoolean)
-      tick()
-      dut.io.downSnp.valid.poke(false.B)
-      for (_ <- 0 until cycles) {
-        withClue(s"Snoop response $txn must wait for CompDBIDResp") {
-          dut.io.downTxRsp.valid.expect(false.B)
-          dut.io.downTxDat.valid.expect(false.B)
-        }
-        tick()
-      }
-    }
-    def homeSnoop(opcode: UInt, addr: BigInt, txn: Int): Unit = {
-      setHomeSnoop(opcode, addr, txn)
       dut.io.downSnp.valid.poke(true.B)
       until(s"Snoop $txn ready")(dut.io.downSnp.ready.peek().litToBoolean)
       tick()
@@ -1796,7 +1775,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
-  it should "release one queued victim Snoop only after CompDBIDResp" taggedAs(FocusedTest, SlowTest) in {
+  it should "answer a Snoop that hits a dirty victim awaiting CompDBIDResp" taggedAs(FocusedTest, SlowTest) in {
     runTop() { (_, t) =>
       val addrs = Seq(0x1080, 0x1280, 0x1480).map(BigInt(_)) // Slice 2, set 0
       val words = addrs.indices.map(i => Seq(BigInt(0x4100 + i), (BigInt(1) << 241) + i))
@@ -1811,33 +1790,30 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       val wbf = t.downReqs.find(_.op == DownstreamOpcode.WriteBackFull.litValue).get
       wbf.addr shouldBe addrs(0)
 
-      // A same-address Home Snoop must be blocked until CompDBIDResp.
-      t.homeSnoopBlocked(DownstreamSnoopOpcode.SnpUnique, addrs(0), 370, 5)
+      // Home snoops the victim before its CompDBIDResp: L2 answers from the
+      // WriteBackBuffer and passes the dirty data with the Snoop response.
+      t.homeSnoop(DownstreamSnoopOpcode.SnpUnique, addrs(0), 370)
+      t.until("SnpRespData on victim")(t.downDats.count(_.txn == 370) == 2)
+      val sd = t.downDats.filter(_.txn == 370)
+      sd.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.SnpRespData.litValue)
+      sd.map(_.resp).distinct shouldBe Seq(BigInt(4)) // I_PD
+      sd.sortBy(_.id).map(_.data) shouldBe words(0)
 
-      // Release the original queued Snoop without injecting another request.
+      // The WriteBackFull still completes, now as CopyBackWrData_I.
       t.response(wbf.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 74)
-      t.until("SnpResp I after CompDBIDResp")(t.downRsps.exists(_.txn == 370))
-      t.downRsps.find(_.txn == 370).get shouldBe DRsp(DownstreamResponseOpcode.SnpResp.litValue, 370, home, 0, 0)
-
-      // The WriteBackFull completes with CopyBackWrData_UD_PD. The line's
-      // final requester state is Invalid, while the transferred dirty data
-      // retains its dirty/pass-dirty response encoding.
       t.until("victim data")(t.downDats.count(_.txn == 74) == 2)
       val wb = t.downDats.filter(_.txn == 74)
       wb.map(_.op).distinct shouldBe Seq(DownstreamDataOpcode.CopyBackWrData.litValue)
-      wb.map(_.resp).distinct shouldBe Seq(BigInt(6)) // UD_PD
+      wb.map(_.resp).distinct shouldBe Seq(BigInt(0)) // I
       wb.map(_.id) shouldBe Seq(0, 2)
       t.readDone(3, words(2))
       t.idle()
       t.upSnps shouldBe 0
+      t.downRsps.exists(_.txn == 370) shouldBe false
 
-      // The victim is gone; the other two lines hit. Continue observing outputs
-      // through these accesses so a delayed duplicate response is also caught.
+      // The victim is gone; the other two lines hit.
       t.hit(addrs(1), 4, words(1))
       t.hit(addrs(2), 5, words(2))
-      t.downRsps.filter(_.txn == 370).toSeq shouldBe
-        Seq(DRsp(DownstreamResponseOpcode.SnpResp.litValue, 370, home, 0, 0))
-      t.downDats.filter(_.txn == 370) shouldBe empty
     }
   }
 

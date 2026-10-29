@@ -55,7 +55,6 @@ class RXSNP(d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Module {
   val replaceNestSnpMask = VecInit(io.msInfo.map(s =>
     s.valid && s.bits.set === set && s.bits.metaTag === tag &&
       (!s.bits.dirHit || !s.bits.sCmoResp) && s.bits.meta.state =/= CacheState.I &&
-      (!s.bits.sVictimReq || s.bits.wVictimResp) &&
       RegNext(s.bits.wReplResp) && s.bits.wRprobeAckLast && !s.bits.wReleaseAck)).asUInt
   val releaseToInvalNestSnpMask = replaceNestSnpMask & VecInit(io.msInfo.map(s => !s.bits.victimToClean)).asUInt
   val releaseToCleanNestSnpMask = replaceNestSnpMask & VecInit(io.msInfo.map(_.bits.victimToClean)).asUInt
@@ -66,10 +65,7 @@ class RXSNP(d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Module {
   val nestInfo = io.msInfo(nestId).bits
   val wbfBlock = io.wbbInfo.map(s => s.valid && s.bits.set === set && s.bits.tag === tag)
     .fold(false.B)(_ || _)
-  val victimWritebackBlock = io.msInfo.map(s =>
-    s.valid && s.bits.set === set && s.bits.metaTag === tag &&
-      s.bits.sVictimReq && !s.bits.wVictimResp && !s.bits.willFree).fold(false.B)(_ || _)
-  val conflict = reqBlockSnp || replaceBlockSnp || cmoBlockSnp || wbfBlock || victimWritebackBlock
+  val conflict = reqBlockSnp || replaceBlockSnp || cmoBlockSnp || wbfBlock
   assert(!rxsnp.valid || PopCount(replaceNestSnpMask) <= 1.U, "multiple replace nest snoop")
 
   val task = WireInit(0.U.asTypeOf(new TaskBundle(p)))
