@@ -115,10 +115,28 @@ The earlier stability test was updated to the operator's corrected internal inte
 Related command: `mill anserL2.test.testOnly anserl2.RequestArbSpec anserl2.MainPipeSpec anserl2.DownstreamSliceSpec anserl2.ReplacementIntegrationSpec anserl2.MSHRCtlSpec`.
 Related result: **5 suites / 127 tests, 127 passed, no failures or aborted suites**, 13 min 38 s. Evidence: `rxsnp-related.log`, `rxsnp-related-result.json`. Together with the directed suite: **6 suites / 136 tests passed**; this is a targeted regression, not a full-unit count.
 
+## Other known-issue regressions
+
+`DownstreamCopyBoundarySpec` and `DownstreamCopyTXRSPSpec` were run on production RTL at RXSNP commit `14aa7cf`, before changing any other production path. The final physical Home model acknowledges link activation after request, performs sysco connection in four phases, keeps FLITPEND high ahead of data, and checks at least two RXDAT credits were advertised before sending both MMIO flits.
+
+Command: `mill anserL2.test.testOnly anserl2.DownstreamCopyBoundarySpec anserl2.DownstreamCopyTXRSPSpec`.
+
+| known issue | directed pre-fix result |
+| --- | --- |
+| CMO opcode | 3 failures: observed 0x10 / 0x11 / 0x0f versus E.b 0x08 / 0x09 / 0x0a |
+| TXRSP simultaneous sources | FAIL: TxnIDs 11 and 22 delivered despite only pipe 11 handshaking |
+| TXRSP pending output | FAIL: a new pipe offer withdraws the existing MSHR output valid |
+| TX legacy ready | FAIL: queued MMIO request disappears without a physical credit |
+| sysco admission | FAIL: cache-enabling request is sent before SYSCOACK |
+| sysco exit | FAIL: SYSCOREQ falls while flushDone is still low |
+| MMIO 64B RXDAT | FAIL: two credited physical data flits yield only the first upstream beat |
+
+Final pre-fix count: **2 suites / 9 tests, 9 expected failures, no aborted suites**. Logs/metadata: `boundaries-red-final.log`, `boundaries-red-final-result.json`. Earlier draft Home-model output remains in `boundaries-red.log` but is superseded by this final run. Together with the RXSNP failure tests, all six original known-issue categories now have observed pre-fix failures. No expected result is derived from the old controller behavior.
+
 ## Remaining work
 
-- RXSNP related validation completed; commit contains only this controller, its tests and manifest.
-- Run new failure tests for CMO, TXRSP, legacy tap, sysco and MMIO before changing their production paths.
+- RXSNP related validation completed; commit `14aa7cf` contains only this controller, its tests and manifest.
+- Other known-issue failures are now reproduced before modifying their production paths.
 - Copy the four remaining mandatory controllers, compiling/testing/committing each separately.
 - Integrate CMO constant aliases, observation-only TX legacy ports, sysco admission/flushDone exit, and MMIO RXDAT buffering.
 - Run make unit + make test-integration + elaboration; record fresh counts/logs and update README/Plan. No new full-unit result is claimed yet.
