@@ -11,7 +11,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
-    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)
       dut.io.flush.poke(false.B)
@@ -96,7 +96,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, wbbReserved = 2)
-    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
       dut.io.evt.valid.poke(false.B)
@@ -218,7 +218,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     intercept[IllegalArgumentException] {
       prefetch.PrefetchConfig(pbop = Some(prefetch.BOPParameters.vbop))
     }
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None))).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -262,7 +262,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   it should "keep CompStash DBID zero after routing a nonzero Slice" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
@@ -372,7 +372,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "measure local ReadUnique hit latency after a UC refill" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
       mshrCount = 2, wbbReserved = 2)
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(2.U)
       dut.io.flush.poke(false.B)
@@ -422,6 +422,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.clock.step(); cycle += 1; guard += 1
       }
       downTxn should be >= BigInt(0)
+      dut.io.upDat.ready.poke(false.B)
       for (beat <- 0 until 2) {
         dut.io.downDat.valid.poke(true.B)
         dut.io.downDat.bits.opcode.poke(DownstreamDataOpcode.CompData)
@@ -439,14 +440,22 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       }
       dut.io.downDat.valid.poke(false.B)
 
+      dut.io.upDat.ready.poke(true.B)
       var responseDbid = BigInt(-1)
+      var refillDataIds = Set.empty[BigInt]
       guard = 0
-      while (responseDbid < 0 && guard < 80) {
+      while (refillDataIds != Set(BigInt(0), BigInt(1)) && guard < 80) {
         if (dut.io.upDat.valid.peek().litToBoolean) {
+          dut.io.upDat.bits.txnID.expect(1.U)
+          val id = dut.io.upDat.bits.dataID.peek().litValue
+          refillDataIds should not contain id
+          refillDataIds += id
+          if (responseDbid >= 0) dut.io.upDat.bits.dbID.expect(responseDbid.U)
           responseDbid = dut.io.upDat.bits.dbID.peek().litValue
         }
         dut.clock.step(); cycle += 1; guard += 1
       }
+      refillDataIds shouldBe Set(BigInt(0), BigInt(1))
       responseDbid should be >= BigInt(0)
       dut.io.upRspIn.valid.poke(true.B)
       dut.io.upRspIn.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)

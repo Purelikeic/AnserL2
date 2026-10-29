@@ -15,8 +15,8 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   private val core = 2
   private val home = 8
 
-  private def run(body: L2Cache => Unit): Unit =
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+  private def run(body: L2CacheCreditHarness => Unit): Unit =
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(l2.U)
       dut.io.homeNodeId.poke(home.U)
       dut.io.flush.poke(false.B)
@@ -42,13 +42,13 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       body(dut)
     }
 
-  private def waitFor(dut: L2Cache, what: String, limit: Int = 300)(cond: => Boolean): Unit = {
+  private def waitFor(dut: L2CacheCreditHarness, what: String, limit: Int = 300)(cond: => Boolean): Unit = {
     var cycles = 0
     while (!cond && cycles < limit) { dut.clock.step(); cycles += 1 }
     withClue(s"$what: timeout after $cycles cycles: ") { cond shouldBe true }
   }
 
-  private def request(dut: L2Cache, opcode: UInt, addr: BigInt, txn: Int): Unit = {
+  private def request(dut: L2CacheCreditHarness, opcode: UInt, addr: BigInt, txn: Int): Unit = {
     val r = dut.io.req.bits
     r.opcode.poke(opcode)
     r.addr.poke(addr.U)
@@ -73,7 +73,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   }
 
   /** Home side of a read: wait for the TXREQ, check it, answer with two CompData beats. */
-  private def homeRead(dut: L2Cache, opcode: UInt, addr: BigInt, words: Seq[BigInt],
+  private def homeRead(dut: L2CacheCreditHarness, opcode: UInt, addr: BigInt, words: Seq[BigInt],
                        resp: Int, dbid: Int): Unit = {
     waitFor(dut, "downstream read")(dut.io.downReq.valid.peek().litToBoolean)
     val q = dut.io.downReq.bits
@@ -106,7 +106,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   }
 
   /** Core side: collect both CompData beats; returns their DBID. */
-  private def coreData(dut: L2Cache, txn: Int, words: Seq[BigInt], resp: Int,
+  private def coreData(dut: L2CacheCreditHarness, txn: Int, words: Seq[BigInt], resp: Int,
                        sawDownAck: () => Unit = () => ()): BigInt = {
     var dbids = Seq.empty[BigInt]
     for (beat <- 0 until 2) {
@@ -133,7 +133,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     dbids.head
   }
 
-  private def coreRsp(dut: L2Cache, opcode: UInt, txn: BigInt, resp: Int = 0): Unit = {
+  private def coreRsp(dut: L2CacheCreditHarness, opcode: UInt, txn: BigInt, resp: Int = 0): Unit = {
     val r = dut.io.upRspIn.bits
     r.opcode.poke(opcode)
     r.txnID.poke(txn.U)

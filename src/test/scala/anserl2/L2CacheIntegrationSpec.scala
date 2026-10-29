@@ -12,7 +12,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2, wbbReserved = 2)
     val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
-    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -154,7 +154,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
     val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
-    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -268,7 +268,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
     val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
-    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -376,7 +376,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
     val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
-    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -480,7 +480,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 4, wbbReserved = 2)
     val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
-    test(new L2Cache(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+    test(new L2CacheCreditHarness(c, d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       // Initialize
       dut.io.l2NodeId.poke(1.U)
       dut.io.homeNodeId.poke(8.U)
@@ -552,7 +552,7 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
   /** Downstream TxnID slice field (L2Cache.downstreamEncoded). */
   private def downSlice(txn: BigInt): Int = ((txn >> tp.mshrBits) & 3).toInt
 
-  private class Top(dut: L2Cache) {
+  private class Top(dut: L2CacheCreditHarness) {
     val downReqs = scala.collection.mutable.ArrayBuffer.empty[DReq]
     val downDats = scala.collection.mutable.ArrayBuffer.empty[DDat]
     val downRsps = scala.collection.mutable.ArrayBuffer.empty[DRsp]
@@ -822,8 +822,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
-  private def runTop(d: ChiParams = ChiParams())(body: (L2Cache, Top) => Unit): Unit =
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), d, tp)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+  private def runTop(d: ChiParams = ChiParams())(body: (L2CacheCreditHarness, Top) => Unit): Unit =
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), d, tp)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       val t = new Top(dut)
       for (_ <- 0 until 3) t.tick()
       body(dut, t)
@@ -1044,7 +1044,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       t.downBeat(mmioTxn(0), DownstreamDataOpcode.CompData, 0, aw(0), resp = 0, dbid = 0, src = homeA)
       for (_ <- 0 until 8) {
         dut.io.upDat.valid.expect(false.B) // no data before ReadReceipt
-        dut.io.downDat.ready.expect(false.B) // beat 0 still held
+        // Already issued physical credits remain usable while the bridge holds
+        // beat 0; exact post-Receipt payload checks below prove it was retained.
         t.tick()
       }
       t.downReqs.size shouldBe 1
@@ -1130,7 +1131,8 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
       // A credit that arrives before any RetryAck is held, not lost and not used.
       t.response(0xfff, DownstreamResponseOpcode.PCrdGrant, kind = 3)
-      dut.io.resources.credits.expect(1.U)
+      t.until("early credit received over the physical link")(dut.io.resources.credits.peek().litValue == 1)
+      t.downReqs.size shouldBe 2 // no owner exists yet, so no reissue
       t.response(rb.txn, DownstreamResponseOpcode.RetryAck, kind = 3)
       t.response(ra.txn, DownstreamResponseOpcode.RetryAck, kind = 5)
       // B matches the held credit; A (type 5) keeps waiting.

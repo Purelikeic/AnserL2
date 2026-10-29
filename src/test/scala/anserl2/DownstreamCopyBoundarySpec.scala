@@ -74,10 +74,10 @@ class DownstreamCopyTopHarness extends Module {
   cache.io.chi.rx.snp.flit := 0.U
   cache.io.chi.rx.dat.flitpend := true.B
   cache.io.chi.rx.dat.flitv := io.homeDat.valid
-  cache.io.chi.rx.dat.flit := io.homeDat.bits.asUInt
+  cache.io.chi.rx.dat.flit := ChiTestWire.pack(io.homeDat.bits)
   io.rxDatCredit := cache.io.chi.rx.dat.lcrdv
   io.txReq.valid := cache.io.chi.tx.req.flitv
-  io.txReq.bits := cache.io.chi.tx.req.flit.asTypeOf(new CHIREQ(d))
+  io.txReq.bits := ChiTestWire.unpack(cache.io.chi.tx.req.flit, new CHIREQ(d))
 }
 
 class DownstreamCopyBoundarySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
@@ -195,6 +195,33 @@ class DownstreamCopyBoundarySpec extends AnyFlatSpec with ChiselScalatestTester 
       dut.io.flushDone.expect(true.B)
       dut.clock.step(2)
       dut.io.syscoreq.expect(false.B)
+    }
+  }
+
+  it should "complete coherency connection before honoring an early flush exit" in {
+    // SPEC: IHI0050E.b §15.2: SYSCOREQ changes only when SYSCOACK matches.
+    // flushDone alone cannot cancel a still-pending coherency connection.
+    test(new DownstreamCopyTopHarness).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      init(dut, coherent = false)
+      dut.io.flush.poke(true.B)
+      var cycles = 0
+      while (!dut.io.flushDone.peek().litToBoolean && cycles < 100) {
+        dut.io.syscoreq.expect(true.B)
+        dut.clock.step()
+        cycles += 1
+      }
+      dut.io.flushDone.expect(true.B)
+      dut.clock.step(3)
+      dut.io.syscoreq.expect(true.B)
+      dut.io.syscoack.poke(true.B)
+      dut.clock.step(2)
+      dut.io.syscoreq.expect(false.B)
+      dut.io.syscoack.poke(false.B)
+      dut.clock.step(3)
+      dut.io.syscoreq.expect(false.B)
+      dut.io.flush.poke(false.B)
+      dut.clock.step(2)
+      dut.io.syscoreq.expect(true.B)
     }
   }
 

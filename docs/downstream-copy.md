@@ -1,6 +1,6 @@
 # Downstream controller copy manifest
 
-Status: **Step 1 verified at ba6d8ed: 51 suites / 327 tests, 323 passed and four expected failures. Step 2 TXDAT plus DAT/DCT reservation wiring passes 10 targeted/related tests; its post-commit full unit is next. No merge/push is authorized.**
+Status: **Step 2 verified at 85369b0: 52/332, 328 pass / four expected failures. Step 3 link/wire tests pass; physical boundaries are 7/8 with only the expected MMIO second-beat loss. Its post-commit full checkpoint is next. No merge/push is authorized.**
 
 ## Scope and baseline
 
@@ -33,9 +33,9 @@ Reference paths below are relative to `src/main/scala/coupledL2/tl2chi/`; curren
 | --- | --- | --- | --- | --- | --- |
 | RXSNP | `RXSNP.scala` | `chi/RXSNP.scala` | Copied RXSNPCore plus public RXSNP adapter; extraBlock and head observation ports; TaskBundle/MSHRInfo/address/state mapping | DownstreamCopyRXSNPSpec: **9/9**; **5 related suites / 127 tests pass** | PASS; one-controller commit |
 | TXREQ | `TXREQ.scala` | `chi/TXREQ.scala` | TaskBundle → CHIREQ before reference FIFO; status/ID/address/SAM mapping; active MSHRCtl CMO mapping uses chi.Opcode | CMO **3/3**; TXREQ/Slice **8/8**; full **51/327: 323 pass / 4 expected failures** | PASS; ba6d8ed |
-| TXDAT | `TXDAT.scala` | `chi/TXDAT.scala` | Reference task + two beat FIFOs/serializer; data/ID/integrity mappings; queued observation; aggregate DAT/DCT reservations | **4 direct + 6 Slice tests pass** | Implemented; post-commit full unit pending |
+| TXDAT | `TXDAT.scala` | `chi/TXDAT.scala` | Reference task + two beat FIFOs/serializer; data/ID/integrity mappings; queued observation; aggregate DAT/DCT reservations | **4 direct + 6 Slice tests pass; full 52/332: 328 pass / 4 expected failures** | PASS; 85369b0 |
 | TXRSP | `TXRSP.scala` | `chi/TXRSP.scala` | Unified reference FIFO and reservation equations; local type/ID/status mapping plus authorized L2Slice aggregate RSP reservations | **7 targeted tests pass**; original **47 suites / 304 cases pass**; independent **2 suites / 23 integration tests pass**; elaboration passes | RSP acceptance PASS; seven other planned boundary fixes remain |
-| LinkLayer | `chi/LinkLayer.scala` | `chi/LinkLayer.scala` | Local parameters/message types; preserve FSM, L-Credit, syscoreq/syscoack | Existing LinkLayerSpec; new legacy/sysco/MMIO physical-boundary regressions reproduce failures | Snapshot/diff saved; replacement not started |
+| LinkLayer | `chi/LinkLayer.scala` | `chi/LinkLayer.scala` | Copied credit/link/sysco equations; standalone types/ports; caller sysco policy and pure taps | **5/5 link/wire tests; 7/8 physical boundaries**, only expected MMIO failure; corrected compatibility repros pass | Implemented; post-commit full checkpoint next |
 | RXRSP | `RXRSP.scala` | Existing L2Slice/L2Cache receive path | No need for copy established | Directed reception coverage pending | Snapshot only; preserve current path unless required |
 | RXDAT | `RXDAT.scala` | Existing L2Slice/L2Cache/MMIOBridge receive path | 64B MMIO needs storage for both physical response beats | New physical back-to-back MMIO test prepared | Snapshot only; preserve current path unless required |
 
@@ -233,11 +233,47 @@ The new TXREQ tests are derived from reference queue/credit equations and E.b re
 | Cached Snoop data saturation/recovery | FAIL: in-flight overflow at TXDAT | PASS: 1 active line + 4 reserved task slots + 2 RXSNP ingress flits; 12 responses / 24 beats delivered once | step2-slice-red.log / step2-slice-related.log |
 | Existing RSP routing/saturation/mixed CompAck and DCT replay cases | Prior checkpoint pass | **5/5 PASS**, DCT replay reservation unchanged | step2-slice-related.log |
 
-Targeted results: **4/4 TXDAT tests + 6/6 Slice tests pass**. Post-commit full unit must retain all previous cases and the current failure set (legacy ×1, sysco ×2, MMIO ×1), with 332 total tests after five additions. Evidence will be recorded as step2-unit.log, step2-unit-source-hashes.json and step2-unit-summary.json. README/Plan remain intermediate.
+Targeted results: **4/4 TXDAT tests + 6/6 Slice tests pass**. Post-commit full unit at 85369b0: **52 suites / 332 tests, 328 passed and the same four expected failures**, 3162.75 s. No new failures, missing previous cases, skipped cases or source-hash changes. Evidence: step2-unit.log, step2-unit-source-hashes.json and step2-unit-summary.json. README/Plan remain intermediate.
+
+## Step 3: LinkLayer copy, physical-only boundary and sysco policy
+
+- Copy source: CoupledL2@101b795 chi/LinkLayer.scala. Link activation, L-Credit pool/inflight accounting, credit-return handling, valid/ready, queueing, priorities and syscoreq/syscoack equations retain the reference implementation. Local ChiParams replace CDE Parameters; the existing local exitco port is the flat form of the optional reference port. LCrdyIn is a local type-only mapping from the reference AsyncBridge bundle; no async bridge logic is copied.
+- Three utility-only performance hooks (XSPerfHistogram, XSPerfAccumulate, QueuePerf) are omitted because the standalone project has no utility dependency. Reference functional counters and dontTouchs remain. These instrumentation differences affect no handshake or controller state.
+- **SPEC: IHI0050E.b §13.9.1, Table 13-6:** wire QoS begins at bit zero, followed by TgtID/SrcID/TxnID/ReturnNID/StashNIDValid/ReturnTxnID and other fields. The reference getElements ordering is retained. Native Chisel Bundle.asUInt is not this CHI wire format; test-only ChiTestWire explicitly packs/unpacks it. An independent fixed-bit-position REQ test verifies the format.
+- A temporary wrong diagnosis replaced reference packing with native asUInt/asTypeOf. The independent bit-position test rejected it. Those production changes were withdrawn before commit; the reference serializer/decoder is restored. Diagnostic logs are retained; no debug printf remains in source.
+- **SPEC: IHI0050E.b §13.11:** a link-return flit has Opcode=0 and TxnID=0, while unused fields may be nonzero. Two new tests cover both blocking modes and fail on the old all-bits-zero return detector. The copied detector identifies the opcode, as required by the reference.
+- Production TX legacy ports are observation-only: all link.ready OR legacy.ready connections are removed. Old RX injection pins are retained inert (ready=false); physical CHI is the only active RX source. The controller's reference protocol/credit behavior is not bypassed.
+- **SPEC: IHI0050E.b §15.2/15.2.1:** Slice cacheable TXREQ source valid/ready is qualified by SYSCOREQ && SYSCOACK. MMIO remains outside the cacheable gate.
+- Caller exit intent waits for all Slice flushDone, outstanding TX outputs and existing MMIO to drain. One caller policy register holds the intent across the four-phase handshake and the copied monitor's registered output. No LinkMonitor FSM equation changes. A new MMIO offer can request reactivation while flush remains asserted, without losing an already accepted context.
+- Canonical downstream compatibility opcode names now all delegate to chi/Opcode.scala; their values do not change in this stage. X_OPCODE keeps constant opcodes as width-correct literals, avoiding hardware bit-extraction nodes when aliases are inspected by test code; dynamic behavior is unchanged.
+
+### Physical test migration
+
+Legacy typed top-level tests now use L2CacheCreditHarness, a test-only Home endpoint. Three credit-backed receive queues accept real TX flits; three credit-controlled senders supply RX flits. Legacy ready controls the Home receive queue and never any production tap. RX application traffic travels through the physical link. The fixture preserves the old MMIO sender gap; the independent physical back-to-back MMIO regression has no such gap.
+
+All existing test cases and functional checks remain. Interface-level adaptations are documented:
+
+- ReadReceipt ordering checks upstream data suppression and exact post-receipt payload, rather than treating the sender's physical credit readiness as the bridge's application readiness.
+- Early-credit/Retry owner checks wait for physical arrival and prove which owner reissues first, rather than assuming sender acceptance updates the DUT counter in the same clock.
+- Write completion is checked against physically transmitted packets, separately from later consumption of the Home receive FIFO; both data packet identities and final completion are still checked.
+- UC refill sends CompAck only after both data beats, retaining the local 4-cycle hit-latency assertion.
+- Late-prefetch tests use the physical RX packet arrival to close the merge window; sender acceptance is no longer used as that boundary.
+
+Initial migration failures were used to correct the fixture/observation boundaries, not to change MSHRCtl/MainPipe/Directory or weaken data/identity assertions. Logs and all intermediate diagnostics remain under temp/downstream-copy. Step 3 has not yet been declared full-unit verified.
+
+Latest targeted evidence:
+
+- step3-link-wire-verified.log: **5/5 pass**, including the independent fixed-bit-position REQ format check, both credit-return modes and existing link activation/credit tests.
+- step3-write-wire-verified.log: the corrected physical-write completion monitor passes.
+- step3-v3-fix-order/credit/mmio-retry/uc/late/coherence-cold logs: all commands exit 0; the full nine-case MMIO Retry suite passes.
+- step3-boundary-wire.log: **8 tests, 7 pass / 1 expected failure**. CMO ×3, legacy ×1, sysco ×2 and the new early-flush four-phase test pass. The remaining failure is exactly first beat (0, 0x1111) received but second beat (1, 0x2222) missing; there is no RX format/namespace assertion.
+- Earlier compatibility/logging/layout diagnostics are retained as intermediate evidence and are not reported as green acceptance. No production control equation was altered to make the migrated tests pass.
+
+Post-commit full unit will execute **336 tests** (the previous 332 plus three Link tests and the early-flush case). It must retain every previous case and remove exactly the legacy/sysco three failures, leaving only physical MMIO. Evidence paths: step3-unit.log, step3-unit-source-hashes.json, step3-unit-summary.json.
 
 ## Remaining work
 
-- RXSNP and TXRSP accepted in 14aa7cf / fbc910f. Step 1 CMO + TXREQ committed in ba6d8ed and verified by full unit: 51/327, 323 pass and four expected failures.
-- **4/5 mandatory controllers implemented.** Step 2 TXDAT plus DAT/DCT wiring has 10 targeted/related passes and awaits its post-commit full-unit checkpoint. LinkLayer remains.
-- Step 3: LinkLayer copy, pure TX legacy taps, cacheable sysco gating and flushDone-qualified exit. Step 4: MMIO two-beat RX buffering.
-- Remaining failures are legacy ×1, sysco ×2, MMIO ×1. No merge/push and no final all-green README/Plan claim until the final full-unit, 23-case integration and elaboration gates pass and the operator confirms merging.
+- RXSNP/TXRSP accepted in 14aa7cf/fbc910f; CMO+TXREQ ba6d8ed verified 51/327, 323 pass / four expected failures; TXDAT 85369b0 verified 52/332, 328 pass / the same four failures.
+- **5/5 mandatory controller copies implemented**, with Step 3 LinkLayer and physical/sysco caller boundary still undergoing targeted validation and awaiting its own commit/full-unit checkpoint.
+- Step 3 target: remove legacy ×1 and sysco ×2 failures without new regressions. Step 4 target: buffer both MMIO RX beats and remove MMIO ×1.
+- No merge/push, and no final all-green README/Plan count until full unit has zero failures, integration 23/23 and elaboration pass with matching source hashes; merge is separately confirmed.

@@ -21,7 +21,7 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
     // Small teacher tables shorten learning; the production configuration stays unchanged.
     val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
       scoreBits = 1, roundMax = 4, dQLatency = 1, offsetList = Seq(1))
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = Some(cfg))))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(1.U)
@@ -48,6 +48,7 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       val pending = mutable.Queue.empty[(BigInt, BigInt)]
       var returning: Option[(BigInt, BigInt, Int)] = None
       val requestAddresses = mutable.Map.empty[BigInt, BigInt]
+      val downstreamAddresses = mutable.Map.empty[BigInt, BigInt]
       val delivered = mutable.Map.empty[BigInt, Set[Int]].withDefaultValue(Set.empty)
       var releaseConflict = false
       var releaseSecondConflict = !late
@@ -99,6 +100,7 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           dut.io.downReq.bits.opcode.expect(DownstreamOpcode.ReadNotSharedDirty)
           val address = dut.io.downReq.bits.addr.peek().litValue
           val txn = dut.io.downReq.bits.txnID.peek().litValue
+          downstreamAddresses(txn) = address
           if (address == conflict) conflictAcquires += 1
           if (retryPrefetch && address == conflict) {
             val req = dut.io.downReq.bits
@@ -122,7 +124,13 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
           } else pending.enqueue((txn,address))
         }
         val returnFire = offerReturn && dut.io.downDat.ready.peek().litToBoolean
-        if (returnFire) returning.foreach { case (_, address, beat) =>
+        // The late-demand window closes when the DUT receives the physical
+        // data packet, not when the Home sender accepts its typed stimulus.
+        if (dut.physicalRXData.valid.peek().litToBoolean &&
+          dut.physicalRXData.bits.opcode.peek().litValue == DownstreamDataOpcode.CompData.litValue) {
+          val txn = dut.physicalRXData.bits.txnID.peek().litValue
+          val address = downstreamAddresses(txn)
+          val beat = (dut.physicalRXData.bits.dataID.peek().litValue >> 1).toInt
           returned(address) = returned(address) + beat
         }
         val mergedData = dut.io.upDat.valid.peek().litToBoolean &&

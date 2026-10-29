@@ -167,6 +167,7 @@ class L2Cache(
   val reqIsMMIO = io.req.bits.opcode === CompactChiOpcode.Req.ReadNoSnp ||
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpPtl ||
     io.req.bits.opcode === CompactChiOpcode.Req.WriteNoSnpFull
+  val allowMMIO = Wire(Bool())
   val reqOffered = RegInit(false.B)
   when (io.req.valid && !io.req.ready && !io.flush) { reqOffered := true.B }
   when (io.req.fire) { reqOffered := false.B }
@@ -189,9 +190,9 @@ class L2Cache(
     slice.io.prefetchTask.valid := pftOut.valid && admitPft && pftSel === i.U && !dropLocalPft
     slice.io.prefetchTask.bits := pftOut.bits
   }
-  mmio.io.req.valid := io.req.valid && reqIsMMIO
+  mmio.io.req.valid := io.req.valid && reqIsMMIO && allowMMIO
   mmio.io.req.bits := io.req.bits
-  io.req.ready := admitReq && Mux(reqIsMMIO, mmio.io.req.ready,
+  io.req.ready := admitReq && Mux(reqIsMMIO, mmio.io.req.ready && allowMMIO,
     Mux1H(UIntToOH(reqSel, sliceCount), slices.map(_.io.req.ready)))
   io.evt.ready := Mux1H(UIntToOH(evtSel, sliceCount), slices.map(_.io.evt.ready))
   pftOut.ready := admitPft && Mux1H(UIntToOH(pftSel, sliceCount),
@@ -231,7 +232,21 @@ class L2Cache(
   val downDatArb = Module(new RoundRobinArbiter(new chi.CHIDAT(d), sliceCount + 1))
   val linkMonitor = Module(new anserl2.chi.LinkMonitor(d, txSourceReady = false, enableL2Flush = true))
   linkMonitor.io.nodeID := io.l2NodeId
-  linkMonitor.io.exitco := io.flush
+  // SPEC: IHI0050E.b §15.2/15.2.1: finish the four-phase handshake and
+  // drain existing transactions before leaving coherency. This is caller
+  // policy; the copied LinkMonitor state/credit/sysco equations are unchanged.
+  val exitcoRequested = RegInit(false.B)
+  val coherentReady = linkMonitor.io.out.syscoreq && linkMonitor.io.out.syscoack
+  val pendingMMIO = io.req.valid && reqIsMMIO
+  val txIdle = !slices.map(s => s.io.downReq.valid || s.io.downTxRsp.valid || s.io.downTxDat.valid)
+    .reduce(_ || _) && !mmio.io.busy && !pendingMMIO
+  val coherenceStable = linkMonitor.io.out.syscoreq === linkMonitor.io.out.syscoack &&
+    linkMonitor.io.out.syscoreq === !exitcoRequested
+  when (coherenceStable) { exitcoRequested := io.flush && io.flushDone && txIdle }
+  linkMonitor.io.exitco := exitcoRequested
+  // A newly offered MMIO request can request link reactivation while flush
+  // remains high; it is not accepted until the exit intent has been cleared.
+  allowMMIO := !exitcoRequested
   io.chi <> linkMonitor.io.out
 
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
@@ -252,10 +267,11 @@ class L2Cache(
     upSnpArb.io.in(i).bits.txnID := upstreamEncoded(slice.io.upSnp.bits.txnID, i)
     slice.io.upSnp.ready := upSnpArb.io.in(i).ready
 
-    downReqArb.io.in(i).valid := slice.io.downReq.valid
+    // SPEC: IHI0050E.b §15.2.1: cache-enabling requests wait for coherency.
+    downReqArb.io.in(i).valid := slice.io.downReq.valid && coherentReady
     downReqArb.io.in(i).bits := slice.io.downReq.bits
     downReqArb.io.in(i).bits.txnID := downstreamEncoded(slice.io.downReq.bits.txnID, i)
-    slice.io.downReq.ready := downReqArb.io.in(i).ready
+    slice.io.downReq.ready := downReqArb.io.in(i).ready && coherentReady
 
     downRspArb.io.in(i) <> slice.io.downTxRsp
     downDatArb.io.in(i) <> slice.io.downTxDat
@@ -269,13 +285,13 @@ class L2Cache(
   io.upSnp <> upSnpArb.io.out
   linkMonitor.io.in.tx.req.valid := downReqArb.io.out.valid
   linkMonitor.io.in.tx.req.bits := downReqArb.io.out.bits
-  downReqArb.io.out.ready := linkMonitor.io.in.tx.req.ready || io.downReq.ready
+  downReqArb.io.out.ready := linkMonitor.io.in.tx.req.ready
   linkMonitor.io.in.tx.rsp.valid := downRspArb.io.out.valid
   linkMonitor.io.in.tx.rsp.bits := downRspArb.io.out.bits
-  downRspArb.io.out.ready := linkMonitor.io.in.tx.rsp.ready || io.downTxRsp.ready
+  downRspArb.io.out.ready := linkMonitor.io.in.tx.rsp.ready
   linkMonitor.io.in.tx.dat.valid := downDatArb.io.out.valid
   linkMonitor.io.in.tx.dat.bits := downDatArb.io.out.bits
-  downDatArb.io.out.ready := linkMonitor.io.in.tx.dat.ready || io.downTxDat.ready
+  downDatArb.io.out.ready := linkMonitor.io.in.tx.dat.ready
   // Legacy decoupled views observe the same pre-link flits. They do not
   // participate in the active handshake; the CHI link owns backpressure.
   io.downReq.valid := downReqArb.io.out.valid
@@ -321,15 +337,14 @@ class L2Cache(
   val downRsp = Wire(Decoupled(new chi.CHIRSP(d)))
   val downDat = Wire(Decoupled(new chi.CHIDAT(d)))
   val downSnp = Wire(Decoupled(new chi.CHISNP(d)))
-  val legacyRsp = io.downRsp.valid
-  val legacyDat = io.downDat.valid
-  val legacySnp = io.downSnp.valid
-  downRsp.valid := Mux(legacyRsp, io.downRsp.valid, downRspLink.valid)
-  downRsp.bits := Mux(legacyRsp, io.downRsp.bits, downRspLink.bits)
-  downDat.valid := Mux(legacyDat, io.downDat.valid, downDatLink.valid)
-  downDat.bits := Mux(legacyDat, io.downDat.bits, downDatLink.bits)
-  downSnp.valid := Mux(legacySnp, io.downSnp.valid, downSnpLink.valid)
-  downSnp.bits := Mux(legacySnp, io.downSnp.bits, downSnpLink.bits)
+  // Physical CHI is the sole active receive boundary. Legacy input pins
+  // remain inert for interface compatibility; test stimuli use a Home link.
+  downRsp <> downRspLink
+  downDat <> downDatLink
+  downSnp <> downSnpLink
+  io.downRsp.ready := false.B
+  io.downDat.ready := false.B
+  io.downSnp.ready := false.B
   val downRspSlice = CompactChiIdLayout.slice(downRsp.bits.txnID, downstreamLocalBits, sliceBits)
   val downDatSlice = CompactChiIdLayout.slice(downDat.bits.txnID, downstreamLocalBits, sliceBits)
   val downstreamRspCacheValid = CompactChiIdLayout.cacheableValid(
@@ -383,10 +398,6 @@ class L2Cache(
       Mux(downstreamRspCacheValid, Mux1H(UIntToOH(downRspSlice, sliceCount), slices.map(_.io.downRsp.ready)), true.B)))
   downDat.ready := Mux(downDatMMIO, mmio.io.downDat.ready,
     Mux(downstreamDatCacheValid, Mux1H(UIntToOH(downDatSlice, sliceCount), slices.map(_.io.downDat.ready)), true.B))
-  io.downRsp.ready := legacyRsp && downRsp.ready
-  downRspLink.ready := !legacyRsp && downRsp.ready
-  io.downDat.ready := legacyDat && downDat.ready
-  downDatLink.ready := !legacyDat && downDat.ready
 
   // Downstream Snoop enters through the link layer and is routed by slice bits.
   val downSnpSlice = downSnp.bits.addr(4, 3)
@@ -396,8 +407,6 @@ class L2Cache(
   }
   downSnp.ready := Mux1H(UIntToOH(downSnpSlice, sliceCount),
     slices.map(_.io.downSnp.ready))
-  io.downSnp.ready := legacySnp && downSnp.ready
-  downSnpLink.ready := !legacySnp && downSnp.ready
 
   // Pure observation: never feed resource summaries into functional admission.
   val observedFields = io.resources.elements.keys.filter(_ != "ready")
