@@ -1,13 +1,13 @@
 # Downstream controller copy manifest
 
-Status: **RXSNP completed (9 directed + 127 related tests pass); stopped at TXRSP / frozen L2Slice reservation boundary.**
+Status: **RXSNP and TXRSP completed. Authorized Slice RSP reservation wiring passes all original 47 suites / 304 baseline cases, independent integration (2 suites / 23 tests) and elaboration. The complete unit gate still has seven known boundary failures outside this RSP change.**
 
 ## Scope and baseline
 
 - Task worktree: `/Users/pure/Projects/work/AnserL2-downstream-copy`, branch `downstream-copy`, based on clean `main@881e3ef`.
 - Source worktree `/Users/pure/Projects/work/AnserL2` remains on main and is not modified by this task. No push.
 - Reference: CoupledL2 `kunminghu-v2@101b7955c256286de81b8dfeaf0a67f14574422d`, `src/main/scala/coupledL2/tl2chi/`.
-- Frozen: L2Slice, MSHRCtl, MainPipe, MSHR, Directory/storage, upstream Compact CHI, ECC/DFT/MBIST.
+- Frozen: MSHRCtl, MainPipe, MSHR, Directory/storage, upstream Compact CHI, ECC/DFT/MBIST. L2Slice is frozen except the operator-authorized downstream RSP queue/admission/block/observation wiring.
 - Recorded historical baseline: **47 suites / 304 tests, 304 passed**, 45 min 8 s, at `8f741d1a41aabb853ca70a5e40395a17bc869448`. Only README changed between that tested commit and task base `881e3ef`.
 - Historical evidence: `/Users/pure/Projects/work/temp/make-unit-8f741d1.log`, `.head`, `.exit` (`0`). This is not a newly executed full regression.
 - Task evidence directory: `/Users/pure/Projects/work/temp/downstream-copy/`. Exact reference files, hashes, source diffs and logs are preserved; no artifacts deleted.
@@ -34,7 +34,7 @@ Reference paths below are relative to `src/main/scala/coupledL2/tl2chi/`; curren
 | RXSNP | `RXSNP.scala` | `chi/RXSNP.scala` | Copied RXSNPCore plus public RXSNP adapter; extraBlock and head observation ports; TaskBundle/MSHRInfo/address/state mapping | DownstreamCopyRXSNPSpec: **9/9**; **5 related suites / 127 tests pass** | PASS; one-controller commit |
 | TXREQ | `TXREQ.scala` | `chi/TXREQ.scala` | TaskBundle → CHIREQ before reference FIFO; status/ID/address/SAM mapping | 3 active-path CMO regressions fail before integration fixes | Snapshot/diff saved; replacement not started |
 | TXDAT | `TXDAT.scala` | `chi/TXDAT.scala` | Task/data types, widths and IDs; retain reference task FIFO and two beat FIFOs | Existing downstream suites; new directed tests pending | Snapshot/diff saved; replacement not started |
-| TXRSP | `TXRSP.scala` | `chi/TXRSP.scala` | Candidate retains unified reference FIFO and reservation equations; local TaskBundle/ID/status/block-port mapping | Candidate: **2/2 directed pass**; existing Slice stall test hits reference inflight-overflow assertion | **BLOCKED**; candidate preserved under temp, production file restored |
+| TXRSP | `TXRSP.scala` | `chi/TXRSP.scala` | Unified reference FIFO and reservation equations; local type/ID/status mapping plus authorized L2Slice aggregate RSP reservations | **7 targeted tests pass**; original **47 suites / 304 cases pass**; independent **2 suites / 23 integration tests pass**; elaboration passes | RSP acceptance PASS; seven other planned boundary fixes remain |
 | LinkLayer | `chi/LinkLayer.scala` | `chi/LinkLayer.scala` | Local parameters/message types; preserve FSM, L-Credit, syscoreq/syscoack | Existing LinkLayerSpec; new legacy/sysco/MMIO physical-boundary regressions reproduce failures | Snapshot/diff saved; replacement not started |
 | RXRSP | `RXRSP.scala` | Existing L2Slice/L2Cache receive path | No need for copy established | Directed reception coverage pending | Snapshot only; preserve current path unless required |
 | RXDAT | `RXDAT.scala` | Existing L2Slice/L2Cache/MMIOBridge receive path | 64B MMIO needs storage for both physical response beats | New physical back-to-back MMIO test prepared | Snapshot only; preserve current path unless required |
@@ -68,7 +68,7 @@ Adapter-only added core ports:
 | headValid | Output Bool | Observe the queued head even when task.valid is withdrawn |
 | queued | Output UInt(2) | Preserve the existing public resource observation |
 
-The public RXSNP ports are unchanged, so L2Slice wiring remains byte-identical. Its adapter computes:
+The public RXSNP ports and their L2Slice connections are unchanged. Its adapter computes:
 
 ```scala
 core.io.extraBlock := wbfBlock || cmoVictimBlocked
@@ -86,6 +86,7 @@ Non-interface differences from the raw reference are limited to the operator-aut
 - **SPEC: IHI0050E.b §13.10.17, Table 13-15:** SNP opcodes; directed tests use SnpShared = 0x01. The adapter obtains constants/helpers from chi/Opcode.scala.
 - **SPEC: IHI0050E.b §13.10.17, Table 13-14:** SnpResp = 0x01, checked after real RequestArb/MainPipe consumption.
 - **SPEC: IHI0050E.b §13.10.17, Table 13-12:** CleanShared = 0x08, CleanInvalid = 0x09, MakeInvalid = 0x0a. The active aliases remain to fix in the integration step.
+- **SPEC: IHI0050E.b §13.10.1–§13.10.3:** TgtID/SrcID/HomeNID meanings. The authorized direct-MSHR port mapping supplies the local SrcID before the Slice observation boundary; the saved HomeNID/DBID response context remains unchanged.
 - **SPEC: IHI0050E.b §14.2.1:** each physical flit consumes an issued L-Credit; receivers guarantee acceptance for issued credits; credits cannot be used in their arrival cycle.
 - **SPEC: IHI0050E.b §15.2 and §15.2.1:** four-phase sysco handshake, admission after SYSCOACK, and transaction/data drain before SYSCOREQ deassertion.
 - E.b does not specify the internal Chisel TaskBundle handshake. Revocable task offers, extraBlock and nestedPending are reference/adapter contracts, not invented E.b clauses. Historical TileLink comments retained in the reference core describe the reference design, not the upstream protocol of AnserL2.
@@ -133,60 +134,65 @@ Command: `mill anserL2.test.testOnly anserl2.DownstreamCopyBoundarySpec anserl2.
 
 Final pre-fix count: **2 suites / 9 tests, 9 expected failures, no aborted suites**. Logs/metadata: `boundaries-red-final.log`, `boundaries-red-final-result.json`. Earlier draft Home-model output remains in `boundaries-red.log` but is superseded by this final run. Together with the RXSNP failure tests, all six original known-issue categories now have observed pre-fix failures. No expected result is derived from the old controller behavior.
 
-## TXRSP stop: Slice reservation boundary
+## TXRSP copy and authorized Slice reservation wiring
 
-The next controller was copied into an uncommitted candidate from CoupledL2@101b795. Its reference FIFO, source priority, valid/ready equations, two-slot MSHR reserve and assertions were preserved. Type/port mappings: TaskBundle and PipeStatusWithCCHI; fromB to local non-MSHR Snoop; toTXRSP to txTarget; SrcID/TgtID local request context; queued/block observation ports. Reference transmit capacity maps to the existing AnserL2 `max(4, mshrCount)` configuration; the failing integrated test uses mshrCount=4, exactly the reference's four-entry FIFO and reservation thresholds.
+The operator resolved the TXRSP boundary stop by authorizing **only L2Slice's downstream RSP queue, admission, capacity and block wiring**. MainPipe, MSHRCtl, Directory, upstream Compact CHI, other Slice paths and TXRSP's internal equations remain unchanged. No adapter FSM, extra queue, register cut or enlarged taskQueueDepth is introduced.
 
-Candidate compilation succeeded; `DownstreamCopyTXRSPSpec` changed from **2 pre-fix failures to 2 passes**. However, the unchanged existing regression failed on a reference assertion, before any old test expectation was evaluated:
+The controller source is exactly the previously reviewed `candidate`, copied from CoupledL2@101b795. Reference FIFO, source priority, valid/ready equations, full-2/full thresholds and assertions are retained. Type/port mappings: TaskBundle and PipeStatusWithCCHI; fromB to local non-MSHR Snoop; toTXRSP to txTarget; SrcID/TgtID local context; queued/block observation ports. Reference capacity maps to the existing AnserL2 max(4, mshrCount) transmit capacity, including its existing minimum of four for two reserved slots. Queue depth is not increased by this fix.
 
-```sh
-mill anserL2.test.testOnly anserl2.DownstreamSliceSpec -- -z 'let new Snoops'
-```
+The initial candidate passed 2/2 source tests but failed the existing Slice saturation test with `in-flight overflow at TXRSP`. Those historical artifacts remain: TXRSP-candidate.scala, TXRSP-reference-candidate.diff, txrsp-candidate-worktree.diff, txrsp-directed-candidate.log and txrsp-slice-candidate.log/result.json. This was an unused-reservation-output wiring defect at the caller boundary; no reference assertion was removed to resolve it.
 
-```text
-Assertion failed: in-flight overflow at TXRSP
-at TXRSP.scala:69 assert(inflightCnt <= mshrsAll.U, "in-flight overflow at TXRSP")
-```
+### Capacity and source ownership
 
-Result: **1 suite / 1 test, 1 failed**, 15.386 s. The same existing suite had passed as part of RXSNP's 127-test related regression before this candidate was installed.
+The Slice now calculates the shared RSP reservation count as:
 
-The frozen L2Slice boundary differs from the reference caller contract:
+~~~text
+R = chiRspQueue.count + downTxRsp.queued
+  + reserved replay + s2 + s3 + pending s4 + pending s5 RSP tasks
+Snoop block = reference blockSnpReqEntrance OR R >= taskQueueDepth
+MSHR block  = reference blockMSHRReqEntrance OR R >= taskQueueDepth - 2
+~~~
 
-| file / line | interface difference |
-| --- | --- |
-| L2Slice.scala:99 | Adds chiRspQueue ahead of TXRSP's own FIFO |
-| L2Slice.scala:83,88 | Copies downTxRsp.io.toReqArb into downTxRspBlock, then only dontTouches it |
-| L2Slice.scala:165-183 | txInflight counts the local pre-queue and pipeline tasks, not copied TXRSP FIFO occupancy |
-| L2Slice.scala:217 | Snoop admission uses txNearFull(ChiRsp) rather than the copied controller's Snoop reservation output |
-| L2Slice.scala:225 | MSHR replay admission similarly uses the pre-queue accounting |
-| L2Slice.scala:367 | chiRspQueue.deq feeds the reference pipeRsp port, whose ready is unconditionally true |
+- Both physical queues remain at their existing sizes. The pre-queue stages reservations within the reference controller's budget; its storage does not create a second set of taskQueueDepth credits. Thus a four-entry reference budget saturates at four queued/reserved responses, plus the two independently buffered RXSNP input flits. Filling both physical arrays to four entries each would violate that unchanged reference reservation contract and is not used as the test's target capacity.
+- Removed dontTouch(downTxRspBlock); its full/full-2 outputs now feed RequestArb's Snoop and MSHR replay block inputs, ORed with the aggregate count.
+- A MainPipe-to-pre-queue enqueue and a pre-queue-to-TXRSP dequeue transfer an existing reservation. The pipeRsp bulk connection and MainPipe's handshake are unchanged. Assertions verify the total budget and the destination FIFO's reserved slot.
+- Direct mshrRsp admission uses the same aggregate full-2 condition on both valid and ready connections. External MSHRCtl valid and saved response context are not modified; ready stays low until the transfer can allocate a reservation. The saved CompAck remains in the unchanged MSHRCtl queue while blocked. SrcID is mapped to io.l2NodeId at this port: the reference physical LinkMonitor normally supplies it, while AnserL2 also exposes the local Slice pre-link observation boundary.
+- No ready signal contributes to a source valid expression. Admission depends only on FIFO counts and already-admitted stage status; the current combinational s1 winner is excluded. No combinational cycle or extra state was needed.
+- Slice resource observation now includes downTxRsp.queued, so the copied controller's stored responses remain visible in the queue count.
 
-As the copied FIFO fills during output backpressure, the pre-queue keeps draining and the Slice continues to admit Snoop tasks. The reference inflight counter then exceeds its capacity. Rewriting FIFO depth, removing the assertion, making pipeRsp.ready follow FIFO ready, or altering the reference reservation equations to pass the test is forbidden by task rules 1 and 2.
+**SPEC: IHI0050E.b §13.10.17**, Tables 13-14/15/16, supplies response, snoop and data encodings used by the tests. **SPEC: IHI0050E.b §14.2.1** constrains physical credited acceptance. The internal reservation arithmetic and shared pre-queue budget come from the reference caller contract and the authorized Slice wiring boundary, not an invented E.b internal-interface clause.
 
-**SPEC: IHI0050E.b §14.2.1** constrains physical transfer/credit acceptance; **§13.10.17** defines the response encoding. Neither specifies this internal FIFO/reservation wiring. The observed failure is a reference-controller caller-contract violation. Its remedy cannot be inferred as permission to edit frozen L2Slice. The task's explicit stop conditions therefore apply: adapting this caller boundary requires either a frozen-core wiring exception or a separately authorized TXRSP port adapter beyond field mapping.
+### Failure and passing evidence
 
-| option | concrete scope decision | risk / validation needed |
+- New saturation/recovery test failed before the copy/wiring fix: old bypass implementation accepted seven inputs rather than the reference budget's four reservations plus two ingress entries. Log: txrsp-capacity-red.log.
+- Previously observed reference-candidate saturation failure: in-flight overflow at TXRSP, logged in txrsp-slice-candidate.log.
+- Initial copy/wiring directed command: mill anserL2.test.testOnly anserl2.DownstreamCopyTXRSPSpec anserl2.DownstreamSliceSpec.
+- Initial result: **2 suites / 7 tests, 7 passed**, 1 min 14 s (76.34 s including build), no failed or aborted suites. Log/metadata: txrsp-wiring-targeted-v1.log and txrsp-wiring-targeted-v1-result.json. After adding the SrcID mapping/check, the mixed-source reproduction and all seven cases passed again in the corrected full-unit run.
+- Existing Slice saturation test now passes with four shared RSP reservations and two RXSNP ingress slots. Its old expectation of a separate serializer slot was updated because the copied TXRSP has only the unified FIFO; no scenario was removed.
+- New saturation test holds the next producer, drains with intermittent ready, resumes admission, and checks all twelve response IDs in order with no duplicates and an empty queue afterward.
+- New mixed-source test fills the RSP budget with Snoop responses, then generates a direct MSHR CompAck from a real read completion. It checks six SnpResp IDs, exactly one CompAck carrying DBID 41, both upstream data beats and final owner retirement.
+- Both source-collision/stable-output tests still pass. Existing SAM/Home CompAck routing and forwarded-Snoop DCT scenarios also pass.
+
+### Full validation
+
+The authorized RSP production source and tests remained frozen throughout the corrected gates. Exact tracked source SHA-256 values and the tested worktree patch are preserved in txrsp-gates-v2-source-hashes.json and txrsp-gates-v2-worktree.diff. The final RTL/test/build files match that snapshot, and TXRSP remains byte-identical to the reviewed reference-derived candidate.
+
+The first full-unit attempt was deliberately interrupted after three original integration cases exposed SrcID=0 at the local direct-MSHR observation boundary (expected local node ID 1). This was corrected solely in the authorized L2Slice mshrRsp field mapping, and the mixed-source test now checks SrcID/TgtID too. Preserved partial evidence: txrsp-unit.log, txrsp-unit-result.json and txrsp-unit-v1-interruption.json. That interrupted attempt is not a completed regression result.
+
+Before restarting the full gates, the corrected mixed-source case passed (txrsp-mixed-v2.log, 16.68 s) and the original HomeNID/DBID/forwarded-Snoop integration reproduction passed (txrsp-integration-repro-v2.log, 35.45 s). The full commands now use the v2 evidence paths:
+
+| command | log / result metadata | status |
 | --- | --- | --- |
-| Permit downstream queue/reservation wiring changes in L2Slice | Review the redundant pre-queue and reconnect admission/accounting to the copied FIFO's reservation contract; retain the copied TXRSP equations | Changes buffering/latency/capacity boundary in a currently frozen file; rerun Slice saturation and MSHR/Snoop coexistence tests |
-| Authorize a TXRSP boundary adapter beyond field mapping | Translate the buffered Decoupled source into the reference scheduled-pipeline port contract, explicitly documenting admission/accounting differences | Requires its own proof/tests for storage, priority and source handshake; no such adapter is currently authorized or implemented |
-| Retain the current frozen-core / field-mapping-only constraints | Leave TXRSP copy blocked | Original TXRSP bugs remain; cannot claim downstream task completion |
+| make unit | txrsp-unit-v2.log / txrsp-unit-v2-result.json | **50 suites / 324 tests: 317 passed, 7 known boundary failures; 0 aborted/ignored/skipped. Exit 2; 56 min 32 s** |
+| make test-integration | txrsp-integration-v2.log / txrsp-integration-v2-result.json | **2 suites / 23 tests, 23 passed; exit 0; 891.14 s including build** |
+| make verilog | txrsp-elaboration-v2.log / txrsp-elaboration-v2-result.json | **PASS; exit 0; 6.73 s; build/L2Cache.sv generated** |
 
-No option was selected by the agent. RXSNP's consumer test passed, so this is **not** a fallback to RXSNP option 2.
-
-Evidence retained under the task evidence directory:
-
-- `TXRSP-candidate.scala`: exact unaccepted source candidate.
-- `TXRSP-reference-candidate.diff`: full reference/candidate diff.
-- `txrsp-candidate-worktree.diff`: captured uncommitted production-file patch before restoration.
-- `txrsp-directed-candidate.log`: compilation and 2/2 passing directed tests.
-- `txrsp-slice-candidate.log`, `txrsp-slice-candidate-result.json`: failing existing Slice regression and exact command/cwd/head.
-
-After preserving evidence, the unaccepted production TXRSP file was restored byte-for-byte to its committed version. Only RXSNP remains changed in production RTL relative to task base. No reference control behavior or frozen core was changed to silence this failure. Post-restoration `make compile` passed (`final-compile.log`); LSP recorded no RXSNP diagnostics.
+JUnit XML and raw test-runner results are copied into the evidence directory before subsequent commands can replace them. Full-unit JUnit analysis in txrsp-gates-v2-summary.json confirms **all original 47 suites / 304 cases passed**. The remaining thirteen passing cases are the nine RXSNP tests, two TXRSP tests and two new Slice boundary tests. All seven failures belong to DownstreamCopyBoundarySpec (CMO ×3, legacy ×1, sysco ×2, physical MMIO ×1). The full make unit command executed every case; the baseline selection is only a JUnit reporting breakdown, not an execution filter. The branch's complete unit gate remains red until those seven planned boundary fixes are implemented.
 
 ## Remaining work
 
 - RXSNP completed in `14aa7cf`; its 9 directed and 127 related tests pass.
-- Known-issue pre-fix tests completed in `50fca65`; all six categories have observed failures. The other 9 known-issue regression tests remain intentionally red.
-- **1/5 mandatory production controllers completed.** TXRSP is blocked at the Slice reservation boundary; TXREQ, TXDAT and LinkLayer have not been replaced.
+- Known-issue pre-fix tests completed in `50fca65`; all six categories have observed failures. TXRSP source tests now pass; seven CMO/legacy/sysco/MMIO regressions remain red pending their later fixes.
+- **2/5 mandatory production controllers completed.** RXSNP is committed in 14aa7cf; TXRSP and the authorized Slice RSP wiring are completed in the commit containing this manifest. TXREQ, TXDAT and LinkLayer have not been replaced.
 - CMO constant aliases, observation-only TX legacy ports, sysco admission/flushDone exit and MMIO RXDAT buffering remain unfixed.
-- Full make unit + make test-integration + elaboration and README/Plan completion updates are pending at the explicit stop. No new full-unit result is claimed. Historical full baseline remains 47 suites / 304 tests.
+- Fresh validation completed: **original 47/304 all pass; total 50/324 has 317 pass and 7 known failures; independent integration 2/23 all pass; elaboration passes**. Historical baseline and the interrupted first attempt remain separately recorded. Latest LSP diagnostics for TXRSP, L2Slice and DownstreamSliceSpec: none recorded.

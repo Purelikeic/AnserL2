@@ -177,13 +177,14 @@ class DownstreamSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         dut.clock.step()
       }
       dut.io.downSnp.valid.poke(false.B)
-      // Stalled: 1 in the TXRSP serializer + 4 in its queue + 2 in the CHIRXSNP ingress
-      // queue. A depth-2 Snoop reservation (pre-bfc9b19) stops at 1 + 2 + 2 = 5.
+      // The copied controller has one four-entry FIFO, with no extra pipe
+      // serializer slot. The pre-queue and in-flight tasks share that reservation
+      // budget; RXSNP can additionally retain two accepted input flits.
       val queued = dut.io.queues.peek().litValue
       dut.io.downTxRsp.valid.expect(true.B)
       withClue(s"accepted=$accepted queued=$queued") {
         queued shouldBe BigInt(4 + 2)
-        accepted shouldBe 1 + 4 + 2
+        accepted shouldBe 4 + 2
       }
       dut.io.downTxRsp.ready.poke(true.B)
       var responses = Set.empty[BigInt]
@@ -197,6 +198,137 @@ class DownstreamSliceSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         cycles += 1
       }
       responses shouldBe (100 until 100 + accepted).map(BigInt(_)).toSet
+    }
+  }
+
+  it should "stop at the shared reservation capacity and resume without losing or repeating responses" in {
+    // Reference@101b795 TXRSP: full for Snoop, full-2 for MSHR. The
+    // pre-queue does not add credits to this four-slot reservation budget.
+    // SPEC: IHI0050E.b §13.10.17, Tables 13-14/15: SnpShared/SnpResp = 1.
+    val p = CacheParams(capacityBytes = 4096, ways = 2, mshrCount = 4, wbbReserved = 2)
+    run(ChiParams(), p) { dut =>
+      dut.io.downTxRsp.ready.poke(false.B)
+      var offered = 0
+      def offer(): Unit = {
+        dut.io.downSnp.valid.poke((offered < 12).B)
+        dut.io.downSnp.bits.opcode.poke(0x01.U)
+        dut.io.downSnp.bits.addr.poke((BigInt(0x4000 + offered * 0x100) >> 3).U)
+        dut.io.downSnp.bits.srcID.poke(8.U)
+        dut.io.downSnp.bits.txnID.poke((100 + offered).U)
+        dut.io.downSnp.bits.retToSrc.poke(false.B)
+      }
+      for (_ <- 0 until 60) {
+        offer()
+        if (dut.io.downSnp.ready.peek().litToBoolean) offered += 1
+        dut.clock.step()
+      }
+      offered shouldBe 4 + 2 // shared RSP reservations + RXSNP ingress
+      dut.io.downSnp.ready.expect(false.B)
+      dut.io.queues.expect(6.U)
+      var received = Seq.empty[BigInt]
+      for (cycle <- 0 until 160) {
+        offer()
+        val ready = cycle % 3 != 1
+        dut.io.downTxRsp.ready.poke(ready.B)
+        if (offered < 12 && dut.io.downSnp.ready.peek().litToBoolean) offered += 1
+        if (ready && dut.io.downTxRsp.valid.peek().litToBoolean) {
+          dut.io.downTxRsp.bits.opcode.expect(0x01.U)
+          received :+= dut.io.downTxRsp.bits.txnID.peek().litValue
+        }
+        dut.clock.step()
+      }
+      offered shouldBe 12
+      received shouldBe (100 until 112).map(BigInt(_))
+      dut.io.queues.expect(0.U)
+      dut.io.downTxRsp.valid.expect(false.B)
+    }
+  }
+
+  it should "retain a direct MSHR CompAck while Snoop responses exhaust the RSP budget" in {
+    val p = CacheParams(capacityBytes = 4096, ways = 2, mshrCount = 4, wbbReserved = 2)
+    run(ChiParams(), p) { dut =>
+      val up = dut.io.requester
+      up.req.bits.opcode.poke(CompactChiOpcode.Req.ReadShared)
+      up.req.bits.addr.poke(0x2100.U)
+      up.req.bits.size.poke(6.U)
+      up.req.bits.srcID.poke(2.U)
+      up.req.bits.tgtID.poke(1.U)
+      up.req.bits.txnID.poke(3.U)
+      up.req.bits.expCompData.poke(true.B)
+      up.req.bits.wayValid.poke(false.B)
+      up.req.valid.poke(true.B)
+      waitFor(dut, "read accepted")(up.req.ready.peek().litToBoolean)
+      dut.clock.step()
+      up.req.valid.poke(false.B)
+      waitFor(dut, "read issued")(dut.io.downReq.valid.peek().litToBoolean)
+      val owner = dut.io.downReq.bits.txnID.peek().litValue
+      dut.clock.step()
+      dut.io.downTxRsp.ready.poke(false.B)
+      var offered = 0
+      for (_ <- 0 until 60) {
+        dut.io.downSnp.valid.poke(true.B)
+        dut.io.downSnp.bits.opcode.poke(0x01.U)
+        dut.io.downSnp.bits.addr.poke((BigInt(0x4000 + offered * 0x100) >> 3).U)
+        dut.io.downSnp.bits.srcID.poke(8.U)
+        dut.io.downSnp.bits.txnID.poke((100 + offered).U)
+        dut.io.downSnp.bits.retToSrc.poke(false.B)
+        if (dut.io.downSnp.ready.peek().litToBoolean) offered += 1
+        dut.clock.step()
+      }
+      offered shouldBe 6
+      dut.io.downSnp.valid.poke(false.B)
+      var upBeats = Seq.empty[BigInt]
+      var dbid = BigInt(-1)
+      var seen = Seq.empty[(BigInt, BigInt)]
+      def tick(): Unit = {
+        if (up.rxDat.valid.peek().litToBoolean) {
+          upBeats :+= up.rxDat.bits.dataID.peek().litValue
+          dbid = up.rxDat.bits.dbID.peek().litValue
+        }
+        if (dut.io.downTxRsp.valid.peek().litToBoolean && dut.io.downTxRsp.ready.peek().litToBoolean) {
+          dut.io.downTxRsp.bits.srcID.expect(1.U)
+          dut.io.downTxRsp.bits.tgtID.expect(8.U)
+          seen :+= ((dut.io.downTxRsp.bits.opcode.peek().litValue, dut.io.downTxRsp.bits.txnID.peek().litValue))
+        }
+        dut.clock.step()
+      }
+      // SPEC: IHI0050E.b §13.10.17, Tables 13-14/16: CompData = 4,
+      // CompAck = 2. The CompAck must retain the returned Home/DBID context.
+      dut.io.downDat.valid.poke(true.B)
+      dut.io.downDat.bits.opcode.poke(4.U)
+      dut.io.downDat.bits.txnID.poke(owner.U)
+      dut.io.downDat.bits.srcID.poke(8.U)
+      dut.io.downDat.bits.tgtID.poke(1.U)
+      dut.io.downDat.bits.homeNID.poke(8.U)
+      dut.io.downDat.bits.dbID.poke(41.U)
+      dut.io.downDat.bits.resp.poke(1.U)
+      dut.io.downDat.bits.respErr.poke(0.U)
+      dut.io.downDat.bits.poison.poke(0.U)
+      for (id <- Seq(0, 2)) {
+        dut.io.downDat.bits.dataID.poke(id.U)
+        dut.io.downDat.bits.data.poke((1000 + id).U)
+        dut.io.downDat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(1000 + id).U)
+        tick()
+      }
+      dut.io.downDat.valid.poke(false.B)
+      for (_ <- 0 until 20) tick()
+      for (cycle <- 0 until 100) {
+        dut.io.downTxRsp.ready.poke((cycle % 4 != 1).B)
+        tick()
+      }
+      seen.filter(_._1 == 1).map(_._2) shouldBe (100 until 106).map(BigInt(_))
+      seen.filter(_._1 == 2) shouldBe Seq((BigInt(2), BigInt(41)))
+      seen.size shouldBe 7
+      upBeats.sorted shouldBe Seq(BigInt(0), BigInt(1))
+      up.txRsp.bits.opcode.poke(CompactChiOpcode.Rsp.CompAck)
+      up.txRsp.bits.txnID.poke(dbid.U)
+      up.txRsp.bits.srcID.poke(2.U)
+      up.txRsp.bits.tgtID.poke(1.U)
+      up.txRsp.valid.poke(true.B)
+      waitFor(dut, "upstream CompAck accepted")(up.txRsp.ready.peek().litToBoolean)
+      dut.clock.step()
+      up.txRsp.valid.poke(false.B)
+      waitFor(dut, "read owner retired")(dut.io.mshrs.peek().litValue == 0)
     }
   }
 
