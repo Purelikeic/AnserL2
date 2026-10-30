@@ -1,6 +1,6 @@
 # Downstream controller copy manifest
 
-Status: **All final gates pass at e93ead1 plus the Step 4 MMIO buffer: 54 suites / 337 tests, 337 pass; integration 23/23; elaboration pass. Step 4 commit and post-commit full unit are still required before merge review. No merge/push is authorized.**
+Status: **Final gates passed after commit `36e4e63`: 54 suites / 337 tests, 337 passed; integration 23/23; elaboration passed. No merge/push has been performed.**
 
 ## Scope and baseline
 
@@ -293,16 +293,14 @@ The corrected full unit after e93ead1 completed **53 suites / 336 tests, 335 pas
 
 Final-source preflight passed: **54 suites / 337 tests, 337 passed**, no missing/skipped/unexpected cases or source-hash changes. Independent integration passed **2 suites / 23 tests**; elaboration passed. Evidence: step4-preflight-unit.log/summary, final-preflight-integration.log/result, final-preflight-elaboration.log/result. The Step 4 commit and mandatory post-commit full unit remain before merge review; this is the final pre-commit green checkpoint.
 
-## Final pre-commit checkpoint
+## Final acceptance checkpoint
 
-- Final source before Step 4 commit: **54 suites / 337 tests, 337 pass**.
-- Independent integration: **2 suites / 23 tests, exit 0**.
-- Elaboration: **exit 0**, build/L2Cache.sv generated.
-- Step 4 direct/related: **19/19 pass**; physical back-to-back MMIO: **1/1 pass**.
-- The previous e93ead1 full unit had 53/336, 335 pass / MMIO only. The final preflight adds the RX queue and two new MMIO tests, then reaches 54/337 all green. No test was removed or ignored.
-- README/Plan will receive final counts only after the post-commit full unit matches these results. No merge/push yet.
+- Commit `36e4e63` post-commit full unit: **54 suites / 337 tests, 337 passed, 0 failed**. The JUnit case set matches the 54/337 preflight; source hashes match the tested snapshot.
+- Post-commit `make test-integration`: **2 suites / 23 tests passed**, exit 0. Post-commit `make verilog`: exit 0; `build/L2Cache.sv` generated.
+- Final logs/results: `final-unit.log`, `final-unit-result.json`, `final-unit-summary.json`, `final-integration.log`, `final-integration-result.json`, `final-elaboration.log`, `final-elaboration-result.json`.
+- README and Plan now record 54/337, integration 23/23 and elaboration. Historical 47/304 remains an explicitly labeled prior baseline.
+- Merge and push are intentionally pending separate confirmation.
 
 ## Remaining work
 
-- Run post-commit full unit and compare its JUnit cases/source hashes to final preflight.
-- If it remains 54/337 all green, update README/Plan final counts and prepare a merge review. Merging and pushing require separate confirmation.
+- Merge review only: no RTL/test failure remains in the final gates. Any merge to main or push requires the operator's separate confirmation.
