@@ -271,6 +271,12 @@ Latest targeted evidence:
 
 Post-commit full unit will execute **336 tests** (the previous 332 plus three Link tests and the early-flush case). It must retain every previous case and remove exactly the legacy/sysco three failures, leaving only physical MMIO. Evidence paths: step3-unit.log, step3-unit-source-hashes.json, step3-unit-summary.json.
 
+### Step 3 full-unit fixture correction
+
+The first post-commit full unit at 2c48dca reported 53 suites / 336 tests, 333 passed / 3 failed. Besides the expected MMIO failure, PrefetchArbitrationSpec held=false/true failed because its observation harness inherited L2Cache directly and was missed by the constructor-based physical-fixture migration. The failure-set check correctly rejected that run; it is not an accepted checkpoint.
+
+Only the test harness now inherits L2CacheCreditHarness and observes the same real PBOP/prefetch arbitration signals through chiseltest.experimental.observe. Both original scenarios and all assertions remain. Targeted rerun: 2/2 passed, step3-prefetch-fixture-final.log. No production RTL changed for this correction. A test-only follow-up commit is followed by a complete full-unit rerun against the accepted step2 failure set, still requiring only MMIO to remain.
+
 ## Remaining work
 
 - RXSNP/TXRSP accepted in 14aa7cf/fbc910f; CMO+TXREQ ba6d8ed verified 51/327, 323 pass / four expected failures; TXDAT 85369b0 verified 52/332, 328 pass / the same four failures.
