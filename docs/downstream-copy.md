@@ -1,6 +1,6 @@
 # Downstream controller copy manifest
 
-Status: **Final gates passed after commit `36e4e63`: 54 suites / 337 tests, 337 passed; integration 23/23; elaboration passed. No merge/push has been performed.**
+Status: **Final gates passed after final docs commit `4750701`: 54 suites / 337 tests, 337 passed; integration 23/23; elaboration passed. Final unit time is 60 min 5 s. No merge/push has been performed.**
 
 ## Scope and baseline
 
@@ -295,7 +295,7 @@ Final-source preflight passed: **54 suites / 337 tests, 337 passed**, no missing
 
 ## Final acceptance checkpoint
 
-- Commit `36e4e63` post-commit full unit: **54 suites / 337 tests, 337 passed, 0 failed**. The JUnit case set matches the 54/337 preflight; source hashes match the tested snapshot.
+- Commit `4750701` post-commit full unit: **54 suites / 337 tests, 337 passed, 0 failed**, **60 min 5 s**. The JUnit case set matches the 54/337 preflight; source hashes match the tested snapshot.
 - Post-commit `make test-integration`: **2 suites / 23 tests passed**, exit 0. Post-commit `make verilog`: exit 0; `build/L2Cache.sv` generated.
 - Final logs/results: `final-unit.log`, `final-unit-result.json`, `final-unit-summary.json`, `final-integration.log`, `final-integration-result.json`, `final-elaboration.log`, `final-elaboration-result.json`.
 - README and Plan now record 54/337, integration 23/23 and elaboration. Historical 47/304 remains an explicitly labeled prior baseline.
