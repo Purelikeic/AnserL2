@@ -36,8 +36,12 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   val retried = RegInit(false.B)
   val retrySrc = RegInit(0.U(d.nodeIdBits.W))
   val retryPCrdType = RegInit(0.U(4.W))
-  val readDatValid = RegInit(false.B)
-  val readDatReg = RegInit(0.U.asTypeOf(new chi.CHIDAT(d)))
+  // SPEC: IHI0050E.b §14.2.1: previously issued credits guarantee acceptance.
+  // Reserve both 256-bit packets of the AnserL2 64B read extension per entry,
+  // independently of ReadReceipt, completion ordering and upstream readiness.
+  val readDatQueue = Module(new Queue(new chi.CHIDAT(d), p.beatCount, flow = false))
+  val readDatValid = readDatQueue.io.deq.valid
+  val readDatReg = readDatQueue.io.deq.bits
   val readCompletion = RegInit(false.B)
   val readCompletionErr = RegInit(0.U(d.respErrBits.W))
   val readReceiptSeen = RegInit(false.B)
@@ -75,7 +79,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     writeMask := 0.U
     writeCompErr := 0.U
     writeCompletion := false.B
-    readDatValid := false.B
+    assert(readDatQueue.io.count === 0.U, "MMIO entry reused with unconsumed read data")
     readCompletion := false.B
     readCompletionErr := 0.U
     readReceiptSeen := false.B
@@ -248,7 +252,9 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     }
   }
 
-  io.downDat.ready := state === sWaitRead && !readDatValid
+  io.downDat.ready := state === sWaitRead && readDatQueue.io.enq.ready
+  readDatQueue.io.enq.valid := io.downDat.valid && state === sWaitRead
+  readDatQueue.io.enq.bits := io.downDat.bits
   when (io.downDat.fire) {
     assert(io.downDat.bits.txnID === mmioDownTxn &&
       io.downDat.bits.srcID === requestTgt && io.downDat.bits.tgtID === requestSrc,
@@ -264,15 +270,15 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   assert(!io.downDat.fire ||
     !ChiDataIntegrity.checkError(io.downDat.bits.data, io.downDat.bits.dataCheck, d.dataCheckBits),
     "MMIO downstream read data has a DataCheck error")
-  when (io.downDat.fire) {
-    readDatValid := true.B
-    readDatReg := io.downDat.bits
-    when (ChiDataIntegrity.checkError(io.downDat.bits.data, io.downDat.bits.dataCheck, d.dataCheckBits) ||
-      io.downDat.bits.poison.orR) {
-      readDatReg.respErr := ChiRespErr.DERR
-    }
+  when (io.downDat.fire &&
+    (ChiDataIntegrity.checkError(io.downDat.bits.data, io.downDat.bits.dataCheck, d.dataCheckBits) ||
+      io.downDat.bits.poison.orR)) {
+    readDatQueue.io.enq.bits.respErr := ChiRespErr.DERR
   }
 
+  readDatQueue.io.deq.ready := io.upDat.ready &&
+    (!needsReadReceipt || readReceiptSeen) &&
+    (readDatReg.opcode =/= DownstreamDataOpcode.DataSepResp || readCompletion)
   io.upDat.valid := readDatValid &&
     (!needsReadReceipt || readReceiptSeen) &&
     (readDatReg.opcode =/= DownstreamDataOpcode.DataSepResp || readCompletion)
@@ -289,7 +295,6 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   io.upDat.bits.data := readDatReg.data
   io.upDat.bits.traceTag := readDatReg.traceTag
   when (io.upDat.fire) {
-    readDatValid := false.B
     val nextReadMask = readMask | Mux(readDatReg.dataID === 2.U, 2.U, 1.U)
     readMask := nextReadMask
     when (reqReg.size =/= 6.U || nextReadMask === Fill(p.beatCount, 1.U(1.W))) {

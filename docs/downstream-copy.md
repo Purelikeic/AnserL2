@@ -1,6 +1,6 @@
 # Downstream controller copy manifest
 
-Status: **Step 2 verified at 85369b0: 52/332, 328 pass / four expected failures. Step 3 link/wire tests pass; physical boundaries are 7/8 with only the expected MMIO second-beat loss. Its post-commit full checkpoint is next. No merge/push is authorized.**
+Status: **All final gates pass at e93ead1 plus the Step 4 MMIO buffer: 54 suites / 337 tests, 337 pass; integration 23/23; elaboration pass. Step 4 commit and post-commit full unit are still required before merge review. No merge/push is authorized.**
 
 ## Scope and baseline
 
@@ -277,9 +277,32 @@ The first post-commit full unit at 2c48dca reported 53 suites / 336 tests, 333 p
 
 Only the test harness now inherits L2CacheCreditHarness and observes the same real PBOP/prefetch arbitration signals through chiseltest.experimental.observe. Both original scenarios and all assertions remain. Targeted rerun: 2/2 passed, step3-prefetch-fixture-final.log. No production RTL changed for this correction. A test-only follow-up commit is followed by a complete full-unit rerun against the accepted step2 failure set, still requiring only MMIO to remain.
 
+### Step 3 accepted corrected checkpoint
+
+The corrected full unit after e93ead1 completed **53 suites / 336 tests, 335 passed and exactly one expected physical MMIO failure**, 3260.43 s. The failed PBOP observation-fixture run is superseded, not hidden. The comparison against the accepted step2 report has no new failures, missing cases, skipped cases or source-hash changes. Evidence: step3-unit-fixed.log, step3-unit-fixed-source-hashes.json, step3-unit-fixed-summary.json.
+
+## Step 4: MMIO two-packet receive storage
+
+- Each existing MMIO read entry now owns a two-entry CHIDAT receive queue, replacing its single holding register. Depth equals the two packets required by the existing 64B / 256-bit extension; TX queue depths and controller capacities are not enlarged.
+- **SPEC: IHI0050E.b §14.2.1:** a previously issued physical credit guarantees acceptance. Both legal data packets can be accepted while the upstream stalls or ReadReceipt/RespSepData has not yet arrived.
+- Enqueue uses matching valid/ready qualification for the waiting read context. Context ID/node/trace checks, fail-fast DataCheck handling and per-packet Poison/DERR mapping are retained.
+- Upstream delivery uses the same receipt/completion conditions on the queue head; the queue pops only on actual upstream acceptance. Existing DataID normalization, response error precedence, readMask completion and request ownership/state transitions remain. A new-request assertion verifies no unconsumed data remains in a reused entry.
+- New MMIORXBufferSpec sends two separated data packets in reverse DataID order before completion/receipt and holds upstream ready low. It checks both packets retained, stable held payload, separate Poison error mapping, ID/node/trace context and empty/idle after consumption.
+- New test fails on the old single register's second-packet ready; corrected buffer plus existing MMIOBridgeSpec passes **18/18**, step4-rx-related-v2.log. The independent raw physical back-to-back regression changes from missing second beat to **1/1 PASS**, step4-physical-mmio.log. No input timing gap is added to that physical regression.
+- RXRSP/RXDAT controller copying was not required: the existing cacheable receive path remains, and MMIO's per-request two-packet storage closes the actual backpressure gap.
+
+Final-source preflight passed: **54 suites / 337 tests, 337 passed**, no missing/skipped/unexpected cases or source-hash changes. Independent integration passed **2 suites / 23 tests**; elaboration passed. Evidence: step4-preflight-unit.log/summary, final-preflight-integration.log/result, final-preflight-elaboration.log/result. The Step 4 commit and mandatory post-commit full unit remain before merge review; this is the final pre-commit green checkpoint.
+
+## Final pre-commit checkpoint
+
+- Final source before Step 4 commit: **54 suites / 337 tests, 337 pass**.
+- Independent integration: **2 suites / 23 tests, exit 0**.
+- Elaboration: **exit 0**, build/L2Cache.sv generated.
+- Step 4 direct/related: **19/19 pass**; physical back-to-back MMIO: **1/1 pass**.
+- The previous e93ead1 full unit had 53/336, 335 pass / MMIO only. The final preflight adds the RX queue and two new MMIO tests, then reaches 54/337 all green. No test was removed or ignored.
+- README/Plan will receive final counts only after the post-commit full unit matches these results. No merge/push yet.
+
 ## Remaining work
 
-- RXSNP/TXRSP accepted in 14aa7cf/fbc910f; CMO+TXREQ ba6d8ed verified 51/327, 323 pass / four expected failures; TXDAT 85369b0 verified 52/332, 328 pass / the same four failures.
-- **5/5 mandatory controller copies implemented**, with Step 3 LinkLayer and physical/sysco caller boundary still undergoing targeted validation and awaiting its own commit/full-unit checkpoint.
-- Step 3 target: remove legacy ×1 and sysco ×2 failures without new regressions. Step 4 target: buffer both MMIO RX beats and remove MMIO ×1.
-- No merge/push, and no final all-green README/Plan count until full unit has zero failures, integration 23/23 and elaboration pass with matching source hashes; merge is separately confirmed.
+- Run post-commit full unit and compare its JUnit cases/source hashes to final preflight.
+- If it remains 54/337 all green, update README/Plan final counts and prepare a merge review. Merging and pushing require separate confirmation.
