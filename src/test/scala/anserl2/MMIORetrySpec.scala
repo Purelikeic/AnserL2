@@ -10,7 +10,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   private val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
   private val mmioTxn = BigInt(2048)
 
-  private def init(dut: L2Cache): Unit = {
+  private def init(dut: L2CacheCreditHarness): Unit = {
     dut.io.l2NodeId.poke(1.U)
     dut.io.homeNodeId.poke(8.U)
     dut.io.flush.poke(false.B)
@@ -33,12 +33,12 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.vaddr.poke(0.U)
     dut.clock.step(4)
   }
-  private def waitFor(dut: L2Cache)(condition: => Boolean): Unit = {
+  private def waitFor(dut: L2CacheCreditHarness)(condition: => Boolean): Unit = {
     var cycles = 0
     while (!condition && cycles < 100) { dut.clock.step(); cycles += 1 }
     withClue(s"timeout after $cycles cycles: ") { condition shouldBe true }
   }
-  private def response(dut: L2Cache, opcode: UInt, txn: BigInt,
+  private def response(dut: L2CacheCreditHarness, opcode: UInt, txn: BigInt,
     kind: Int = 3, src: Int = 8, dbid: Int = 12, trace: Boolean = false): Unit = {
     dut.io.downRsp.bits.opcode.poke(opcode)
     dut.io.downRsp.bits.txnID.poke(txn.U)
@@ -54,7 +54,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.clock.step()
     dut.io.downRsp.valid.poke(false.B)
   }
-  private def request(dut: L2Cache, opcode: UInt, txn: Int, addr: Int, size: Int = 6): Unit = {
+  private def request(dut: L2CacheCreditHarness, opcode: UInt, txn: Int, addr: Int, size: Int = 6): Unit = {
     dut.io.req.bits.opcode.poke(opcode)
     dut.io.req.bits.txnID.poke(txn.U)
     dut.io.req.bits.srcID.poke(3.U)
@@ -85,7 +85,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     case field: UInt => Map(prefix -> field)
     case field => throw new IllegalArgumentException(s"unsupported REQ field $prefix: $field")
   }
-  private def takeReq(dut: L2Cache): Map[String, BigInt] = {
+  private def takeReq(dut: L2CacheCreditHarness): Map[String, BigInt] = {
     waitFor(dut)(dut.io.downReq.valid.peek().litToBoolean)
     val values = reqFields(dut.io.downReq.bits).map { case (name, field) => name -> field.peek().litValue }
     dut.io.downReq.ready.poke(true.B)
@@ -93,7 +93,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.downReq.ready.poke(false.B)
     values
   }
-  private def readData(dut: L2Cache, txn: BigInt, beat: Int, value: Int,
+  private def readData(dut: L2CacheCreditHarness, txn: BigInt, beat: Int, value: Int,
     separated: Boolean = false, src: Int = 8): Unit = {
     dut.io.downDat.bits.opcode.poke(if (separated) DownstreamDataOpcode.DataSepResp
       else DownstreamDataOpcode.CompData)
@@ -114,7 +114,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.clock.step()
     dut.io.downDat.valid.poke(false.B)
   }
-  private def assertReissue(dut: L2Cache, first: Map[String, BigInt]): Unit = {
+  private def assertReissue(dut: L2CacheCreditHarness, first: Map[String, BigInt]): Unit = {
     waitFor(dut)(dut.io.downReq.valid.peek().litToBoolean)
     dut.io.downReq.valid.expect(true.B)
     val fields = reqFields(dut.io.downReq.bits)
@@ -136,7 +136,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "complete two MMIO entries after out-of-order Retry credits" taggedAs(SlowTest) in {
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)
@@ -150,10 +150,19 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
       // Cache a credit for entry 1 before either RetryAck is observed.
       response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff, kind = 4, src = 9)
+      waitFor(dut)(dut.io.resources.credits.peek().litValue == 1)
       response(dut, DownstreamResponseOpcode.RetryAck, mmioTxn, kind = 3, src = 8)
+      waitFor(dut)(dut.io.resources.retryOwners.peek().litValue == 1)
       response(dut, DownstreamResponseOpcode.RetryAck, mmioTxn + 1, kind = 4, src = 9)
-      dut.io.resources.retryOwners.expect(2.U)
-      // The second credit arrives first; both grants use the raw, non-owner TxnID.
+      // Physical arrival and dispatch are asynchronous to sender acceptance.
+      // Entry 1 consumes its early credit and reissues; entry 0 still owns the
+      // only unmatched RetryAck until its later type-3 credit arrives.
+      waitFor(dut)(dut.io.downReq.valid.peek().litToBoolean)
+      dut.io.downReq.bits.txnID.expect((mmioTxn + 1).U)
+      dut.io.downReq.bits.pCrdType.expect(4.U)
+      dut.io.downReq.bits.allowRetry.expect(false.B)
+      dut.io.resources.retryOwners.expect(1.U)
+      // The later credit uses the raw, non-owner TxnID.
       response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff, kind = 3, src = 8)
 
       val reissued = scala.collection.mutable.Map.empty[BigInt, BigInt]
@@ -194,7 +203,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "let a retrying read coexist with another MMIO write completion" taggedAs(SlowTest) in {
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)
@@ -262,7 +271,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   for (order <- Seq("retry-first", "credit-first", "adjacent" , "mismatch")) {
     it should s"retry an MMIO read with $order credit arrival and preserve every REQ field" in {
-      test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+      test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
         prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
         .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
         init(dut)
@@ -309,7 +318,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "grant one matching credit to only one of a Cacheable and MMIO request" in {
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)
@@ -321,7 +330,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       val mmioReq = takeReq(dut)
       response(dut, DownstreamResponseOpcode.RetryAck, cacheTxn)
       response(dut, DownstreamResponseOpcode.RetryAck, mmioTxn)
-      dut.io.resources.retryOwners.expect(2.U)
+      waitFor(dut)(dut.io.resources.retryOwners.peek().litValue == 2)
       response(dut, DownstreamResponseOpcode.PCrdGrant, 0xfff)
       // Cacheable owners have priority, but this credit must not also arm MMIO.
       dut.io.downReq.ready.poke(true.B)
@@ -369,7 +378,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   for (combined <- Seq(false, true)) {
   it should s"retain full MMIO write data through Retry with combined completion=$combined" in {
-    test(new L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
       prefetchConfig = prefetch.PrefetchConfig(pbop = None)))
       .withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       init(dut)
@@ -412,8 +421,12 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
         dut.io.downTxDat.bits.byteEnable.expect("hffffffff".U)
         dut.io.downTxDat.bits.ccID.expect(0.U)
         dut.io.downTxDat.bits.traceTag.expect(combined.B)
-        dut.io.upRsp.valid.expect(false.B)
-        dut.clock.step(5)
+        // Completion waits for both physical data packets. The Home can
+        // retain an already-transferred packet while its typed view is stalled.
+        for (_ <- 0 until 5) {
+          if (dut.physicalWritePackets.peek().litValue < 2) dut.io.upRsp.valid.expect(false.B)
+          dut.clock.step()
+        }
         dut.io.downTxDat.ready.poke(true.B)
         dut.clock.step()
         dut.io.downTxDat.ready.poke(false.B)
@@ -422,6 +435,7 @@ class MMIORetrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
       dut.io.upRsp.bits.txnID.expect(9.U)
       dut.io.upRsp.bits.traceTag.expect(true.B)
+      dut.physicalWritePackets.expect(2.U)
       dut.io.upRsp.ready.poke(true.B)
       dut.clock.step()
       dut.io.resources.retryOwners.expect(0.U)

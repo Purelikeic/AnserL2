@@ -27,7 +27,13 @@ trait HasCHIOpcodes extends HasCHIMsgParameters {
       opcode.getWidth <= width && after(issue, x),
       s"Illegal opcode of issue ${issue}, please use afterIssueXXOrElse or ifAfterIssueXX."
     )
-    opcode(width - 1, 0)
+    // Constant opcodes remain literals at the configured width, including
+    // zero extension. Compatibility aliases can then be inspected outside
+    // hardware elaboration without creating a bound bit-extraction node.
+    opcode.litOption match {
+      case Some(value) => value.U(width.W)
+      case None => opcode(width - 1, 0)
+    }
   }
   def C_OPCODE(opcode: UInt, width: Int) = X_OPCODE(opcode, width, Issue.C)
   def Eb_OPCODE(opcode: UInt, width: Int) = X_OPCODE(opcode, width, Issue.Eb)
@@ -256,4 +262,9 @@ trait HasCHIOpcodes extends HasCHIMsgParameters {
   def isSnpRespDataX(opcode: UInt): Bool = {
     opcode === SnpRespData || opcode === SnpRespDataPtl || opcode === SnpRespDataFwded
   }
+}
+
+/** Canonical E.b encodings for local protocol mappings and compatibility aliases. */
+object Opcode extends HasCHIOpcodes {
+  val d: anserl2.ChiParams = anserl2.ChiParams()
 }

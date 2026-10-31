@@ -3,13 +3,14 @@ package anserl2
 import chisel3._
 import chisel3.util._
 import chiseltest._
+import chiseltest.experimental.observe
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable
 
 /** Test-only observations prove both producers contend at the real top seam. */
 private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParameters)
-  extends L2Cache(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
+  extends L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
     prefetchConfig = prefetch.PrefetchConfig(pbop = Some(cfg))) {
   val arbitration = IO(new Bundle {
     val local = Output(Valid(new prefetch.PrefetchRequest(p)))
@@ -17,12 +18,12 @@ private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParame
     val ready = Output(Bool())
     val held = Output(Bool())
   })
-  arbitration.local.valid := pbopReq.valid
-  arbitration.local.bits := pbopReq.bits
-  arbitration.offer.valid := pftArb.io.out.valid
-  arbitration.offer.bits := pftArb.io.out.bits
-  arbitration.ready := pftArb.io.out.ready
-  arbitration.held := pftArb.io.held
+  arbitration.local.valid := observe(cache.pbopReq.valid)
+  arbitration.local.bits := observe(cache.pbopReq.bits)
+  arbitration.offer.valid := observe(cache.pftArb.io.out.valid)
+  arbitration.offer.bits := observe(cache.pftArb.io.out.bits)
+  arbitration.ready := observe(cache.pftArb.io.out.ready)
+  arbitration.held := observe(cache.pftArb.io.held)
 }
 
 class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {

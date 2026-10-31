@@ -3,36 +3,52 @@
   * Copyright (c) 2020-2021 Peng Cheng Laboratory
   *
   * XiangShan is licensed under Mulan PSL v2.
-  * Source: CoupledL2/src/main/scala/coupledL2/tl2chi/chi/LinkLayer.scala.
-  * The standalone constructor parameters replace diplomacy Parameters only;
-  * link activation, L-Credit accounting, and sysco behavior are retained.
+  * You can use this software according to the terms and conditions of the Mulan PSL v2.
+  * You may obtain a copy of Mulan PSL v2 at:
+  * http://license.coscl.org.cn/MulanPSL2
+  *
+  * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+  * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+  *
+  * See the Mulan PSL v2 for more details.
   * *************************************************************************************
   */
 
 package anserl2.chi
 
-import anserl2.{ChiParams, Sam, SamEntry}
 import chisel3._
 import chisel3.util._
+import anserl2.ChiParams
 
-class ChannelIO[T <: Data](gen: T) extends Bundle {
-  val flitpend = Output(Bool())
+class ChannelIO[+T <: Data](gen: T) extends Bundle {
+  // Flit Pending. Early indication that a flit might be transmitted in the following cycle
+  val flitpend = Output(Bool()) // To be confirmed: can this be ignored?
+  // Flit Valid. The transmitter sets the signal HIGH to indicate when FLIT[(W-1):0] is valid.
   val flitv = Output(Bool())
+  // Flit.
   val flit = Output(UInt(gen.getWidth.W))
+  // L-Credit Valid. The receiver sets this signal HIGH to return a channel L-Credit to a transmitter.
   val lcrdv = Input(Bool())
 }
+
 object ChannelIO {
   def apply[T <: Data](gen: T): ChannelIO[T] = new ChannelIO(gen)
+
+  private final class EmptyBundle extends Bundle
+  def apply(): ChannelIO[Data] = apply(new EmptyBundle)
 }
 
 trait HasLinkSwitch { this: Bundle =>
   val linkactivereq = Output(Bool())
   val linkactiveack = Input(Bool())
 }
+
 trait HasPortSwitch { this: Bundle =>
   val txsactive = Output(Bool())
   val rxsactive = Input(Bool())
 }
+
 trait HasSystemCoherencyInterface { this: Bundle =>
   val syscoreq = Output(Bool())
   val syscoack = Input(Bool())
@@ -43,192 +59,383 @@ class DownwardsLinkIO(d: ChiParams) extends Bundle with HasLinkSwitch {
   val rsp = ChannelIO(new CHIRSP(d))
   val dat = ChannelIO(new CHIDAT(d))
 }
+
 class UpwardsLinkIO(d: ChiParams) extends Bundle with HasLinkSwitch {
   val rsp = ChannelIO(new CHIRSP(d))
   val dat = ChannelIO(new CHIDAT(d))
   val snp = ChannelIO(new CHISNP(d))
 }
+
 class DecoupledDownwardsLinkIO(d: ChiParams) extends Bundle {
-  val req = Decoupled(new CHIREQ(d))
-  val rsp = Decoupled(new CHIRSP(d))
-  val dat = Decoupled(new CHIDAT(d))
+  val req = DecoupledIO(new CHIREQ(d))
+  val rsp = DecoupledIO(new CHIRSP(d))
+  val dat = DecoupledIO(new CHIDAT(d))
 }
+
 class DecoupledUpwardsLinkIO(d: ChiParams) extends Bundle {
-  val rsp = Decoupled(new CHIRSP(d))
-  val dat = Decoupled(new CHIDAT(d))
-  val snp = Decoupled(new CHISNP(d))
+  val rsp = DecoupledIO(new CHIRSP(d))
+  val dat = DecoupledIO(new CHIDAT(d))
+  val snp = DecoupledIO(new CHISNP(d))
 }
-class PortIO(d: ChiParams) extends Bundle with HasPortSwitch with HasSystemCoherencyInterface {
+
+class DecoupledDownwardsNoSnpLinkIO(d: ChiParams) extends Bundle {
+  val req = DecoupledIO(new CHIREQ(d))
+  val dat = DecoupledIO(new CHIDAT(d))
+}
+
+class DecoupledUpwardsNoSnpLinkIO(d: ChiParams) extends Bundle {
+  val rsp = DecoupledIO(new CHIRSP(d))
+  val dat = DecoupledIO(new CHIDAT(d))
+}
+
+class PortIO(d: ChiParams) extends Bundle
+  with HasPortSwitch
+  with HasSystemCoherencyInterface {
   val tx = new DownwardsLinkIO(d)
   val rx = Flipped(new UpwardsLinkIO(d))
 }
+
 class DecoupledPortIO(d: ChiParams) extends Bundle {
   val tx = new DecoupledDownwardsLinkIO(d)
   val rx = Flipped(new DecoupledUpwardsLinkIO(d))
 }
 
-object LinkStates {
-  val width = 2
-  def STOP = 0.U(width.W)
-  def ACTIVATE = 1.U(width.W)
-  def RUN = 2.U(width.W)
-  def DEACTIVATE = 3.U(width.W)
-}
-class LinkState extends Bundle { val state = UInt(LinkStates.width.W) }
-object LinkState {
-  def apply(s: UInt): LinkState = { val x = Wire(new LinkState); x.state := s; x }
-  def onReset: LinkState = LinkState(LinkStates.STOP)
+class DecoupledNoSnpPortIO(d: ChiParams) extends Bundle {
+  val tx = new DecoupledDownwardsNoSnpLinkIO(d)
+  val rx = Flipped(new DecoupledUpwardsNoSnpLinkIO(d))
 }
 
-class LCredit2Decoupled[T <: Data](gen: T, lcreditNum: Int = 4, blocking: Boolean = true) extends Module {
-  val io = IO(new Bundle {
+object LinkStates {
+  val width = 2
+
+  def STOP        = 0.U(width.W)
+  def ACTIVATE    = 1.U(width.W)
+  def RUN         = 2.U(width.W)
+  def DEACTIVATE  = 3.U(width.W)
+}
+
+class LinkState extends Bundle {
+  val state = UInt(LinkStates.width.W)
+}
+
+object LinkState {
+  def apply(s: UInt) = {
+    val ls = Wire(new LinkState)
+    ls.state := s
+    ls
+  }
+  def onReset = LinkState(LinkStates.STOP)
+}
+
+class LCredit2Decoupled[T <: Bundle](
+  gen: T,
+  lcreditNum: Int = 4, // the number of L-Credits that a receiver can provide
+  blocking: Boolean = true
+) extends Module {
+  val io = IO(new Bundle() {
     val in = Flipped(ChannelIO(gen.cloneType))
-    val out = Decoupled(gen.cloneType)
-    val state = Input(new LinkState)
+    val out = DecoupledIO(gen.cloneType)
+    val state = Input(new LinkState())
     val reclaimLCredit = Output(Bool())
   })
-  require(lcreditNum <= 15 && lcreditNum > 0)
-  val enableLCredit = io.state.state === LinkStates.RUN
+
+  require(lcreditNum <= 15)
+
+  val state = io.state.state
+  val enableLCredit = state === LinkStates.RUN
+
   val lcreditsWidth = log2Ceil(lcreditNum) + 1
   val lcreditInflight = RegInit(0.U(lcreditsWidth.W))
   val lcreditPool = RegInit(lcreditNum.U(lcreditsWidth.W))
   val lcreditOut = Wire(Bool())
+  assert(lcreditInflight + lcreditPool === lcreditNum.U)
+
   val ready = lcreditInflight =/= 0.U
   val accept = ready && io.in.flitv
+
   when (lcreditOut) {
-    when (!accept) { lcreditInflight := lcreditInflight + 1.U; lcreditPool := lcreditPool - 1.U }
+    when (!accept) {
+      lcreditInflight := lcreditInflight + 1.U
+      lcreditPool := lcreditPool - 1.U
+    }
   }.otherwise {
-    when (accept) { lcreditInflight := lcreditInflight - 1.U; lcreditPool := lcreditPool + 1.U }
+    when (accept) {
+      lcreditInflight := lcreditInflight - 1.U
+      lcreditPool := lcreditPool + 1.U
+    }
   }
-  assert(lcreditInflight + lcreditPool === lcreditNum.U)
+
   io.in.lcrdv := RegNext(lcreditOut, init = false.B)
   io.reclaimLCredit := lcreditInflight === 0.U
 
+  /**
+    * performance counters
+    */
+
   if (blocking) {
-    val queue = Module(new Queue(gen.cloneType, lcreditNum, pipe = true, flow = false))
-    lcreditOut := lcreditPool > queue.io.count && enableLCredit
+    val queue = Module(new Queue(gen.cloneType, entries = lcreditNum, pipe = true, flow = false))
+
+    lcreditOut := (lcreditPool > queue.io.count) && enableLCredit
+
     queue.io.enq.valid := accept
-    queue.io.enq.bits := io.in.flit.asTypeOf(gen.cloneType)
-    assert(!accept || queue.io.enq.ready)
-    io.out <> queue.io.deq
-    when (queue.io.deq.valid && queue.io.deq.bits.asUInt === 0.U) {
-      queue.io.deq.ready := true.B
-      io.out.valid := false.B
+    // queue.io.enq.bits := io.in.bits
+    var lsb = 0
+    queue.io.enq.bits.getElements.reverse.foreach { case e =>
+      val elementWidth = e.asUInt.getWidth
+      if (elementWidth > 0) {
+        e := io.in.flit(lsb + elementWidth - 1, lsb).asTypeOf(e.cloneType)
+        lsb += elementWidth
+      }
     }
+
+    assert(!accept || queue.io.enq.ready)
+
+    io.out <> queue.io.deq
+    val opcodeElements = queue.io.deq.bits.elements.filter(_._1 == "opcode")
+    require (opcodeElements.size == 1)
+    for ((_, opcode) <- opcodeElements) {
+      when (queue.io.deq.valid && opcode === 0.U) {
+        // This is a *LCrdReturn flit
+        queue.io.deq.ready := true.B
+        io.out.valid := false.B
+      }
+    }
+
   } else {
-    val lcreditReturn = WireDefault(false.B)
-    lcreditOut := lcreditPool > 0.U && enableLCredit && io.out.ready
+    val lcreditReturn = WireInit(false.B)
+    lcreditOut := (lcreditPool > 0.U) && enableLCredit && io.out.ready
+
+    //assert(!accept || io.out.ready) /*reuse this module and considering upstream may not always ready to accept*/
+
     io.out.valid := accept && !lcreditReturn
-    io.out.bits := io.in.flit.asTypeOf(gen.cloneType)
-    when (io.out.bits.asUInt === 0.U) { lcreditReturn := true.B }
+    var lsb = 0
+    io.out.bits.getElements.reverse.foreach { case e =>
+      val elementWidth = e.asUInt.getWidth
+      if (elementWidth > 0) {
+        e := io.in.flit(lsb + elementWidth - 1, lsb).asTypeOf(e.cloneType)
+        lsb += elementWidth
+      }
+    }
+    val opcodeElements = io.out.bits.elements.filter(_._1 == "opcode")
+    require (opcodeElements.size == 1)
+    for ((_, opcode) <- opcodeElements) {
+      when (opcode === 0.U) {
+        // This is a *LCrdReturn flit
+        lcreditReturn := true.B
+      }
+    }
   }
 }
+
 object LCredit2Decoupled {
-  def apply[T <: Data](left: ChannelIO[T], right: DecoupledIO[T], state: LinkState,
-    reclaimLCredit: Bool, d: ChiParams, lcreditNum: Int = 4, blocking: Boolean = true): Unit = {
+  val defaultLCreditNum = 4
+
+  def apply[T <: Bundle](
+    left: ChannelIO[T],
+    right: DecoupledIO[T],
+    state: LinkState,
+    reclaimLCredit: Bool,
+    suggestName: Option[String] = None,
+    lcreditNum: Int = defaultLCreditNum,
+    blocking: Boolean = true
+  ): Unit = {
     val mod = Module(new LCredit2Decoupled(right.bits.cloneType, lcreditNum, blocking))
+    suggestName.foreach(name => mod.suggestName(s"LCredit2Decoupled_${name}"))
+
     mod.io.in <> left
     right <> mod.io.out
     mod.io.state := state
     reclaimLCredit := mod.io.reclaimLCredit
   }
 }
-
-class Decoupled2LCredit[T <: Data](gen: T) extends Module {
-  val io = IO(new Bundle {
-    val in = Flipped(Decoupled(gen.cloneType))
+class Decoupled2LCredit[T <: Bundle](gen: T) extends Module {
+  val io = IO(new Bundle() {
+    val in = Flipped(DecoupledIO(gen.cloneType))
     val out = ChannelIO(gen.cloneType)
-    val state = Input(new LinkState)
+    val state = Input(new LinkState())
   })
+
+  val out = Wire(io.out.cloneType)
+
   val state = io.state.state
   val disableFlit = state === LinkStates.STOP || state === LinkStates.ACTIVATE
   val disableLCredit = state === LinkStates.STOP
-  val acceptLCredit = io.out.lcrdv && !disableLCredit
+  val acceptLCredit = out.lcrdv && !disableLCredit
+
+  // The maximum number of L-Credits that a receiver can provide is 15.
   val lcreditsMax = 15
   val lcreditPool = RegInit(0.U(log2Ceil(lcreditsMax).W))
+
   val returnLCreditValid = !io.in.valid && state === LinkStates.DEACTIVATE && lcreditPool =/= 0.U
   val flitv = io.in.fire || returnLCreditValid
+
   when (acceptLCredit) {
-    when (!flitv) { lcreditPool := lcreditPool + 1.U; assert(lcreditPool + 1.U =/= 0.U) }
-  }.otherwise { when (flitv) { lcreditPool := lcreditPool - 1.U } }
+    when (!flitv) {
+      lcreditPool := lcreditPool + 1.U
+      assert(lcreditPool + 1.U =/= 0.U, "L-Credit pool overflow")
+    }
+  }.otherwise {
+    when (flitv) {
+      lcreditPool := lcreditPool - 1.U
+    }
+  }
+
   io.in.ready := lcreditPool =/= 0.U && !disableFlit
-  io.out.flitpend := RegNext(true.B, init = false.B)
-  io.out.flitv := RegNext(flitv, init = false.B)
-  io.out.flit := RegEnable(Mux(io.in.valid, io.in.bits.asUInt, 0.U), flitv)
+
+  io.out <> out
+  out.flitpend := RegNext(true.B, init = false.B) // TODO
+  out.flitv := RegNext(flitv, init = false.B)
+  out.flit := RegEnable(Mux(io.in.valid, Cat(io.in.bits.getElements.map(_.asUInt)), 0.U /* LCrdReturn */), flitv)
 }
+
 object Decoupled2LCredit {
-  def apply[T <: Data](left: DecoupledIO[T], right: ChannelIO[T], state: LinkState): Unit = {
+  def apply[T <: Bundle](
+    left: DecoupledIO[T],
+    right: ChannelIO[T],
+    state: LinkState,
+    suggestName: Option[String] = None
+  ): Unit = {
     val mod = Module(new Decoupled2LCredit(left.bits.cloneType))
-    mod.io.in <> left; right <> mod.io.out; mod.io.state := state
+    suggestName.foreach(name => mod.suggestName(s"Decoupled2LCredit_${name}"))
+
+    mod.io.in <> left
+    right <> mod.io.out
+    mod.io.state := state
   }
 }
 
-class Decoupled2Source[T <: Data](gen: T) extends Module {
-  val io = IO(new Bundle {
-    val in = Flipped(Decoupled(gen.cloneType))
+class Decoupled2Source[T <: Bundle](gen: T) extends Module {
+  val io = IO(new Bundle() {
+    val in = Flipped(DecoupledIO(gen.cloneType))
     val out = ChannelIO(gen.cloneType)
-    val state = Input(new LinkState)
+    val state = Input(new LinkState())
     val sourceReady = Input(Bool())
   })
+
+  val out = Wire(io.out.cloneType)
+
   val state = io.state.state
   val disableFlit = state === LinkStates.STOP || state === LinkStates.ACTIVATE
-  val sourceReadyR = RegNext(io.sourceReady, init = true.B)
-  val flitv = io.in.valid && sourceReadyR && !disableFlit
-  io.in.ready := sourceReadyR && !disableFlit
-  io.out.flitpend := RegNext(true.B, init = false.B)
-  io.out.flitv := RegNext(flitv, init = false.B)
-  io.out.flit := RegEnable(io.in.bits.asUInt, flitv)
+
+  val flitv = WireInit(false.B)
+  val sourceReady_r = RegNext(io.sourceReady, init = true.B) //add register to safe timing
+  flitv := io.in.valid && sourceReady_r && !disableFlit
+
+  io.in.ready := sourceReady_r && !disableFlit
+
+  io.out <> out
+  out.flitpend := RegNext(true.B, init = false.B) // TODO
+  out.flitv := RegNext(flitv, init = false.B)
+  out.flit := RegEnable(Cat(io.in.bits.getElements.map(_.asUInt)), flitv)
+
 }
+
 object Decoupled2Source {
-  def apply[T <: Data](left: DecoupledIO[T], right: ChannelIO[T], state: LinkState, sourceReady: Bool): Unit = {
+  def apply[T <: Bundle](
+    left: DecoupledIO[T],
+    right: ChannelIO[T],
+    state: LinkState,
+    sourceReady: Bool,
+    suggestName: Option[String] = None
+  ): Unit = {
     val mod = Module(new Decoupled2Source(left.bits.cloneType))
-    mod.io.in <> left; right <> mod.io.out; mod.io.state := state; mod.io.sourceReady := sourceReady
+    suggestName.foreach(name => mod.suggestName(s"Decoupled2Source_${name}"))
+
+    mod.io.in <> left
+    right <> mod.io.out
+    mod.io.state := state
+    mod.io.sourceReady := sourceReady
   }
 }
 
-class LinkMonitor(d: ChiParams, txSourceReady: Boolean = false, enableL2Flush: Boolean = false) extends Module {
-  val io = IO(new Bundle {
+class LinkMonitor(val d: ChiParams, txSourceReady: Boolean = false, enableL2Flush: Boolean = false) extends Module with HasCHIOpcodes {
+  val io = IO(new Bundle() {
     val in = Flipped(new DecoupledPortIO(d))
     val out = new PortIO(d)
-    val nodeID = Input(UInt(d.nodeIdBits.W))
+    val nodeID = Input(UInt(NODEID_WIDTH.W))
+    // The local constructor exposes this optional reference port as a flat Bool.
     val exitco = Input(Bool())
+    val lcrdy = Option.when(txSourceReady) (Input(new LCrdyIn))
   })
+  // val s_stop :: s_activate :: s_run :: s_deactivate :: Nil = Enum(4)
+
   val txState = RegInit(LinkStates.STOP)
   val rxState = RegInit(LinkStates.STOP)
+
   Seq(txState, rxState).zip(Seq(io.out.tx, io.out.rx)).foreach { case (state, link) =>
     state := MuxLookup(Cat(link.linkactivereq, link.linkactiveack), LinkStates.STOP)(Seq(
       Cat(true.B, false.B) -> LinkStates.ACTIVATE,
       Cat(true.B, true.B) -> LinkStates.RUN,
       Cat(false.B, true.B) -> LinkStates.DEACTIVATE,
-      Cat(false.B, false.B) -> LinkStates.STOP))
+      Cat(false.B, false.B) -> LinkStates.STOP
+    ))
   }
+
+  /* IO assignment */
   val rxsnpDeact, rxrspDeact, rxdatDeact = Wire(Bool())
   val rxDeact = rxsnpDeact && rxrspDeact && rxdatDeact
-  if (txSourceReady) {
-    Decoupled2Source(setSrcID(io.in.tx.req, io.nodeID), io.out.tx.req, LinkState(txState), true.B)
-    Decoupled2Source(setSrcID(io.in.tx.rsp, io.nodeID), io.out.tx.rsp, LinkState(txState), true.B)
-    Decoupled2Source(setSrcID(io.in.tx.dat, io.nodeID), io.out.tx.dat, LinkState(txState), true.B)
+  val ioTXREQReady = io.lcrdy.map(_.req.rdy).getOrElse(true.B)
+  val ioTXRSPReady = io.lcrdy.map(_.rsp.rdy).getOrElse(true.B)
+  val ioTXDATReady = io.lcrdy.map(_.dat.rdy).getOrElse(true.B)
+  if(txSourceReady) {
+    Decoupled2Source(setSrcID(io.in.tx.req, io.nodeID), io.out.tx.req, LinkState(txState), ioTXREQReady, Some("txreqLink"))
+    Decoupled2Source(setSrcID(io.in.tx.rsp, io.nodeID), io.out.tx.rsp, LinkState(txState), ioTXRSPReady, Some("txrspLink"))
+    Decoupled2Source(setSrcID(io.in.tx.dat, io.nodeID), io.out.tx.dat, LinkState(txState), ioTXDATReady, Some("txdatLink"))
   } else {
-    Decoupled2LCredit(setSrcID(io.in.tx.req, io.nodeID), io.out.tx.req, LinkState(txState))
-    Decoupled2LCredit(setSrcID(io.in.tx.rsp, io.nodeID), io.out.tx.rsp, LinkState(txState))
-    Decoupled2LCredit(setSrcID(io.in.tx.dat, io.nodeID), io.out.tx.dat, LinkState(txState))
+    Decoupled2LCredit(setSrcID(io.in.tx.req, io.nodeID), io.out.tx.req, LinkState(txState), Some("txreqLink"))
+    Decoupled2LCredit(setSrcID(io.in.tx.rsp, io.nodeID), io.out.tx.rsp, LinkState(txState), Some("txrspLink"))
+    Decoupled2LCredit(setSrcID(io.in.tx.dat, io.nodeID), io.out.tx.dat, LinkState(txState), Some("txdatLink"))
   }
-  LCredit2Decoupled(io.out.rx.snp, io.in.rx.snp, LinkState(rxState), rxsnpDeact, d)
-  LCredit2Decoupled(io.out.rx.rsp, io.in.rx.rsp, LinkState(rxState), rxrspDeact, d, 15, false)
-  LCredit2Decoupled(io.out.rx.dat, io.in.rx.dat, LinkState(rxState), rxdatDeact, d, 15, false)
+
+  LCredit2Decoupled(io.out.rx.snp, io.in.rx.snp, LinkState(rxState), rxsnpDeact, Some("rxsnp"))
+  LCredit2Decoupled(io.out.rx.rsp, io.in.rx.rsp, LinkState(rxState), rxrspDeact, Some("rxrsp"), 15, false)
+  LCredit2Decoupled(io.out.rx.dat, io.in.rx.dat, LinkState(rxState), rxdatDeact, Some("rxdat"), 15, false)
+
+  //exit coherecy + deactive tx/rx when l2 flush done
+  val exitco = io.exitco
   val exitcoDone = !io.out.syscoreq && !io.out.syscoack && RegNext(true.B, init = false.B)
+
   io.out.tx.linkactivereq := RegNext(!exitcoDone, init = false.B)
-  io.out.rx.linkactiveack := RegNext(RegNext(io.out.rx.linkactivereq) || !rxDeact, init = false.B)
-  io.out.syscoreq := RegNext(!io.exitco, init = false.B)
+  io.out.rx.linkactiveack := RegNext(
+    next = RegNext(io.out.rx.linkactivereq) || !rxDeact,
+    init = false.B
+  )
+
+  io.out.syscoreq := RegNext(!exitco, init = false.B)
   io.out.txsactive := RegNext(!exitcoDone, init = false.B)
 
-  def setSrcID[T <: Data](in: DecoupledIO[T], srcID: UInt): DecoupledIO[T] = {
+  val retryAckCnt = RegInit(0.U(64.W))
+  val pCrdGrantCnt = RegInit(0.U(64.W))
+  val noAllowRetryCnt = RegInit(0.U(64.W))
+
+  when (io.in.rx.rsp.fire && io.in.rx.rsp.bits.opcode === RetryAck) {
+    retryAckCnt := retryAckCnt + 1.U
+  }
+  when (io.in.rx.rsp.fire && io.in.rx.rsp.bits.opcode === PCrdGrant) {
+    pCrdGrantCnt := pCrdGrantCnt + 1.U
+  }
+  when (io.in.tx.req.fire && !io.in.tx.req.bits.allowRetry) {
+    noAllowRetryCnt := noAllowRetryCnt + 1.U
+  }
+
+  dontTouch(io.out)
+  dontTouch(retryAckCnt)
+  dontTouch(pCrdGrantCnt)
+  dontTouch(noAllowRetryCnt)
+
+  def setSrcID[T <: Bundle](in: DecoupledIO[T], srcID: UInt = 0.U): DecoupledIO[T] = {
     val out = Wire(in.cloneType)
     out <> in
-    out.bits match {
-      case b: Bundle => b.elements.get("srcID").foreach(_ := srcID)
-      case _ =>
-    }
+    out.bits.elements.filter(_._1 == "srcID").head._2 := srcID
     out
   }
+}
+
+
+// Standalone mapping of CoupledL2@101b795 chi/AsyncBridge.scala:67-72.
+class LCrdyIn extends Bundle {
+  val req = new Bundle { val rdy = Input(Bool()) }
+  val dat = new Bundle { val rdy = Input(Bool()) }
+  val rsp = new Bundle { val rdy = Input(Bool()) }
+  val empty = Input(Bool())
 }

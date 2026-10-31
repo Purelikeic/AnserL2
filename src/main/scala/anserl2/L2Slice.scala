@@ -85,9 +85,6 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   dctTxDatBlock := dctTxDat.io.toReqArb
   dctTxDatFull := dctTxDat.io.block
   dontTouch(txReqBlock)
-  dontTouch(downTxRspBlock)
-  dontTouch(downTxDatBlock)
-  dontTouch(dctTxDatBlock)
   dontTouch(dctTxDatFull)
   dontTouch(dctTxDat.io.block)
   val downDatArb = Module(new StableArbiter(new chi.CHIDAT(d), 2))
@@ -165,9 +162,9 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   def txQueueCount(target: Int): UInt = target match {
     case TxTarget.CchiRsp => cchiRspQueue.io.count
     case TxTarget.CchiDat => cchiDatQueue.io.count
-    case TxTarget.ChiRsp  => chiRspQueue.io.count
-    case TxTarget.ChiDat  => chiDatQueue.io.count
-    case TxTarget.Dct     => dctQueue.io.count
+    case TxTarget.ChiRsp  => chiRspQueue.io.count +& downTxRsp.io.queued
+    case TxTarget.ChiDat  => chiDatQueue.io.count +& downTxDat.io.queued
+    case TxTarget.Dct     => dctQueue.io.count +& dctTxDat.io.queued
   }
   def txInflight(target: Int): UInt = {
     val s2Status = requestArb.io.statusVecToTX(1)
@@ -184,6 +181,43 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   }
   def txNearFull(target: Int): Bool = txInflight(target) >= taskQueueDepth.U
   def txDemandFull(target: Int): Bool = txInflight(target) >= (taskQueueDepth - 2).U
+  // RSP reservations cover both queues and every already-admitted pipe task.
+  // The pre-queue stages an existing reservation; it does not create another
+  // taskQueueDepth of credits on top of the reference FIFO's full/full-2 budget.
+  // SPEC: IHI0050E.b §14.2.1 requires credited physical flits to be retained;
+  // these internal reservation equations preserve the reference caller contract.
+  val downRspInflight = txInflight(TxTarget.ChiRsp)
+  val downRspFull = downTxRspBlock.blockSnpReqEntrance ||
+    downRspInflight >= taskQueueDepth.U
+  val downRspMSHRFull = downTxRspBlock.blockMSHRReqEntrance ||
+    downRspInflight >= (taskQueueDepth - 2).U
+  assert(downRspInflight <= taskQueueDepth.U, "downstream RSP reservation overflow")
+  // Enqueuing an already-admitted pipeline task only transfers its reservation.
+  when (chiRspQueue.io.enq.fire) {
+    assert(downRspInflight <= taskQueueDepth.U, "downstream RSP enqueue has no reservation")
+  }
+  when (chiRspQueue.io.deq.fire) {
+    assert(downTxRsp.io.queued < taskQueueDepth.U, "downstream RSP FIFO has no reserved slot")
+  }
+  val downDatInflight = txInflight(TxTarget.ChiDat)
+  val dctInflight = txInflight(TxTarget.Dct)
+  // TXDAT's serializer owns its active line separately, as in the reference;
+  // these credits cover both staging/FIFO queues and future pipeline tasks.
+  val downDatFull = downTxDatBlock.blockSnpReqEntrance || downDatInflight >= taskQueueDepth.U
+  val downDatMSHRFull = downTxDatBlock.blockMSHRReqEntrance ||
+    downDatInflight >= (taskQueueDepth - 2).U
+  // Preserve the existing dedicated DCT port policy: new Snoops stop at full-2,
+  // while already-owned MSHR DCT replays can use the full queue reservation.
+  val dctSnoopFull = dctTxDatBlock.blockMSHRReqEntrance || dctInflight >= (taskQueueDepth - 2).U
+  val dctReplayFull = dctTxDatBlock.blockSnpReqEntrance || dctInflight >= taskQueueDepth.U
+  assert(downDatInflight <= taskQueueDepth.U, "downstream DAT reservation overflow")
+  assert(dctInflight <= taskQueueDepth.U, "DCT reservation overflow")
+  when (chiDatQueue.io.deq.fire) {
+    assert(downTxDat.io.queued < taskQueueDepth.U, "downstream DAT FIFO has no reserved slot")
+  }
+  when (dctQueue.io.deq.fire) {
+    assert(dctTxDat.io.queued < taskQueueDepth.U, "DCT FIFO has no reserved slot")
+  }
   requestArb.io.fromMainPipe := 0.U.asTypeOf(new BlockInfo)
   requestArb.io.fromMainPipe.blockCmo := flushCtl.io.snpBlock
   val pendingResponseContexts = PopCount(Seq(
@@ -214,16 +248,17 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   requestArb.io.fromUpTXRSP := txDemandFull(TxTarget.CchiRsp)
   requestArb.io.fromUpTXDAT := txDemandFull(TxTarget.CchiDat)
   requestArb.io.fromDownTXREQ := txReq.io.block
-  requestArb.io.fromDownTXRSP := txNearFull(TxTarget.ChiRsp)
-  requestArb.io.fromDownTXDAT := txNearFull(TxTarget.ChiDat)
-  requestArb.io.fromDownDCT := txDemandFull(TxTarget.Dct)
+  requestArb.io.fromDownTXRSP := downRspFull
+  requestArb.io.fromDownTXDAT := downDatFull
+  requestArb.io.fromDownDCT := dctSnoopFull
   val replayTxBlock = Wire(Vec(TxTarget.width, Bool()))
   replayTxBlock.foreach(_ := false.B)
   for (target <- Seq(TxTarget.CchiRsp, TxTarget.CchiDat, TxTarget.Dct)) {
     replayTxBlock(target) := txNearFull(target)
   }
-  replayTxBlock(TxTarget.ChiRsp) := txDemandFull(TxTarget.ChiRsp)
-  replayTxBlock(TxTarget.ChiDat) := txDemandFull(TxTarget.ChiDat)
+  replayTxBlock(TxTarget.ChiRsp) := downRspMSHRFull
+  replayTxBlock(TxTarget.ChiDat) := downDatMSHRFull
+  replayTxBlock(TxTarget.Dct) := dctReplayFull
   replayTxBlock(TxTarget.ChiReq) := txReq.io.block
   requestArb.io.replayTxBlock := replayTxBlock.asUInt
   requestArb.io.msInfo := mshrCtl.io.msInfo
@@ -315,13 +350,23 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   for (i <- 0 until 3) txReq.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
   for (i <- 0 until 2) {
     downTxRsp.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
-    downTxDat.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
-    dctTxDat.io.pipeStatusVec(i) := requestArb.io.statusVecToTX(i)
+    val status = requestArb.io.statusVecToTX(i)
+    downTxDat.io.pipeStatusVec(i) := status
+    downTxDat.io.pipeStatusVec(i).valid := status.valid && status.bits.txTarget(TxTarget.ChiDat)
+    dctTxDat.io.pipeStatusVec(i) := status
+    dctTxDat.io.pipeStatusVec(i).valid := status.valid && status.bits.txTarget(TxTarget.Dct)
+    dctTxDat.io.pipeStatusVec(i).bits.txTarget :=
+      Mux(status.bits.txTarget(TxTarget.Dct), (1 << TxTarget.ChiDat).U, 0.U)
   }
   for (i <- 0 until 3) {
     downTxRsp.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
-    downTxDat.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
-    dctTxDat.io.pipeStatusVec(i + 2) := mainPipe.io.statusVecToTX(i)
+    val status = mainPipe.io.statusVecToTX(i)
+    downTxDat.io.pipeStatusVec(i + 2) := status
+    downTxDat.io.pipeStatusVec(i + 2).valid := status.valid && status.bits.txTarget(TxTarget.ChiDat)
+    dctTxDat.io.pipeStatusVec(i + 2) := status
+    dctTxDat.io.pipeStatusVec(i + 2).valid := status.valid && status.bits.txTarget(TxTarget.Dct)
+    dctTxDat.io.pipeStatusVec(i + 2).bits.txTarget :=
+      Mux(status.bits.txTarget(TxTarget.Dct), (1 << TxTarget.ChiDat).U, 0.U)
   }
   txReq.io.sliceId := io.sliceId
   mshrCtl.io.sliceId := io.sliceId
@@ -365,7 +410,15 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   upRxRsp.io.compAck.ready := true.B
 
   downTxRsp.io.pipeRsp <> chiRspQueue.io.deq
-  downTxRsp.io.mshrRsp <> mshrCtl.io.chiTXRSP
+  // A direct CompAck allocates a new RSP reservation. Gate both sides of its
+  // handshake with the same aggregate full-2 test; an unaccepted owner remains
+  // in MSHRCtl's queue. No ready signal contributes to the source valid.
+  downTxRsp.io.mshrRsp.valid := mshrCtl.io.chiTXRSP.valid && !downRspMSHRFull
+  downTxRsp.io.mshrRsp.bits := mshrCtl.io.chiTXRSP.bits
+  // The reference physical LinkMonitor supplies SrcID; keep the local Slice
+  // observation boundary in the same node-ID namespace when mapping this port.
+  downTxRsp.io.mshrRsp.bits.srcID := io.l2NodeId
+  mshrCtl.io.chiTXRSP.ready := downTxRsp.io.mshrRsp.ready && !downRspMSHRFull
   downTxRsp.io.l2NodeId := io.l2NodeId
   io.downTxRsp.valid := downTxRsp.io.out.valid
   io.downTxRsp.bits := downTxRsp.io.out.bits
@@ -400,7 +453,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   io.resources.writebacks := writeBackCtl.io.occupancy
   io.resources.requests := reqBuffer.io.occupancy
   io.resources.queues := Seq(cchiRspQueue.io.count, cchiDatQueue.io.count,
-    chiRspQueue.io.count, chiDatQueue.io.count, dctQueue.io.count, txReq.io.queued,
+    chiRspQueue.io.count, downTxRsp.io.queued,
+    chiDatQueue.io.count, downTxDat.io.queued, dctQueue.io.count, dctTxDat.io.queued, txReq.io.queued,
     mshrCtl.io.queued, writeBackCtl.io.queued, rxSnp.io.queued,
     mainPipe.io.prefetchTrainCount, mainPipe.io.prefetchRespCount).reduce(_ +& _)
   io.resources.pipeline := PopCount(Seq(requestArb.io.replayStatus.valid,

@@ -3,78 +3,105 @@
  * Copyright (c) 2020-2021 Peng Cheng Laboratory
  *
  * XiangShan is licensed under Mulan PSL v2.
- * Source: CoupledL2/src/main/scala/coupledL2/tl2chi/TXREQ.scala.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ * http://license.coscl.org.cn/MulanPSL2
+ *
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ *
+ * See the Mulan PSL v2 for more details.
  * *************************************************************************************
  */
+
 package anserl2.chi
 
-import anserl2._
 import chisel3._
 import chisel3.util._
+import anserl2._
 
+/** CoupledL2 kunminghu-v2@101b795, with local TaskBundle/port mappings.
+  * SPEC: IHI0050E.b §13.10.17: REQ opcode is carried without protocol translation here.
+  */
 class TXREQ(d: ChiParams, p: CacheParams) extends Module {
-  val io = IO(new Bundle {
-    val pipeReq = Flipped(Decoupled(new TaskBundle(p)))
-    val mshrReq = Flipped(Decoupled(new TaskBundle(p)))
-    val out = Decoupled(new CHIREQ(d))
-    val pipeStatusVec = Input(Vec(5, Valid(new PipeStatusWithCCHI(p))))
+  private val mshrsAll = p.mshrCount
+  val io = IO(new Bundle() {
+    val pipeReq = Flipped(DecoupledIO(new TaskBundle(p)))
+    val mshrReq = Flipped(DecoupledIO(new TaskBundle(p)))
+    val out = DecoupledIO(new CHIREQ(d))
+
+    val pipeStatusVec = Flipped(Vec(5, ValidIO(new PipeStatusWithCCHI(p))))
     val toReqArb = Output(new TXBlockBundle)
-    val block = Output(Bool())
-    val queued = Output(UInt(Widths.index(p.mshrCount + 1).W))
+
     val sliceId = Input(UInt(p.sliceBits.W))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
+    val queued = Output(UInt(Widths.index(p.mshrCount + 1).W))
+    val block = Output(Bool())
   })
 
-  val queue = Module(new Queue(new TaskBundle(p), p.mshrCount, flow = false))
-  io.queued := queue.io.count
+  assert(!io.pipeReq.valid || io.pipeReq.ready, "TXREQ should always be ready for pipeline req")
+
+  // TODO: an mshrsAll-entry queue is too much, evaluate for a proper size later
+  val queue = Module(new Queue(new CHIREQ(d), entries = mshrsAll, flow = false))
+
+  // Back pressure logic from TXREQ
+  val queueCnt = queue.io.count
+  io.queued := queueCnt
+  // TODO: this may be imprecise, review this later
   val pipeStatus_s1_s5 = io.pipeStatusVec
   val pipeStatus_s2_s5 = pipeStatus_s1_s5.tail
+  val pipeStatus_s1 = pipeStatus_s1_s5.head
   val pipeStatus_s2 = pipeStatus_s1_s5(1)
-  val s2ReturnCredit = pipeStatus_s2.valid &&
-    !(pipeStatus_s2.bits.mshrTask && pipeStatus_s2.bits.txTarget(TxTarget.ChiReq))
-  val inflightCnt = PopCount(Cat(pipeStatus_s2_s5.map(s =>
-    s.valid && s.bits.mshrTask && s.bits.txTarget(TxTarget.ChiReq)))) +
-    1.U - s2ReturnCredit.asUInt + queue.io.count
-  assert(inflightCnt <= p.mshrCount.U, "in-flight overflow at TXREQ")
-  val noSpace = inflightCnt >= p.mshrCount.U
-  io.toReqArb := 0.U.asTypeOf(new TXBlockBundle)
+  val s2ReturnCredit = pipeStatus_s2.valid && !(pipeStatus_s2.bits.mshrTask && pipeStatus_s2.bits.txTarget(TxTarget.ChiReq))
+  // inflightCnt equals the number of reqs on s2~s5 that may flow into TXREQ soon, plus queueCnt.
+  // The calculation of inflightCnt might be imprecise and leads to false positive back pressue.
+  val inflightCnt = PopCount(Cat(pipeStatus_s2_s5.map(s => s.valid && s.bits.mshrTask && s.bits.txTarget(TxTarget.ChiReq)))) +
+//    pipeStatus_s1.valid.asUInt +
+    1.U - s2ReturnCredit.asUInt + //Fix Timing: always take credit and s2 return if not take
+    queueCnt
+
+  assert(inflightCnt <= mshrsAll.U, "in-flight overflow at TXREQ")
+
+  val noSpace = inflightCnt >= mshrsAll.U
+
   io.toReqArb.blockMSHRReqEntrance := noSpace
   io.block := noSpace
 
   queue.io.enq.valid := io.pipeReq.valid || io.mshrReq.valid && !noSpace
-  queue.io.enq.bits := Mux(io.pipeReq.valid, io.pipeReq.bits, io.mshrReq.bits)
+  queue.io.enq.bits := Mux(io.pipeReq.valid, toCHIREQ(io.pipeReq.bits), toCHIREQ(io.mshrReq.bits))
+
   io.pipeReq.ready := true.B
   io.mshrReq.ready := !io.pipeReq.valid && !noSpace
-  io.out.valid := queue.io.deq.valid
-  queue.io.deq.ready := io.out.ready
 
-  val task = queue.io.deq.bits
-  val addr = CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(p.lineOffsetBits.W))
-  io.out.bits := 0.U.asTypeOf(new CHIREQ(d))
-  io.out.bits.qos := 0.U
-  io.out.bits.tgtID := SAM(d.sam).lookup(addr, io.homeNodeId)
-  io.out.bits.srcID := io.l2NodeId
-  io.out.bits.txnID := task.txnID
-  io.out.bits.opcode := task.chiOpcode(d.reqOpcodeBits - 1, 0)
-  io.out.bits.size := p.lineOffsetBits.U
-  io.out.bits.addr := addr
-  io.out.bits.ns := false.B
-  io.out.bits.likelyshared := task.likelyShared
-  io.out.bits.allowRetry := task.allowRetry
-  io.out.bits.order := 0.U
-  io.out.bits.pCrdType := task.pCrdType
-  io.out.bits.memAttr.allocate := task.memAttr(3)
-  io.out.bits.memAttr.cacheable := task.memAttr(2)
-  io.out.bits.memAttr.device := task.memAttr(1)
-  io.out.bits.memAttr.ewa := task.memAttr(0)
-  io.out.bits.snpAttr := true.B
-  io.out.bits.expCompAck := task.expCompAck
-  io.out.bits.traceTag := task.traceTag
-  assert(!io.pipeReq.valid || queue.io.enq.ready, "MainPipe lost its reserved TXREQ slot")
-  assert(PopCount(Seq(io.pipeReq.fire, io.mshrReq.fire)) <= 1.U, "multiple TXREQ winners")
-  assert(!queue.io.enq.fire || io.pipeReq.fire || io.mshrReq.fire, "TXREQ enqueue has no source")
-  assert(!io.mshrReq.fire || queue.io.enq.fire, "MSHR TXREQ accepted without storage")
-  assert(!io.out.valid || !io.out.bits.allowRetry || io.out.bits.pCrdType === 0.U,
-    "initial TXREQ carries a retry credit type")
+  // Decoupled2LCredit(queue.io.deq, io.out)
+  io.out <> queue.io.deq
+  io.out.bits.tgtID := SAM(d.sam).lookup(io.out.bits.addr, io.homeNodeId)
+  io.out.bits.size := p.lineOffsetBits.U // TODO
+  io.out.bits.addr := restoreAddressUInt(queue.io.deq.bits.addr, io.sliceId)
+
+  // Address carried into the reference FIFO omits the Slice selector.
+  private def restoreAddressUInt(addr: UInt, sliceId: UInt): UInt =
+    Cat(addr(d.addrBits - p.sliceBits - 1, p.lineOffsetBits), sliceId,
+      addr(p.lineOffsetBits - 1, 0))
+
+  private def toCHIREQ(task: TaskBundle): CHIREQ = {
+    val req = WireInit(0.U.asTypeOf(new CHIREQ(d)))
+    req.addr := Cat(task.tag, task.set, 0.U(p.lineOffsetBits.W))
+    req.srcID := io.l2NodeId
+    req.txnID := task.txnID
+    req.opcode := task.chiOpcode(d.reqOpcodeBits - 1, 0)
+    req.likelyshared := task.likelyShared
+    req.allowRetry := task.allowRetry
+    req.pCrdType := task.pCrdType
+    req.memAttr.allocate := task.memAttr(3)
+    req.memAttr.cacheable := task.memAttr(2)
+    req.memAttr.device := task.memAttr(1)
+    req.memAttr.ewa := task.memAttr(0)
+    req.snpAttr := true.B
+    req.expCompAck := task.expCompAck
+    req.traceTag := task.traceTag
+    req
+  }
 }

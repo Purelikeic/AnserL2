@@ -681,9 +681,10 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         InternalOpcode.ReadUnique -> DownstreamOpcode.ReadUnique,
         InternalOpcode.StashUnique -> DownstreamOpcode.ReadUnique,
         InternalOpcode.MakeUnique -> DownstreamOpcode.MakeUnique,
-        InternalOpcode.CleanShared -> DownstreamOpcode.CleanShared,
-        InternalOpcode.CleanInvalid -> DownstreamOpcode.CleanInvalid,
-        InternalOpcode.MakeInvalid -> DownstreamOpcode.MakeInvalid))
+        // SPEC: IHI0050E.b §13.10.17, Table 13-12: CMO = 0x08/0x09/0x0a.
+        InternalOpcode.CleanShared -> chi.Opcode.CleanShared,
+        InternalOpcode.CleanInvalid -> chi.Opcode.CleanInvalid,
+        InternalOpcode.MakeInvalid -> chi.Opcode.MakeInvalid))
     txReqTask.chiOpcode := Mux(reissueArmedReg(requestId),
       txReqOpcodeReg(requestId), firstTxReqOpcode)
     txReqTask.allowRetry := !reissueArmedReg(requestId)

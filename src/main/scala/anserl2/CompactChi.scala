@@ -36,75 +36,76 @@ object ChiRespErr {
 }
 
 object DownstreamOpcode {
-  val ReadNoSnp = 0x04.U(7.W)
-  val ReadUnique = 0x07.U(7.W)
-  val MakeUnique = 0x0c.U(7.W)
-  val Evict = 0x0d.U(7.W)
-  val WriteEvictFull = 0x15.U(7.W)
-  val WriteCleanFull = 0x17.U(7.W)
-  val WriteUniquePtl = 0x18.U(7.W)
-  val WriteUniqueFull = 0x19.U(7.W)
-  val WriteBackPtl = 0x1a.U(7.W)
-  val WriteBackFull = 0x1b.U(7.W)
-  val WriteEvictOrEvict = 0x42.U(7.W)
-  val WriteNoSnpPtl = 0x1c.U(7.W)
-  val WriteNoSnpFull = 0x1d.U(7.W)
-  val ReadNotSharedDirty = 0x26.U(7.W)
-  val MakeInvalid = 0x0f.U(7.W)
-  val CleanShared = 0x10.U(7.W)
-  val CleanInvalid = 0x11.U(7.W)
+  val ReadNoSnp = chi.Opcode.ReadNoSnp
+  val ReadUnique = chi.Opcode.ReadUnique
+  val MakeUnique = chi.Opcode.MakeUnique
+  val Evict = chi.Opcode.Evict
+  val WriteEvictFull = chi.Opcode.WriteEvictFull
+  val WriteCleanFull = chi.Opcode.WriteCleanFull
+  val WriteUniquePtl = chi.Opcode.WriteUniquePtl
+  val WriteUniqueFull = chi.Opcode.WriteUniqueFull
+  val WriteBackPtl = chi.Opcode.WriteBackPtl
+  val WriteBackFull = chi.Opcode.WriteBackFull
+  val WriteEvictOrEvict = chi.Opcode.WriteEvictOrEvict
+  val WriteNoSnpPtl = chi.Opcode.WriteNoSnpPtl
+  val WriteNoSnpFull = chi.Opcode.WriteNoSnpFull
+  val ReadNotSharedDirty = chi.Opcode.ReadNotSharedDirty
+  // Compatibility names share the canonical downstream E.b definitions.
+  val MakeInvalid = chi.Opcode.MakeInvalid
+  val CleanShared = chi.Opcode.CleanShared
+  val CleanInvalid = chi.Opcode.CleanInvalid
 }
 
 object DownstreamResponseOpcode {
-  val SnpResp = 0x01.U(5.W)
-  val CompAck = 0x02.U(5.W)
-  val RetryAck = 0x03.U(5.W)
-  val Comp = 0x04.U(5.W)
-  val CompDBIDResp = 0x05.U(5.W)
-  val DBIDResp = 0x06.U(5.W)
-  val PCrdGrant = 0x07.U(5.W)
-  val ReadReceipt = 0x08.U(5.W)
-  val SnpRespFwded = 0x09.U(5.W)
+  val SnpResp = chi.Opcode.SnpResp
+  val CompAck = chi.Opcode.CompAck
+  val RetryAck = chi.Opcode.RetryAck
+  val Comp = chi.Opcode.Comp
+  val CompDBIDResp = chi.Opcode.CompDBIDResp
+  val DBIDResp = chi.Opcode.DBIDResp
+  val PCrdGrant = chi.Opcode.PCrdGrant
+  val ReadReceipt = chi.Opcode.ReadReceipt
+  val SnpRespFwded = chi.Opcode.SnpRespFwded
   // Completion half of a separated response on the RSP channel.
-  val RespSepData = 0x0B.U(5.W)
+  val RespSepData = chi.Opcode.RespSepData
   // E.b ordered DBID response.
-  val DBIDRespOrd = 0x0E.U(5.W)
+  val DBIDRespOrd = chi.Opcode.DBIDRespOrd
 }
 
 object DownstreamDataOpcode {
-  val SnpRespData = 0x01.U(4.W)
-  val CopyBackWrData = 0x02.U(4.W)
-  val NonCopyBackWrData = 0x03.U(4.W)
-  val CompData = 0x04.U(4.W)
-  val SnpRespDataPtl = 0x05.U(4.W)
-  val SnpRespDataFwded = 0x06.U(4.W)
-  val WriteDataCancel = 0x07.U(4.W)
+  val SnpRespData = chi.Opcode.SnpRespData
+  val CopyBackWrData = chi.Opcode.CopyBackWrData
+  val NonCopyBackWrData = chi.Opcode.NonCopyBackWrData
+  val CompData = chi.Opcode.CompData
+  val SnpRespDataPtl = chi.Opcode.SnpRespDataPtl
+  val SnpRespDataFwded = chi.Opcode.SnpRespDataFwded
+  val WriteDataCancel = chi.Opcode.WriteDataCancel
   // Data half of a separated response on the DAT channel.
-  val DataSepResp = 0x0B.U(4.W)
+  val DataSepResp = chi.Opcode.DataSepResp
 }
 
 object DownstreamSnoopOpcode {
-  val SnpShared = 0x01.U(5.W)
-  val SnpClean = 0x02.U(5.W)
-  val SnpOnce = 0x03.U(5.W)
-  val SnpNotSharedDirty = 0x04.U(5.W)
-  val SnpUniqueStash = 0x05.U(5.W)
-  val SnpMakeInvalidStash = 0x06.U(5.W)
-  val SnpUnique = 0x07.U(5.W)
-  val SnpCleanShared = 0x08.U(5.W)
-  val SnpCleanInvalid = 0x09.U(5.W)
-  val SnpMakeInvalid = 0x0a.U(5.W)
-  val SnpStashUnique = 0x0b.U(5.W)
-  val SnpStashShared = 0x0c.U(5.W)
-  val SnpQuery = 0x10.U(5.W)
-  val SnpDVMOp = 0x0D.U(5.W)
-  val SnpSharedFwd = 0x11.U(5.W)
-  val SnpCleanFwd = 0x12.U(5.W)
-  val SnpOnceFwd = 0x13.U(5.W)
-  val SnpNotSharedDirtyFwd = 0x14.U(5.W)
-  val SnpPreferUnique = 0x15.U(5.W)
-  val SnpPreferUniqueFwd = 0x16.U(5.W)
-  val SnpUniqueFwd = 0x17.U(5.W)
+  val SnpShared = chi.Opcode.SnpShared
+  val SnpClean = chi.Opcode.SnpClean
+  val SnpOnce = chi.Opcode.SnpOnce
+  val SnpNotSharedDirty = chi.Opcode.SnpNotSharedDirty
+  val SnpUniqueStash = chi.Opcode.SnpUniqueStash
+  val SnpMakeInvalidStash = chi.Opcode.SnpMakeInvalidStash
+  val SnpUnique = chi.Opcode.SnpUnique
+  val SnpCleanShared = chi.Opcode.SnpCleanShared
+  val SnpCleanInvalid = chi.Opcode.SnpCleanInvalid
+  val SnpMakeInvalid = chi.Opcode.SnpMakeInvalid
+  val SnpStashUnique = chi.Opcode.SnpStashUnique
+  val SnpStashShared = chi.Opcode.SnpStashShared
+  val SnpQuery = chi.Opcode.SnpQuery
+  val SnpDVMOp = chi.Opcode.SnpDVMOp
+  val SnpSharedFwd = chi.Opcode.SnpSharedFwd
+  val SnpCleanFwd = chi.Opcode.SnpCleanFwd
+  val SnpOnceFwd = chi.Opcode.SnpOnceFwd
+  val SnpNotSharedDirtyFwd = chi.Opcode.SnpNotSharedDirtyFwd
+  val SnpPreferUnique = chi.Opcode.SnpPreferUnique
+  val SnpPreferUniqueFwd = chi.Opcode.SnpPreferUniqueFwd
+  val SnpUniqueFwd = chi.Opcode.SnpUniqueFwd
 }
 
 class CCHIREQ(c: CompactChiParams, cache: CacheParams)
