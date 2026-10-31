@@ -1,6 +1,10 @@
+---
+rtlCommit: 47dcd9210b329bfcae01b12a4a58c735ee1bc18c
+---
+
 # Downstream controller copy manifest
 
-Status: **Final gates passed after final docs commit `4750701`: 54 suites / 337 tests, 337 passed; integration 23/23; elaboration passed. Final unit time is 60 min 5 s. No merge/push has been performed.**
+Status: **Merged into main at `47dcd92` with no conflicts. Fresh main release gates pass: 54 suites / 337 tests, integration 23/23 and elaboration. Push remains pending separate confirmation.**
 
 ## Scope and baseline
 
@@ -293,14 +297,29 @@ The corrected full unit after e93ead1 completed **53 suites / 336 tests, 335 pas
 
 Final-source preflight passed: **54 suites / 337 tests, 337 passed**, no missing/skipped/unexpected cases or source-hash changes. Independent integration passed **2 suites / 23 tests**; elaboration passed. Evidence: step4-preflight-unit.log/summary, final-preflight-integration.log/result, final-preflight-elaboration.log/result. The Step 4 commit and mandatory post-commit full unit remain before merge review; this is the final pre-commit green checkpoint.
 
-## Final acceptance checkpoint
+## Historical branch acceptance checkpoint
 
-- Commit `4750701` post-commit full unit: **54 suites / 337 tests, 337 passed, 0 failed**, **60 min 5 s**. The JUnit case set matches the 54/337 preflight; source hashes match the tested snapshot.
+- Branch checkpoint `4750701`: **54 suites / 337 tests, 337 passed, 0 failed**, approximately **60 min 5 s**. The JUnit case set matches the 54/337 preflight; source hashes match the tested snapshot.
 - Post-commit `make test-integration`: **2 suites / 23 tests passed**, exit 0. Post-commit `make verilog`: exit 0; `build/L2Cache.sv` generated.
 - Final logs/results: `final-unit.log`, `final-unit-result.json`, `final-unit-summary.json`, `final-integration.log`, `final-integration-result.json`, `final-elaboration.log`, `final-elaboration-result.json`.
 - README and Plan now record 54/337, integration 23/23 and elaboration. Historical 47/304 remains an explicitly labeled prior baseline.
-- Merge and push are intentionally pending separate confirmation.
+- Merge and push required separate confirmation at that branch checkpoint; the subsequent merge was explicitly authorized and completed as recorded below.
+
+## Main release gate after merge
+
+- Authorized merge: `git merge --no-ff downstream-copy`, main `881e3ef` plus branch `b388b18`, no conflicts. Merge commit and current RTL reference (`rtlCommit`): **`47dcd9210b329bfcae01b12a4a58c735ee1bc18c`**.
+- Every command below was freshly executed in `/Users/pure/Projects/work/AnserL2` on main, strictly in order. Branch logs were not substituted.
+
+| command | main result | wall time | log |
+| --- | --- | --- | --- |
+| `make unit` | **54 suites / 337 tests, 337 passed, 0 failed, 0 skipped** | 3513.25 s (58 min 33 s); test runtime 58 min 22 s | `main-unit.log` |
+| `make test-integration` | **2 suites / 23 tests, 23 passed, 0 failed** | 972.12 s | `main-integration.log` |
+| `make verilog` | **PASS**, `build/L2Cache.sv` generated | 7.15 s | `main-elaboration.log` |
+
+All logs, independent JUnit reports and command metadata are preserved in `/Users/pure/Projects/work/temp/downstream-copy/`. `main-release-acceptance.json` verifies counts, zero skipped/missing cases, equality with the branch case set and unchanged RTL/test/build hashes from `main-merge-source-hashes.json`. All three command exit codes are zero. README and Plan now use the merge commit, main counts and main logs; branch/history evidence remains distinct.
+
+The downstream microarchitecture docs' `rtlCommit` pointers are updated to `47dcd92` in docs-repository commit **`bc24deb`**. Legacy module paths and all document bodies are retained; the active DownstreamContract and MMIOBridge pages are marked draft because their older prose still needs separate synchronization. All 12 pre-existing file changes from other windows are preserved byte-for-byte. The full docs checker exits 1 with **15 existing findings**, down from 18, and no new finding; its before/after logs and `main-docs-metadata-verification.json` are retained separately from the three passing main RTL gates.
 
 ## Remaining work
 
-- Merge review only: no RTL/test failure remains in the final gates. Any merge to main or push requires the operator's separate confirmation.
+- Request separate authorization for a normal push of main; disclose the existing documentation-check findings above. No push or force push has been executed.

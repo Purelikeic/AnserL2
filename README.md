@@ -141,10 +141,12 @@ All test gates call Mill directly. There is no runner script, lock file or accep
 | --- | --- | --- | --- | --- |
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
-| `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 23 | ~12 min | top-level integration |
-| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | **54 / 337** | **60 min 5 s** | release gate |
+| `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 23 | 16 min 12 s | top-level integration |
+| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | **54 / 337** | **58 min 33 s** | release gate |
 
-The downstream-copy release gate passed at `4750701`: **54 suites, 337 tests, no failures**, in **60 min 5 s**. The independent integration gate passed **2 suites / 23 tests**, and `make verilog` elaboration passed. This checkpoint includes the Compact CHI upstream and the CoupledL2-derived CHI E.b downstream controllers, the authorized Slice reservation wiring, physical Link/L-Credit/sysco boundary, and two-packet MMIO receive buffering. Logs are `../temp/downstream-copy/final-unit.log`, `final-integration.log`, and `final-elaboration.log`; source hashes and failure-set evidence are in the same directory. The historical 47-suite / 304-test baseline remains recorded at `../temp/make-unit-8f741d1.log`.
+The release gates were rerun on `main` at merge commit **`47dcd92`** (`rtlCommit`): **54 suites / 337 tests, all passed**, independent integration **2 suites / 23 tests, all passed**, and `make verilog` elaboration passed. The unit log reports 58 min 22 s of test runtime; the complete `make unit` command took 58 min 33 s. Main logs are `../temp/downstream-copy/main-unit.log`, `main-integration.log` and `main-elaboration.log`. `main-release-acceptance.json` and `main-merge-source-hashes.json` in that directory bind the results to the merged source; no RTL/test/build source changed during the gates. This validates the E.b behavior covered by the tests and does not claim cycle equivalence with the reference implementation.
+
+The earlier `downstream-copy` checkpoint at `4750701` passed the same 54/337 cases in about 60 min 5 s; its `final-*.log` files remain as branch evidence. The historical 47-suite / 304-test baseline remains at `../temp/make-unit-8f741d1.log`.
 
 `unit` now includes `L2CacheSpec`, which the removed `run-units.py` used to exclude; that and the new `L2CacheIntegrationSpec` account for the change from the old 46 / 296.
 
