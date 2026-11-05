@@ -1,17 +1,3 @@
-/** *************************************************************************************
-  * Copyright (c) 2020-2021 Institute of Computing Technology, Chinese Academy of Sciences
-  * Copyright (c) 2020-2021 Peng Cheng Laboratory
-  *
-  * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
-  * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-  * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
-  * *************************************************************************************
-  *
-  * Source: CoupledL2/src/main/scala/coupledL2/tl2chi/chi/Message.scala.
-  * The diplomacy/config types are replaced by the local ChiParams boundary;
-  * CHI message fields and optional E.b fields are retained.
-  */
-
 package anserl2.chi
 
 import anserl2.{ChiParams, CacheParams}

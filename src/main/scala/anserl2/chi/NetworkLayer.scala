@@ -1,11 +1,3 @@
-/** *************************************************************************************
-  * Copyright (c) 2020-2021 Institute of Computing Technology, Chinese Academy of Sciences
-  * Copyright (c) 2020-2021 Peng Cheng Laboratory
-  * Source: CoupledL2/src/main/scala/coupledL2/tl2chi/chi/NetworkLayer.scala.
-  * The local SAM row is the standalone equivalent of CoupledL2 AddressSet.
-  * *************************************************************************************
-  */
-
 package anserl2.chi
 
 import anserl2.{Sam, SamEntry}
