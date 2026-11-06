@@ -39,7 +39,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     sameAddress(i) := info.valid && !info.bits.willFree &&
       info.bits.set === io.in.bits.set && info.bits.tag === io.in.bits.tag
     mergeCandidates(i) := sameAddress(i) && info.bits.isPrefetch &&
-      !info.bits.retryActive && !info.bits.blockRefill && !info.bits.mergeA &&
+      !info.bits.retryActive && !info.bits.blockRefill && !info.bits.prefetchMerge &&
       (io.in.bits.opcode === InternalOpcode.ReadShared) &&
       !info.bits.wCompFirst
     duplicateCandidates(i) := sameAddress(i) && info.bits.isPrefetch && io.in.bits.fromL2pft && !io.in.bits.pftResp

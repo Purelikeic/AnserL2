@@ -676,7 +676,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.aMergeTask.bits.task.tag.poke(3.U)
       dut.clock.step()
       dut.io.aMergeTask.valid.poke(false.B)
-      dut.io.msInfo(0).bits.mergeA.expect(true.B)
+      dut.io.msInfo(0).bits.prefetchMerge.expect(true.B)
       dut.io.chiRXDAT.valid.poke(true.B)
       dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
       dut.io.chiRXDAT.bits.txnID.poke(0.U)
@@ -949,7 +949,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.replResp.bits.retry.poke(false.B)
       dut.clock.step()
       dut.io.replResp.valid.poke(false.B)
-      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(false.B)
+      dut.io.msInfo(0).bits.wSnoopAckLast.expect(false.B)
 
       // The client acknowledges the reverse Snoop.
       dut.io.snpResp.valid.poke(true.B)
@@ -957,7 +957,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.snpResp.bits.resp.poke(0.U)
       dut.clock.step()
       dut.io.snpResp.valid.poke(false.B)
-      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(true.B)
+      dut.io.msInfo(0).bits.wSnoopAckLast.expect(true.B)
 
       // Capturing the victim data releases the first Victim request.
       dut.io.victimDataReady.valid.poke(true.B)
@@ -967,7 +967,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
       dut.clock.step()
       dut.io.msInfo(0).bits.sVictimReq.expect(true.B)
-      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(true.B)
+      dut.io.msInfo(0).bits.wSnoopAckLast.expect(true.B)
 
       // The replay re-enters the Directory with the owner snapshot and returns
       // the same occupied meta. It must not re-arm the victim or drop the
@@ -983,7 +983,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.replResp.valid.poke(false.B)
       dut.io.msInfo(0).bits.sVictimReq.expect(true.B)
-      dut.io.msInfo(0).bits.wRsnoopAckLast.expect(true.B)
+      dut.io.msInfo(0).bits.wSnoopAckLast.expect(true.B)
       dut.io.mshrTask.valid.expect(false.B)
     }
   }

@@ -19,7 +19,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       dut.io.mshrInfo(i).bits.willFree.poke(false.B)
       dut.io.mshrInfo(i).bits.isPrefetch.poke(false.B)
       dut.io.mshrInfo(i).bits.blockRefill.poke(false.B)
-      dut.io.mshrInfo(i).bits.mergeA.poke(false.B)
+      dut.io.mshrInfo(i).bits.prefetchMerge.poke(false.B)
       dut.io.mshrInfo(i).bits.set.poke(0.U)
       dut.io.mshrInfo(i).bits.tag.poke(0.U)
     }

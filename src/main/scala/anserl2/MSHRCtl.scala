@@ -1033,21 +1033,16 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.willFree := retireNow(i)
     io.msInfo(i).bits.aliasTask := aliasMismatchReg(i)
     io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
-    io.msInfo(i).bits.mergeA := mergeReg(i)
+    io.msInfo(i).bits.prefetchMerge := mergeReg(i)
     io.msInfo(i).bits.wCompFirst := stateReg(i).w_compfirst
     io.msInfo(i).bits.wVictimResp := stateReg(i).w_victimresp
     io.msInfo(i).bits.wReplResp := stateReg(i).w_replResp
-    io.msInfo(i).bits.wRsnoopAckLast := Mux(taskReg(i).channel === TaskChannel.Snp,
+    io.msInfo(i).bits.wSnoopAckLast := Mux(taskReg(i).channel === TaskChannel.Snp,
       stateReg(i).w_psnoopacklast, stateReg(i).w_rsnoopacklast)
     io.msInfo(i).bits.retryActive := retryPendingReg(i) || reissueArmedReg(i) || retryReissueReg(i)
     io.msInfo(i).bits.sVictimReq := stateReg(i).s_victimreq
     io.msInfo(i).bits.sCmoResp := stateReg(i).s_cmoresp
     io.msInfo(i).bits.sCmoMetaW := stateReg(i).s_cmometaw
-    io.msInfo(i).bits.wGrantFirst := stateReg(i).w_compfirst
-    io.msInfo(i).bits.sRelease := stateReg(i).s_victimreq
-    io.msInfo(i).bits.wReleaseAck := stateReg(i).w_victimresp
-    io.msInfo(i).bits.wRprobeAckLast := Mux(taskReg(i).channel === TaskChannel.Snp,
-      stateReg(i).w_psnoopacklast, stateReg(i).w_rsnoopacklast)
     io.msInfo(i).bits.replaceData := victimPendingReg(i) && victimDataReadyReg(i)
     io.msInfo(i).bits.victimToClean := taskReg(i).opcode === InternalOpcode.CleanShared
   }

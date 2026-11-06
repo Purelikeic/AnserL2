@@ -43,9 +43,9 @@ class RXSNPCore(d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Modul
     */
   val reqBlockSnpMask = VecInit(io.msInfo.map(s =>
       s.valid && s.bits.set === task.set && s.bits.tag === task.tag && (
-      s.bits.wGrantFirst || // See [2], [3] above with 's.bits.blockRefill'
-      s.bits.aliasTask && !s.bits.wRprobeAckLast // See [5] above
-    ) && (s.bits.blockRefill || s.bits.wReleaseAck) && !s.bits.willFree
+      s.bits.wCompFirst || // See [2], [3] above with 's.bits.blockRefill'
+      s.bits.aliasTask && !s.bits.wSnoopAckLast // See [5] above
+    ) && (s.bits.blockRefill || s.bits.wVictimResp) && !s.bits.willFree
   )).asUInt
   val reqBlockSnp = reqBlockSnpMask.orR
 
@@ -62,13 +62,13 @@ class RXSNPCore(d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Modul
     */
   val cmoBlockSnpMask = VecInit(io.msInfo.map(s =>
     s.valid && s.bits.dirHit && (s.bits.meta.state =/= CacheState.I) &&
-    !s.bits.sCmoResp && (!s.bits.sRelease || !s.bits.wRprobeAckLast || !s.bits.sCmoMetaW) &&
+    !s.bits.sCmoResp && (!s.bits.sVictimReq || !s.bits.wSnoopAckLast || !s.bits.sCmoMetaW) &&
     !s.bits.willFree
   )).asUInt
   val cmoBlockSnp = cmoBlockSnpMask.orR
   val replaceBlockSnpMask = VecInit(io.msInfo.map(s =>
     s.valid && s.bits.set === task.set && s.bits.metaTag === task.tag && !s.bits.dirHit && (s.bits.meta.state =/= CacheState.I) &&
-    s.bits.sCmoResp && s.bits.wReplResp && (!s.bits.wRprobeAckLast || s.bits.wReleaseAck || !RegNext(s.bits.wReplResp)) &&
+    s.bits.sCmoResp && s.bits.wReplResp && (!s.bits.wSnoopAckLast || s.bits.wVictimResp || !RegNext(s.bits.wReplResp)) &&
     !s.bits.willFree
   )).asUInt
   val replaceBlockSnp = replaceBlockSnpMask.orR
@@ -78,7 +78,7 @@ class RXSNPCore(d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Modul
   val replaceNestSnpMask = VecInit(io.msInfo.map(s =>
       s.valid && s.bits.set === task.set && s.bits.metaTag === task.tag &&
       (!s.bits.dirHit || !s.bits.sCmoResp) && s.bits.meta.state =/= CacheState.I &&
-      RegNext(s.bits.wReplResp) && s.bits.wRprobeAckLast && !s.bits.wReleaseAck
+      RegNext(s.bits.wReplResp) && s.bits.wSnoopAckLast && !s.bits.wVictimResp
     )).asUInt
   val releaseToInvalNestSnpMask = replaceNestSnpMask & VecInit(io.msInfo.map(s =>
       !s.bits.victimToClean
@@ -197,7 +197,7 @@ class RXSNP(val d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Modul
     .fold(false.B)(_ || _)
   val cmoVictimBlocked = io.msInfo.map(s =>
     s.valid && s.bits.dirHit && s.bits.meta.state =/= CacheState.I && !s.bits.sCmoResp &&
-      (!s.bits.sRelease || !s.bits.wRprobeAckLast || !s.bits.sCmoMetaW)).fold(false.B)(_ || _)
+      (!s.bits.sVictimReq || !s.bits.wSnoopAckLast || !s.bits.sCmoMetaW)).fold(false.B)(_ || _)
   core.io.extraBlock := wbfBlock || cmoVictimBlocked
 
   // WBB conflicts block delivery; they do not release the nested MSHR reservation.
