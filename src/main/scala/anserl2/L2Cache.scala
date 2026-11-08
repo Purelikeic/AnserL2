@@ -34,6 +34,7 @@ class L2Cache(
     val req = Flipped(Decoupled(new CCHIREQ(c, p)))
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
+    val l1Prefetch = Flipped(Valid(new prefetch.L1PrefetchReq))
     val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
 
     val upRsp = Decoupled(new CCHITXRSPFlit(c))
@@ -133,17 +134,22 @@ class L2Cache(
   }
 
   val pftOut = Wire(Decoupled(new PrefetchReq(p)))
-  val pftArb = Module(new StableArbiter(new PrefetchReq(p), 2))
+  val l1Receiver = Module(new prefetch.PrefetchReceiver(p))
+  l1Receiver.io.enable := true.B
+  l1Receiver.io.in.valid := io.l1Prefetch.valid
+  l1Receiver.io.in.bits := io.l1Prefetch.bits
+  val pftArb = Module(new StableArbiter(new PrefetchReq(p), 3))
   pftArb.io.in(0) <> io.prefetchTask
-  pftArb.io.in(1).valid := pbopReq.valid
-  pftArb.io.in(1).bits.address := pbopReq.bits.address
-  pftArb.io.in(1).bits.unique := pbopReq.bits.needT
-  pftArb.io.in(1).bits.source := pbopReq.bits.prefetchSource
-  pftArb.io.in(1).bits.traceTag := pbopReq.bits.traceTag
-  pbopReq.ready := pftArb.io.in(1).ready
+  pftArb.io.in(1) <> l1Receiver.io.out
+  pftArb.io.in(2).valid := pbopReq.valid
+  pftArb.io.in(2).bits.address := pbopReq.bits.address
+  pftArb.io.in(2).bits.unique := pbopReq.bits.needT
+  pftArb.io.in(2).bits.source := pbopReq.bits.prefetchSource
+  pftArb.io.in(2).bits.traceTag := pbopReq.bits.traceTag
+  pbopReq.ready := pftArb.io.in(2).ready
   pftOut.valid := pftArb.io.out.valid
   pftOut.bits := pftArb.io.out.bits
-  val pftFromBOP = pftOut.valid && pftArb.io.chosen === 1.U
+  val pftFromBOP = pftOut.valid && pftArb.io.chosen === 2.U
   val pftSet = CacheAddress.set(pftOut.bits.address, p)
   val pftTag = CacheAddress.tag(pftOut.bits.address, p)
   val pftConflicts = Wire(Vec(sliceCount, Bool()))

@@ -7,7 +7,8 @@ object PrefetchSource {
   val None = 0
   val VBOP = 1
   val PBOP = 2
-  val External = 3
+  val L1D = 3
+  val External = L1D
 }
 
 /** MainPipe training snapshot with Compact CHI demand classification.
