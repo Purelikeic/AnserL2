@@ -1,6 +1,7 @@
 package anserl2.prefetch
 
 import anserl2.CacheParams
+import anserl2.debug.ChiselDB
 import chisel3._
 import chisel3.util._
 
@@ -27,6 +28,8 @@ class PBestOffsetPrefetch(
     val busy = Output(Bool())
   })
   val recent = Module(new RecentRequestTable(p.addrBits, params))
+  private val trainDb = ChiselDB.createTable("L2PBOPTrain", new BOPTrainDbEntry(p))
+  private val issueDb = ChiselDB.createTable("L2PBOPIssue", new BOPIssueDbEntry(p))
   val delay = Module(new DelayQueue(p.addrBits, params))
   val score = Module(new OffsetScoreTable(p.addrBits, params))
   recent.io.lookup <> score.io.test
@@ -69,6 +72,20 @@ class PBestOffsetPrefetch(
   io.resp.ready := true.B
   assert(!io.resp.valid || io.resp.bits.prefetchSource === PrefetchSource.PBOP.U,
     "PBOP feedback routed to the wrong generator")
+  val trainDbBits = Wire(new BOPTrainDbEntry(p))
+  trainDbBits.address := address
+  trainDbBits.offset := score.io.prefetchOffset
+  trainDbBits.hit := io.train.bits.hit
+  trainDbBits.prefetched := io.train.bits.prefetched
+  trainDbBits.phaseEnd := score.io.phaseEnd
+  trainDbBits.phaseScore := score.io.phaseScore
+  trainDb.log(trainDbBits, io.train.fire && eligible, "PBestOffsetPrefetch.train", clock, reset)
+  val issueDbBits = Wire(new BOPIssueDbEntry(p))
+  issueDbBits.address := io.req.bits.address
+  issueDbBits.source := io.req.bits.prefetchSource
+  issueDbBits.needT := io.req.bits.needT
+  issueDbBits.traceTag := io.req.bits.traceTag
+  issueDb.log(issueDbBits, io.req.fire, "PBestOffsetPrefetch.issue", clock, reset)
   io.offset := score.io.prefetchOffset
   io.disabled := score.io.prefetchDisable
   io.phaseEnd := score.io.phaseEnd

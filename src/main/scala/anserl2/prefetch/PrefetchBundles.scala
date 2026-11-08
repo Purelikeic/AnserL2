@@ -56,3 +56,20 @@ class TranslationResponse(p: CacheParams) extends Bundle {
   val fault = Bool()
   val uncacheable = Bool()
 }
+
+/** ChiselDB records for the local PBOP teacher path only. */
+class BOPTrainDbEntry(p: CacheParams) extends Bundle {
+  val address = UInt(p.addrBits.W)
+  val offset = SInt(12.W)
+  val hit = Bool()
+  val prefetched = Bool()
+  val phaseEnd = Bool()
+  val phaseScore = UInt(8.W)
+}
+
+class BOPIssueDbEntry(p: CacheParams) extends Bundle {
+  val address = UInt(p.addrBits.W)
+  val source = UInt(2.W)
+  val needT = Bool()
+  val traceTag = Bool()
+}
