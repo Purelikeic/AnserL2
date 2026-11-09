@@ -18,7 +18,7 @@ export CHISEL_FIRTOOL_PATH
 endif
 endif
 
-.PHONY: compile unit unit-fast unit-focused test-integration test clean verilog lint init
+.PHONY: compile unit unit-fast unit-focused test-integration test clean verilog verilog-chiseldb lint init
 
 clean:
 	@echo "Cleaning AnserL2 build outputs"
@@ -78,6 +78,9 @@ test:
 
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)
+
+verilog-chiseldb:
+	$(MILL) anserL2.runMain anserl2.Elaborate --chiseldb --target-dir $(BUILD_DIR)/chiseldb
 
 # Simulation only: retain the views used by the terminal storage checkers.
 .PHONY: verilog-debug

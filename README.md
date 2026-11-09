@@ -24,6 +24,7 @@ The repository is at an initial RTL development complete milestone. The current 
 - downstream DAT DataCheck/Poison generation and checking;
 - DRRIP replacement with internal retry-way exclusion;
 - PBOP physical prefetch training and terminal feedback;
+- Optional ChiselDB PBOP observability (`make verilog-chiseldb`); the generated DPI/SQLite writer records train/issue/feedback rows without entering control logic;
 - critical-beat early restart with partial/full replay and shared response DBID lifetime;
 - ChiselTest unit, slice and top-level regressions;
 - the `l2-test` Compact CHI Verilator frontend as a submodule (not wired into any Makefile gate; see [Native tester](#native-tester)).
@@ -37,6 +38,7 @@ The following capabilities remain outside the current implementation scope:
 - Tag ECC and full data ECC acceptance;
 - non-zero `Order` on cacheable requests (MMIO accepts 0/1/2), and Link Layer ordering;
 - VBOP and the virtual-address/TLB prefetch path;
+- ChiselDB runtime performance collection requires a simulator linked with the generated DPI writer and a workload; no performance number is claimed by elaboration alone;
 - complete formal protocol signoff or global architectural acceptance;
 - performance qualification against another L2 implementation.
 

@@ -73,6 +73,7 @@ object ChiselDB {
        |void anserl2_chisel_db_init(bool enable) {
        |  anserl2_dump = enable;
        |  if (!enable) return;
+       |  if (anserl2_db != nullptr) return;
        |  if (sqlite3_open(\":memory:\", &anserl2_db) != SQLITE_OK) std::abort();
        |$initCalls
        |}
@@ -162,6 +163,8 @@ private class TableWriter[T <: Record](
        |  input longint stamp,
        |  input string site
        |);
+       |import \"DPI-C\" function void anserl2_chisel_db_init(input bit enable);
+       |import \"DPI-C\" function void anserl2_chisel_db_save(input string filename);
        |module %sWriter(
        |  input clock,
        |  input reset,
@@ -170,6 +173,14 @@ private class TableWriter[T <: Record](
        |  input [63:0] stamp
        |);
        |  parameter string site = \"%s\";
+       |  string db_path;
+       |  initial begin
+       |    if ($$value$$plusargs(\"CHISELDB_OUT=%%s\", db_path)) anserl2_chisel_db_init(1'b1);
+       |    else if ($$test$$plusargs(\"CHISELDB\")) anserl2_chisel_db_init(1'b1);
+       |  end
+       |  final begin
+       |    if ($$value$$plusargs(\"CHISELDB_OUT=%%s\", db_path)) anserl2_chisel_db_save(db_path);
+       |  end
        |  always @(posedge clock) begin
        |    if (enable && !reset) %s_write(%s, stamp, site);
        |  end

@@ -25,5 +25,8 @@ object Elaborate extends App {
       // (including Enum annotations) when using a newer native firtool.
       "--disable-annotation-unknown")
   )
-  ChiselDB.writeFiles(defaultTargetDir)
+  private val targetDir = stageArgs.sliding(2).collectFirst {
+    case Array("--target-dir", value) => value
+  }.getOrElse(defaultTargetDir)
+  ChiselDB.writeFiles(targetDir)
 }

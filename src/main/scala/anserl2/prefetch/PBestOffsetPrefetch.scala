@@ -84,7 +84,7 @@ class PBestOffsetPrefetch(
   val issueDbBits = Wire(new BOPIssueDbEntry(p))
   issueDbBits.address := io.req.bits.address
   issueDbBits.source := io.req.bits.prefetchSource
-  issueDbBits.unique := io.req.bits.unique
+  issueDbBits.uniqueReq := io.req.bits.unique
   issueDbBits.traceTag := io.req.bits.traceTag
   issueDb.log(issueDbBits, io.req.fire, "PBestOffsetPrefetch.issue", clock, reset)
   val feedbackDbBits = Wire(new BOPFeedbackDbEntry(p))

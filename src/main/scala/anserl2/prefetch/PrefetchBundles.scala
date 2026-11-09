@@ -70,7 +70,7 @@ class BOPTrainDbEntry(p: CacheParams) extends Bundle {
 class BOPIssueDbEntry(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)
   val source = UInt(2.W)
-  val unique = Bool()
+  val uniqueReq = Bool()
   val traceTag = Bool()
 }
 
