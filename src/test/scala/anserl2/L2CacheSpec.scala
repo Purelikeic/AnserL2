@@ -129,7 +129,7 @@ class L2CacheSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         if (dut.io.prefetchTraining.valid.peek().litToBoolean) {
           dut.io.prefetchTraining.bits.address.expect(demandAddress.U)
           dut.io.prefetchTraining.bits.source.expect(2.U)
-          dut.io.prefetchTraining.bits.needT.expect(false.B)
+          dut.io.prefetchTraining.bits.unique.expect(false.B)
           trainCount += 1
         }
         dut.io.downDat.valid.poke(refill.nonEmpty.B)

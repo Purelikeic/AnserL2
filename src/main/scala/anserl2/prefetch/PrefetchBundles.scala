@@ -16,7 +16,7 @@ object PrefetchSource {
 class PrefetchTrain(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)
   val vaddr = UInt(ProtocolWidths.vaddr.W)
-  val needT = Bool()
+  val unique = Bool()
   val source = UInt(ProtocolWidths.nodeId.W)
   val hit = Bool()
   val prefetched = Bool()
@@ -29,7 +29,7 @@ class PrefetchTrain(p: CacheParams) extends Bundle {
 class PrefetchRequest(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)
   val vaddr = UInt(ProtocolWidths.vaddr.W)
-  val needT = Bool()
+  val unique = Bool()
   val source = UInt(ProtocolWidths.nodeId.W)
   val prefetchSource = UInt(2.W)
   val traceTag = Bool()
@@ -70,6 +70,13 @@ class BOPTrainDbEntry(p: CacheParams) extends Bundle {
 class BOPIssueDbEntry(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)
   val source = UInt(2.W)
-  val needT = Bool()
+  val unique = Bool()
+  val traceTag = Bool()
+}
+
+class BOPFeedbackDbEntry(p: CacheParams) extends Bundle {
+  val address = UInt(p.addrBits.W)
+  val source = UInt(2.W)
+  val denied = Bool()
   val traceTag = Bool()
 }

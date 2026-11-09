@@ -30,6 +30,7 @@ class PBestOffsetPrefetch(
   val recent = Module(new RecentRequestTable(p.addrBits, params))
   private val trainDb = ChiselDB.createTable("L2PBOPTrain", new BOPTrainDbEntry(p))
   private val issueDb = ChiselDB.createTable("L2PBOPIssue", new BOPIssueDbEntry(p))
+  private val feedbackDb = ChiselDB.createTable("L2PBOPFeedback", new BOPFeedbackDbEntry(p))
   val delay = Module(new DelayQueue(p.addrBits, params))
   val score = Module(new OffsetScoreTable(p.addrBits, params))
   recent.io.lookup <> score.io.test
@@ -57,7 +58,7 @@ class PBestOffsetPrefetch(
     stageValid := issue
     stage.address := predicted
     stage.vaddr := 0.U // Physical mode has no virtual translation claim.
-    stage.needT := io.train.bits.needT
+    stage.unique := io.train.bits.unique
     stage.source := io.train.bits.source
     stage.prefetchSource := PrefetchSource.PBOP.U
     stage.traceTag := io.train.bits.traceTag
@@ -83,9 +84,15 @@ class PBestOffsetPrefetch(
   val issueDbBits = Wire(new BOPIssueDbEntry(p))
   issueDbBits.address := io.req.bits.address
   issueDbBits.source := io.req.bits.prefetchSource
-  issueDbBits.needT := io.req.bits.needT
+  issueDbBits.unique := io.req.bits.unique
   issueDbBits.traceTag := io.req.bits.traceTag
   issueDb.log(issueDbBits, io.req.fire, "PBestOffsetPrefetch.issue", clock, reset)
+  val feedbackDbBits = Wire(new BOPFeedbackDbEntry(p))
+  feedbackDbBits.address := io.resp.bits.address
+  feedbackDbBits.source := io.resp.bits.prefetchSource
+  feedbackDbBits.denied := io.resp.bits.denied
+  feedbackDbBits.traceTag := io.resp.bits.traceTag
+  feedbackDb.log(feedbackDbBits, io.resp.fire, "PBestOffsetPrefetch.feedback", clock, reset)
   io.offset := score.io.prefetchOffset
   io.disabled := score.io.prefetchDisable
   io.phaseEnd := score.io.phaseEnd

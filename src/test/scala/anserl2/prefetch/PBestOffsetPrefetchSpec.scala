@@ -9,11 +9,11 @@ import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable
 
 class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  private case class Sample(address: BigInt, source: Int, needT: Boolean,
+  private case class Sample(address: BigInt, source: Int, unique: Boolean,
     demand: Boolean, hit: Boolean, prefetched: Boolean, tag: Boolean) {
     def eligible: Boolean = demand && (!hit || prefetched)
   }
-  private case class Expected(address: BigInt, source: Int, needT: Boolean, tag: Boolean)
+  private case class Expected(address: BigInt, source: Int, unique: Boolean, tag: Boolean)
 
   for (direction <- Seq(-1, 1)) {
   it should s"match independent physical teacher decisions and retained request metadata ($direction)" in {
@@ -48,7 +48,7 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
         sample.foreach { value =>
           dut.io.train.bits.address.poke(value.address.U)
           dut.io.train.bits.vaddr.poke((value.address + 0x400000).U)
-          dut.io.train.bits.needT.poke(value.needT.B)
+          dut.io.train.bits.unique.poke(value.unique.B)
           dut.io.train.bits.source.poke(value.source.U)
           dut.io.train.bits.demand.poke(value.demand.B)
           dut.io.train.bits.hit.poke(value.hit.B)
@@ -73,7 +73,7 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
         expected.headOption.foreach { value =>
           dut.io.req.bits.address.expect(value.address.U)
           dut.io.req.bits.source.expect(value.source.U)
-          dut.io.req.bits.needT.expect(value.needT.B)
+          dut.io.req.bits.unique.expect(value.unique.B)
           dut.io.req.bits.traceTag.expect(value.tag.B)
           dut.io.req.bits.prefetchSource.expect(PrefetchSource.PBOP.U)
           dut.io.req.bits.vaddr.expect(0.U)
@@ -90,7 +90,7 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
             val samePage = (value.address >> 12) == (predicted >> 12)
             if (enable && degree != 0 && !reference.disabled) {
               if (samePage) {
-                expected.enqueue(Expected(predicted, value.source, value.needT, value.tag))
+                expected.enqueue(Expected(predicted, value.source, value.unique, value.tag))
                 generated += 1
               } else crossPageSuppressed += 1
             }

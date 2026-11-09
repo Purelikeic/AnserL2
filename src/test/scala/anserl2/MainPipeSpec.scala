@@ -59,7 +59,7 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.dirResp_s3.valid.poke(false.B)
       dut.io.prefetchTrain.valid.expect(true.B)
       dut.io.prefetchTrain.bits.address.expect(((BigInt(9) << 10) | (1 << 8) | (2 << 6)).U)
-      dut.io.prefetchTrain.bits.needT.expect(true.B)
+      dut.io.prefetchTrain.bits.unique.expect(true.B)
       dut.io.prefetchTrain.bits.source.expect(7.U)
       dut.io.prefetchTrain.bits.traceTag.expect(true.B)
       dut.clock.step()

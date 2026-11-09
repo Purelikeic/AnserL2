@@ -124,7 +124,7 @@ class MainPipe(p: CacheParams) extends Module {
   trainQueue.io.enq.valid := trainDemand && (!dir.hit || dir.meta.prefetch || task.prefetchMergedDemand)
   trainQueue.io.enq.bits.address := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(6.W))
   trainQueue.io.enq.bits.vaddr := task.vaddr
-  trainQueue.io.enq.bits.needT := task.opcode === InternalOpcode.ReadUnique
+  trainQueue.io.enq.bits.unique := task.opcode === InternalOpcode.ReadUnique
   trainQueue.io.enq.bits.source := task.srcID
   trainQueue.io.enq.bits.hit := dir.hit || task.prefetchMergedDemand
   trainQueue.io.enq.bits.prefetched := dir.meta.prefetch || task.prefetchMergedDemand

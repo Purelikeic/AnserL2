@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 class PrefetchReceiverSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "adapt a physical L1D prefetch address into an L2 PrefetchReq" in {
     // CoupledL2 PrefetchReceiver contract: physical address, source preserved,
-    // no virtual translation and no exclusive/needT request.
+    // no virtual translation and no exclusive/unique request.
     test(new PrefetchReceiver(CacheParams())) { dut =>
       dut.io.enable.poke(true.B)
       dut.io.out.ready.poke(false.B)

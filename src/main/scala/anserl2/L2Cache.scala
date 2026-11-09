@@ -143,7 +143,7 @@ class L2Cache(
   pftArb.io.in(1) <> l1Receiver.io.out
   pftArb.io.in(2).valid := pbopReq.valid
   pftArb.io.in(2).bits.address := pbopReq.bits.address
-  pftArb.io.in(2).bits.unique := pbopReq.bits.needT
+  pftArb.io.in(2).bits.unique := pbopReq.bits.unique
   pftArb.io.in(2).bits.source := pbopReq.bits.prefetchSource
   pftArb.io.in(2).bits.traceTag := pbopReq.bits.traceTag
   pbopReq.ready := pftArb.io.in(2).ready
