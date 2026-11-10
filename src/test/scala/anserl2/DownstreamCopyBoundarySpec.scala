@@ -41,6 +41,8 @@ class DownstreamCopyTopHarness extends Module {
   cache.io.evt.bits := 0.U.asTypeOf(cache.io.evt.bits)
   cache.io.prefetchTask.valid := false.B
   cache.io.prefetchTask.bits := 0.U.asTypeOf(new PrefetchReq(p))
+  cache.io.l1Prefetch.valid := false.B
+  cache.io.l1Prefetch.bits := 0.U.asTypeOf(cache.io.l1Prefetch.bits)
   cache.io.upRsp.ready := true.B
   cache.io.upSnp.ready := true.B
   cache.io.upRspIn.valid := false.B
