@@ -11,7 +11,6 @@ import scala.collection.mutable
 object FileRegisters {
   private val files = mutable.LinkedHashMap.empty[String, () => String]
   def add(filename: String, contents: => String): Unit = files.update(filename, () => contents)
-  def contains(filename: String): Boolean = files.contains(filename)
   def write(fileDir: String = "./build", filePrefix: String = ""): Unit = {
     Files.createDirectories(Paths.get(fileDir))
     files.foreach { case (filename, contents) =>

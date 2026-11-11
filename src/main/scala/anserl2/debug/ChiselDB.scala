@@ -73,18 +73,9 @@ object ChiselDB {
     }
   }
 
-  def getTable(name: String): Option[Table[_ <: Record]] = tables.get(name)
-
-  def getTable[T <: Record](name: String, hw: T): Option[Table[T]] = tables.get(name).map { old =>
-    require(old.schema == columns(hw), s"incompatible ChiselDB table schema: $name")
-    old.asInstanceOf[Table[T]]
-  }
-
-  def getCHeader: String = header
-  def getCpp: String = cpp
   def addToFileRegisters: Unit = {
-    FileRegisters.add("chisel_db.h", getCHeader)
-    FileRegisters.add("chisel_db.cpp", getCpp)
+    FileRegisters.add("chisel_db.h", header)
+    FileRegisters.add("chisel_db.cpp", cpp)
   }
 
   def writeFiles(targetDir: String): Unit = {

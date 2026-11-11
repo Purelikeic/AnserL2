@@ -128,13 +128,8 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val prefetchMergedDemand = Bool()
   val writeBackFull = Bool()
 
-  def toTXREQ: Bool = txTarget(TxTarget.ChiReq)
   def toTXRSP: Bool = txTarget(TxTarget.ChiRsp)
   def toTXDAT: Bool = txTarget(TxTarget.ChiDat)
-  def fromSnoop: Bool = channel === TaskChannel.Snp && !mshrTask
-
-  def isMshr: Bool = mshrTask
-  def hasTarget(bit: Int): Bool = txTarget(bit)
 }
 
 class TaskWithData(p: CacheParams) extends Bundle {

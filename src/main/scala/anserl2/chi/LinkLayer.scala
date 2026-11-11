@@ -92,7 +92,6 @@ object LinkState {
     ls.state := s
     ls
   }
-  def onReset = LinkState(LinkStates.STOP)
 }
 
 class LCredit2Decoupled[T <: Bundle](

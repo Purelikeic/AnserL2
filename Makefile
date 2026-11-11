@@ -1,12 +1,7 @@
 MILL ?= mill
 PYTHON ?= python3
 BUILD_DIR ?= $(CURDIR)/build
-SEEDS ?= 42 7 12345 17 9999
-STRESS_CYCLES ?= 20000
-STRESS_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/stress.ini
 TLTEST_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/cchitest.ini
-DEFAULT_TEST_SEEDS ?= $(SEEDS)
-RANDOM_ACTIONS_INI ?= $(CURDIR)/l2-test/main/CompactCHI/config/random-actions.ini
 export TLTEST_INI
 
 # Chisel's cached default firtool is x86_64 on Apple Silicon. Preserve explicit

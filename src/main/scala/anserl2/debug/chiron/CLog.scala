@@ -365,14 +365,6 @@ object CLogB {
     logFlit("TXDAT", id, CLog.ChannelTXDAT, vTime, clock, reset, nodeId, flit, flitv, time, timev)
   }
 
-  def logFlitTXSNP(id: String, vTime: Boolean, clock: Clock, reset: Reset, nodeId: UInt, flit: UInt, flitv: Bool, time: UInt = 0.U, timev: Bool = false.B): Unit = {
-    logFlit("TXSNP", id, CLog.ChannelTXSNP, vTime, clock, reset, nodeId, flit, flitv, time, timev)
-  }
-
-  def logFlitRXREQ(id: String, vTime: Boolean, clock: Clock, reset: Reset, nodeId: UInt, flit: UInt, flitv: Bool, time: UInt = 0.U, timev: Bool = false.B): Unit = {
-    logFlit("RXREQ", id, CLog.ChannelRXREQ, vTime, clock, reset, nodeId, flit, flitv, time, timev)
-  }
-
   def logFlitRXRSP(id: String, vTime: Boolean, clock: Clock, reset: Reset, nodeId: UInt, flit: UInt, flitv: Bool, time: UInt = 0.U, timev: Bool = false.B): Unit = {
     logFlit("RXRSP", id, CLog.ChannelRXRSP, vTime, clock, reset, nodeId, flit, flitv, time, timev)
   }
@@ -412,72 +404,5 @@ object CLogB {
     logFlitTXDAT(id, vTime, clock, reset, rnId, txdatflit, txdatflitv, time, timev)
   }
 
-  def logFlitsRNOfHNF(id          : String,
-                      vTime     : Boolean,
-                      clock       : Clock,
-                      reset       : Reset,
-                      hnId        : UInt,
-                      rxreqflit   : UInt,
-                      rxreqflitv  : Bool,
-                      txrspflit   : UInt,
-                      txrspflitv  : Bool,
-                      txdatflit   : UInt,
-                      txdatflitv  : Bool,
-                      txsnpflit   : UInt,
-                      txsnpflitv  : Bool,
-                      rxrspflit   : UInt,
-                      rxrspflitv  : Bool,
-                      rxdatflit   : UInt,
-                      rxdatflitv  : Bool,
-                      time        : UInt = 0.U,
-                      timev       : Bool = false.B): Unit = {
-    logFlitRXREQ(id, vTime, clock, reset, hnId, rxreqflit, rxreqflitv, time, timev)
-    logFlitTXRSP(id, vTime, clock, reset, hnId, txrspflit, txrspflitv, time, timev)
-    logFlitTXDAT(id, vTime, clock, reset, hnId, txdatflit, txdatflitv, time, timev)
-    logFlitTXSNP(id, vTime, clock, reset, hnId, txsnpflit, txsnpflitv, time, timev)
-    logFlitRXRSP(id, vTime, clock, reset, hnId, rxrspflit, rxrspflitv, time, timev)
-    logFlitRXDAT(id, vTime, clock, reset, hnId, rxdatflit, rxdatflitv, time, timev)
-  }
 
-  def logFlitsSNOfSNF(id          : String,
-                      vTime     : Boolean,
-                      clock       : Clock,
-                      reset       : Reset,
-                      snId        : UInt,
-                      rxreqflit   : UInt,
-                      rxreqflitv  : Bool,
-                      txrspflit   : UInt,
-                      txrspflitv  : Bool,
-                      txdatflit   : UInt,
-                      txdatflitv  : Bool,
-                      rxdatflit   : UInt,
-                      rxdatflitv  : Bool,
-                      time        : UInt = 0.U,
-                      timev       : Bool = false.B): Unit = {
-    logFlitRXREQ(id, vTime, clock, reset, snId, rxreqflit, rxreqflitv, time, timev)
-    logFlitTXRSP(id, vTime, clock, reset, snId, txrspflit, txrspflitv, time, timev)
-    logFlitTXDAT(id, vTime, clock, reset, snId, txdatflit, txdatflitv, time, timev)
-    logFlitRXDAT(id, vTime, clock, reset, snId, rxdatflit, rxdatflitv, time, timev)
-  }
-
-  def logFlitsSNOfHNF(id          : String,
-                      vTime     : Boolean,
-                      clock       : Clock,
-                      reset       : Reset,
-                      hnId        : UInt,
-                      txreqflit   : UInt,
-                      txreqflitv  : Bool,
-                      rxrspflit   : UInt,
-                      rxrspflitv  : Bool,
-                      rxdatflit   : UInt,
-                      rxdatflitv  : Bool,
-                      txdatflit   : UInt,
-                      txdatflitv  : Bool,
-                      time        : UInt = 0.U,
-                      timev       : Bool = false.B): Unit = {
-    logFlitTXREQ(id, vTime, clock, reset, hnId, txreqflit, txreqflitv, time, timev)
-    logFlitRXRSP(id, vTime, clock, reset, hnId, rxrspflit, rxrspflitv, time, timev)
-    logFlitRXDAT(id, vTime, clock, reset, hnId, rxdatflit, rxdatflitv, time, timev)
-    logFlitTXDAT(id, vTime, clock, reset, hnId, txdatflit, txdatflitv, time, timev)
-  }
 }

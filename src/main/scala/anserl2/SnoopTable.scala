@@ -51,7 +51,6 @@ object DownstreamSnoopTable {
       }
     result
   }
-  def respEncoding(state: CacheState.Type): UInt = baseState(state)
 
   def dataReturned(op: UInt, hit: Bool, state: CacheState.Type, retToSrc: Bool,
     nested: Bool = false.B): Bool = {

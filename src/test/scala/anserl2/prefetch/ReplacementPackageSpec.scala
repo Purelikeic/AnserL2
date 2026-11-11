@@ -87,6 +87,23 @@ class ReplacementPackageSpec extends AnyFlatSpec with ChiselScalatestTester {
           dut.io.next(i).expect((if (i == 2) { if (bimodal) br else sr } else peers(i)).U)
         }
       }
+      // Independent vectors retained from the narrower replacement smoke:
+      // alternate touched ways and saturated peers exercise two-bit wraparound.
+      val alternate = Seq(
+        (3, false, false, 1, false, Seq(0, 1, 2, 0)),
+        (3, false, false, 3, false, Seq(0, 1, 2, 1)),
+        (1, true, false, 4, false, Seq(0, 2, 2, 3)),
+        (1, true, false, 4, true, Seq(0, 3, 2, 3)),
+        (1, true, false, 12, true, Seq(0, 0, 2, 3)),
+        (1, true, false, 2, true, Seq(0, 1, 2, 3)),
+        (1, false, false, 1, true, Seq(2, 0, 0, 1)),
+        (1, false, true, 1, true, Seq(0, 0, 2, 3)))
+      for ((way, hit, invalid, req, bimodal, expected) <- alternate) {
+        Seq(0, 1, 2, 3).zipWithIndex.foreach { case (x, i) => dut.io.state(i).poke(x.U) }
+        dut.io.way.poke(way.U); dut.io.hit.poke(hit.B); dut.io.invalid.poke(invalid.B)
+        dut.io.request.poke(req.U); dut.io.brrip.poke(bimodal.B)
+        expected.zipWithIndex.foreach { case (x, i) => dut.io.next(i).expect(x.U) }
+      }
     }
   }
 
