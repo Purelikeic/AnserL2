@@ -186,7 +186,18 @@ mill anserL2.test.testOnly anserl2.prefetch.PBestOffsetPrefetchSpec
 
 ### Native tester
 
-The `l2-test` submodule still contains the C++20 Verilator Compact CHI host, but this repository's Makefile targets for it (`compactchi-test`, `tester-foundation`, the finite DUT profiles, `verification-test`, `pbop-stream-test`) and the `src/test/*.py` runners were removed. No gate runs it. Its own build is documented in [l2-test/main/CompactCHI/README.md](l2-test/main/CompactCHI/README.md).
+The C++20 `l2-test` host drives `NativeTestTop` through its real E.b link. Native port/prefetch/resource observations come from `events.sqlite`; independent stimulus, online architectural/resource checks, terminal storage snapshots, offline models and exact VCD alignment remain required. CHIron adds an independent physical-flit audit and requires zero inflight transactions; it does not replace the data/coherence scoreboards.
+
+```sh
+make test-chiseldb                 # small real RTL → DPI → SQLite integration
+make native-test                  # elaborate, Verilator, finite regression and CHIron
+# Reuse a current VCD binary without rebuilding (output must be new):
+python3 -B src/test/test-native.py --output build/native-another-run
+```
+
+CHIron headers are read from the independent `../CHIron` checkout (override `CHIRON_ROOT` in `l2-test`); its sources are not modified. The default native set uses seed 42: read/upgrade with Retry and separated upper-beat-first responses, dirty Snoop/DCT, dirty/clean victim branches, CMO/WriteBack/MMIO actions, a 1300-demand PBOP learning stream, and ordered-MMIO random action segments. This is bounded coverage, not Core/DiffTest, full errors or arbitrary same-line overlap acceptance. All results, SQL databases, VCDs and negative-test evidence stay under ignored `build/`.
+
+Scala defines the hardware and observation sites; C++ owns cycle driving and online scoreboards; Python runs independent offline checks on SQLite and waveforms. These layers do not derive expected data from DUT output.
 
 ## Generated outputs and cleanup
 

@@ -67,14 +67,31 @@ test-integration:
 test:
 	$(MILL) anserL2.test
 
-# Direct C++ Compact CHI integration test (disabled: native target removed).
-# compactchi-test: verilog-debug
-# 	$(MAKE) -C l2-test compactchi-test THREADS_BUILD=4 \
-# 		DUT_SV=$(BUILD_DIR)/L2Cache.sv \
-# 		COMPACTCHI_OBJ_DIR=$(BUILD_DIR)/compactchi-obj \
-# 		COMPACTCHI_SEEDS=$(DEFAULT_TEST_SEEDS) \
-# 		COMPACTCHI_CONFIG=$(CURDIR)/l2-test/main/CompactCHI/config/cchitest.ini \
-# 		COMPACTCHI_OUTPUT_DIR=$(BUILD_DIR)/compactchi-run
+# Actual RTL/DPI integration and a coverage-based native acceptance set.
+# Scala owns elaboration, C++ owns cycle driving/online scoreboards, and Python
+# replays SQLite observations against independent models and real VCD pins.
+.PHONY: test-chiseldb native-rtl native-build native-test
+NATIVE_THREADS ?= 4
+NATIVE_OBJ_DIR ?= $(BUILD_DIR)/native-vcd-obj
+NATIVE_OUTPUT ?= $(BUILD_DIR)/native-regression
+NATIVE_PROFILES ?= deterministic-read lower-snoop victim node-actions pbop-stream ordered-mmio
+
+test-chiseldb:
+	$(PYTHON) -B src/test/test-chiseldb.py
+
+native-rtl:
+	@rm -rf $(BUILD_DIR)/native-rtl
+	$(MILL) anserL2.test.runMain anserl2.EmitNativeTestTop $(BUILD_DIR)/native-rtl --clog
+
+native-build: native-rtl
+	$(MAKE) -C l2-test compactchi-build TRACE_FORMAT=vcd THREADS_BUILD=$(NATIVE_THREADS) \
+		DUT_SV=$(BUILD_DIR)/native-rtl/NativeTestTop.sv COMPACTCHI_OBJ_DIR=$(NATIVE_OBJ_DIR)
+
+# Requires a fresh NATIVE_OUTPUT: evidence is never silently overwritten.
+native-test: native-build
+	$(MAKE) -C l2-test compactchi-chiron-build CHIRON_AUDIT_DIR=$(BUILD_DIR)/chiron-log
+	$(PYTHON) -B src/test/test-native.py --binary $(NATIVE_OBJ_DIR)/VL2Cache \
+		--audit $(BUILD_DIR)/chiron-log/audit-chiron --output $(NATIVE_OUTPUT) --profiles $(NATIVE_PROFILES)
 
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)
