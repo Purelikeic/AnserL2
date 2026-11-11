@@ -247,9 +247,8 @@ class DownstreamCopyRXSNPSpec extends AnyFlatSpec with ChiselScalatestTester wit
       }
       dut.io.wbbConflict.poke(false.B)
       dut.io.task.ready.poke(true.B)
-      dut.io.task.bits.snpHitRelease.expect(true.B)
-      dut.io.task.bits.snpHitReleaseToInval.expect(true.B)
-      dut.io.task.bits.snpHitReleaseWithData.expect(true.B)
+      dut.io.task.bits.snpHitVictimToClean.expect(false.B)
+      dut.io.task.bits.snpHitVictimWithData.expect(true.B)
       dut.io.task.bits.snpHitVictim.expect(true.B)
       dut.io.task.bits.snpHitVictimIdx.expect(1.U)
       dut.io.task.bits.way.expect(1.U)
@@ -266,9 +265,6 @@ class DownstreamCopyRXSNPSpec extends AnyFlatSpec with ChiselScalatestTester wit
       enqueue(dut)
       dut.io.nestedPending.valid.expect(true.B)
       dut.io.nestedPending.bits.expect(1.U)
-      dut.io.task.bits.snpHitReleaseToClean.expect(true.B)
-      dut.io.task.bits.snpHitReleaseToInval.expect(false.B)
-      dut.io.task.bits.snpHitReleaseMeta.state.expect(3.U)
       dut.io.task.bits.snpHitVictimMeta.state.expect(3.U)
       dut.io.task.bits.snpHitVictimToClean.expect(true.B)
     }

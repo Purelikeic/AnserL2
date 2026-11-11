@@ -162,7 +162,6 @@ class MainPipe(p: CacheParams) extends Module {
 
   io.mshrAlloc_s3.valid := needsMshr
   io.mshrAlloc_s3.bits.task := task
-  clearCopiedTaskFields(io.mshrAlloc_s3.bits.task)
   io.mshrAlloc_s3.bits.task.tag := Mux(task.cmoAll, dir.tag, task.tag)
   io.mshrAlloc_s3.bits.task.denied := task.denied || dir.error || dir.meta.tagErr
   io.mshrAlloc_s3.bits.dirResult := dir
@@ -370,42 +369,6 @@ class MainPipe(p: CacheParams) extends Module {
   io.chiDCTTask.bits.data := Mux(dctFrom5, Mux(s5.datFromDS, io.dsRdata_s5, s5.data),
     Mux(dctFrom4, s4.data, s3CapData))
 
-  // The copied RXSNP task shape adds compatibility fields to AnserL2's
-  // existing TaskBundle. MainPipe owns these output tasks, so initialize the
-  // fields that are outside AnserL2's active pipeline state before enqueue.
-  def clearCopiedTaskFields(t: TaskBundle): Unit = {
-    t.param := 0.U
-    t.sourceId := 0.U
-    t.bufIdx := 0.U
-    t.needProbeAckData := false.B
-    t.aliasTask := false.B
-    t.useProbeData := false.B
-    t.mshrRetry := false.B
-    t.readProbeDataDown := false.B
-    t.isKeyword := false.B
-    t.needHint := false.B
-    t.dirty := false.B
-    t.metaWen := false.B
-    t.tagWen := false.B
-    t.dsWen := false.B
-    t.replTask := false.B
-    t.cmoTask := false.B
-    t.reqSource := 0.U
-    t.mergeA := false.B
-    t.aMergeTask := 0.U.asTypeOf(new MergeTaskSnapshot(p))
-    t.snpHitRelease := false.B
-    t.snpHitReleaseToInval := false.B
-    t.snpHitReleaseToClean := false.B
-    t.snpHitReleaseWithData := false.B
-    t.snpHitReleaseIdx := 0.U
-    t.snpHitReleaseMeta := 0.U.asTypeOf(new MetaSnapshot(p))
-  }
-  clearCopiedTaskFields(io.cchiTXRSPTask.bits)
-  clearCopiedTaskFields(io.cchiTXDATTask.bits.task)
-  clearCopiedTaskFields(io.chiTXREQTask.bits)
-  clearCopiedTaskFields(io.chiTXRSPTask.bits)
-  clearCopiedTaskFields(io.chiTXDATTask.bits.task)
-  clearCopiedTaskFields(io.chiDCTTask.bits.task)
 
   val dctFire3 = dctFrom3 && io.chiDCTTask.ready
   val dctFire4 = dctFrom4 && io.chiDCTTask.ready

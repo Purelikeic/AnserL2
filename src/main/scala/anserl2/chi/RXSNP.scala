@@ -80,9 +80,6 @@ class RXSNPCore(d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Modul
       (!s.bits.dirHit || !s.bits.sCmoResp) && s.bits.meta.state =/= CacheState.I &&
       RegNext(s.bits.wReplResp) && s.bits.wSnoopAckLast && !s.bits.wVictimResp
     )).asUInt
-  val releaseToInvalNestSnpMask = replaceNestSnpMask & VecInit(io.msInfo.map(s =>
-      !s.bits.victimToClean
-    )).asUInt
   val releaseToCleanNestSnpMask = replaceNestSnpMask & VecInit(io.msInfo.map(s =>
       s.bits.victimToClean
     )).asUInt
@@ -129,37 +126,19 @@ class RXSNPCore(d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Modul
     task.off := snpFullAddr(p.lineOffsetBits - 1, 0)
     task.alias := 0.U
     task.vaddr := 0.U
-    task.isKeyword := false.B
     // task.opcode := snp.opcode
-    task.param := 0.U
     task.size := p.lineOffsetBits.U
-    task.sourceId := 0.U
-    task.bufIdx := 0.U
-    task.needProbeAckData := false.B
     task.mshrTask := false.B
     task.mshrId := 0.U
-    task.aliasTask := false.B
-    task.useProbeData := false.B
-    task.mshrRetry := false.B
     task.fromL2pft := false.B
-    task.needHint := false.B
-    task.dirty := false.B
     task.way := 0.U
     task.meta := 0.U.asTypeOf(new MetaSnapshot(p))
-    task.metaWen := false.B
-    task.tagWen := false.B
-    task.dsWen := false.B
     task.wayMask := Fill(p.ways, "b1".U)
-    task.reqSource := 0.U
-    task.replTask := false.B
-    task.mergeA := false.B
-    task.aMergeTask := 0.U.asTypeOf(new MergeTaskSnapshot(p))
-    task.snpHitRelease := replaceNestSnpMask.orR
-    task.snpHitReleaseToInval := releaseToInvalNestSnpMask.orR
-    task.snpHitReleaseToClean := releaseToCleanNestSnpMask.orR
-    task.snpHitReleaseWithData := (replaceNestSnpMask & replaceDataMask).orR
-    task.snpHitReleaseIdx := PriorityEncoder(replaceNestSnpMask)
-    task.snpHitReleaseMeta := replaceNestSnpMeta.asUInt.asTypeOf(new MetaSnapshot(p))
+    task.snpHitVictim := replaceNestSnpMask.orR
+    task.snpHitVictimToClean := releaseToCleanNestSnpMask.orR
+    task.snpHitVictimWithData := (replaceNestSnpMask & replaceDataMask).orR
+    task.snpHitVictimIdx := PriorityEncoder(replaceNestSnpMask)
+    task.snpHitVictimMeta := replaceNestSnpMeta.asUInt.asTypeOf(new MetaSnapshot(p))
     task.tgtID := 0.U // TODO
     task.srcID := snp.srcID
     task.txnID := snp.txnID
@@ -201,17 +180,11 @@ class RXSNP(val d: ChiParams, p: CacheParams, lCreditNum: Int = 4) extends Modul
   core.io.extraBlock := wbfBlock || cmoVictimBlocked
 
   // WBB conflicts block delivery; they do not release the nested MSHR reservation.
-  io.nestedPending.valid := core.io.headValid && task.snpHitRelease && !cmoVictimBlocked
-  io.nestedPending.bits := task.snpHitReleaseIdx
+  io.nestedPending.valid := core.io.headValid && task.snpHitVictim && !cmoVictimBlocked
+  io.nestedPending.bits := task.snpHitVictimIdx
 
-  // AnserL2 names the reference release owner a victim; both aliases are retained.
   io.task.bits.opcode := InternalOpcode.Snoop
-  io.task.bits.snpHitVictim := task.snpHitRelease
-  io.task.bits.snpHitVictimIdx := task.snpHitReleaseIdx
-  io.task.bits.snpHitVictimMeta := task.snpHitReleaseMeta
-  io.task.bits.snpHitVictimToClean := task.snpHitReleaseToClean
-  io.task.bits.snpHitVictimWithData := task.snpHitReleaseWithData
-  io.task.bits.way := io.msInfo(task.snpHitReleaseIdx).bits.way
+  io.task.bits.way := io.msInfo(task.snpHitVictimIdx).bits.way
   io.task.bits.txTarget := Mux(isSnpXFwd(task.chiOpcode),
     ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat) | (1 << TxTarget.Dct)).U,
     ((1 << TxTarget.ChiRsp) | (1 << TxTarget.ChiDat)).U)

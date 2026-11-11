@@ -134,40 +134,12 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val allocPtr = PriorityEncoder(available)
   io.mshrAllocPtr := allocPtr
 
-  def clearCopiedTaskFields(t: TaskBundle): Unit = {
-    t.param := 0.U
-    t.sourceId := 0.U
-    t.bufIdx := 0.U
-    t.needProbeAckData := false.B
-    t.aliasTask := false.B
-    t.useProbeData := false.B
-    t.mshrRetry := false.B
-    t.readProbeDataDown := false.B
-    t.isKeyword := false.B
-    t.needHint := false.B
-    t.dirty := false.B
-    t.metaWen := false.B
-    t.tagWen := false.B
-    t.dsWen := false.B
-    t.replTask := false.B
-    t.cmoTask := false.B
-    t.reqSource := 0.U
-    t.mergeA := false.B
-    t.aMergeTask := 0.U.asTypeOf(new MergeTaskSnapshot(p))
-    t.snpHitRelease := false.B
-    t.snpHitReleaseToInval := false.B
-    t.snpHitReleaseToClean := false.B
-    t.snpHitReleaseWithData := false.B
-    t.snpHitReleaseIdx := 0.U
-    t.snpHitReleaseMeta := 0.U.asTypeOf(new MetaSnapshot(p))
-  }
 
   val allocTask = io.mshrAlloc_s3.bits.task
   val allocDir = io.mshrAlloc_s3.bits.dirResult
   when (io.mshrAlloc_s3.valid && hasAvailable) {
     validReg(allocPtr) := true.B
     taskReg(allocPtr) := allocTask
-    clearCopiedTaskFields(taskReg(allocPtr))
     dirReg(allocPtr) := allocDir
     stateReg(allocPtr) := MSHRState.allocState(allocTask, allocDir, p)
     when (allocTask.denied || allocDir.error) {
@@ -275,7 +247,6 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (io.aMergeTask.valid) {
     assert(validReg(io.aMergeTask.bits.id), "prefetch merge targets an invalid MSHR")
     taskReg(io.aMergeTask.bits.id) := io.aMergeTask.bits.task
-    clearCopiedTaskFields(taskReg(io.aMergeTask.bits.id))
     // Preserve the original lower request while replacing the upstream demand
     // identity. Retry and CompAck producer metadata remain owned by this entry.
     taskReg(io.aMergeTask.bits.id).traceTag := taskReg(io.aMergeTask.bits.id).traceTag
