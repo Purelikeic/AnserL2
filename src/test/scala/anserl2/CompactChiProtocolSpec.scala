@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec

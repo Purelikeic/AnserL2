@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
@@ -206,10 +208,10 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       }
       def errorCode(address: BigInt, beat: Int): Int = {
         if (address != conflict || conflictAcquires != 1) 0
-        else if (injectDenied) ChiRespErr.NDERR.litValue.toInt
+        else if (injectDenied) chi.RespErrEncodings.NDERR.litValue.toInt
         // Only the first beat is corrupt: the accumulated DERR must survive
         // a clean second beat and (for late demand) a later DataStorage read.
-        else if (corruptPrefetch && beat == 0) ChiRespErr.DERR.litValue.toInt
+        else if (corruptPrefetch && beat == 0) chi.RespErrEncodings.DERR.litValue.toInt
         else 0
       }
       def request(address: BigInt, txn: Int): Unit = {

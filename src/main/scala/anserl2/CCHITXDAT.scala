@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 
@@ -10,7 +12,7 @@ class CCHITXDAT(c: CompactChiParams, p: CacheParams) extends Module {
 
   val io = IO(new Bundle {
     val task = Flipped(Decoupled(new TaskWithData(p)))
-    val dat = Decoupled(new CCHITXDATFlit(c))
+    val dat = Decoupled(new CompactChiDownDatFlit(c))
     val l2NodeId = Input(UInt(c.downstreamNodeIdBits.W))
   })
 

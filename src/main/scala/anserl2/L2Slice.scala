@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import anserl2.utils.StableArbiter
 
 import chisel3._
@@ -12,18 +14,18 @@ import chisel3.util._
   */
 class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
   val io = IO(new Bundle {
-    val req = Flipped(Decoupled(new CCHIREQ(c, p)))
+    val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
-    val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
+    val evt = Flipped(Decoupled(new CompactChiEvtFlit(c, p.wayBits)))
     val sliceId = Input(UInt(p.sliceBits.W))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
     val homeNodeId = Input(UInt(d.nodeIdBits.W))
-    val upRsp = Decoupled(new CCHITXRSPFlit(c))
-    val upDat = Decoupled(new CCHITXDATFlit(c))
-    val upSnp = Decoupled(new CCHISNPFlit(c))
-    val upRspIn = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
-    val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
+    val upRsp = Decoupled(new CompactChiDownRspFlit(c))
+    val upDat = Decoupled(new CompactChiDownDatFlit(c))
+    val upSnp = Decoupled(new CompactChiSnpFlit(c))
+    val upRspIn = Flipped(Decoupled(new CompactChiUpRspFlit(c)))
+    val upDatIn = Flipped(Decoupled(new CompactChiUpDatFlit(c)))
     val downReq = Decoupled(new chi.CHIREQ(d))
     val downRsp = Flipped(Decoupled(new chi.CHIRSP(d)))
     val downDat = Flipped(Decoupled(new chi.CHIDAT(d)))

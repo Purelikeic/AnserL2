@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 
@@ -7,13 +9,13 @@ import chisel3.util._
 class CCHITXSNP(c: CompactChiParams) extends Module {
   val io = IO(new Bundle {
     val task = Flipped(Decoupled(new CCHISnoopTask(c)))
-    val snp = Decoupled(new CCHISNPFlit(c))
+    val snp = Decoupled(new CompactChiSnpFlit(c))
     val l2NodeId = Input(UInt(c.downstreamNodeIdBits.W))
   })
 
   io.snp.valid := io.task.valid
   io.task.ready := io.snp.ready
-  io.snp.bits := 0.U.asTypeOf(new CCHISNPFlit(c))
+  io.snp.bits := 0.U.asTypeOf(new CompactChiSnpFlit(c))
   io.snp.bits.txnID := io.task.bits.snoopTxnID
   io.snp.bits.srcID := io.l2NodeId
   io.snp.bits.tgtID := io.task.bits.targetID

@@ -1,11 +1,13 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 
 class CCHIRXRSP(c: CompactChiParams) extends Module {
   val io = IO(new Bundle {
-    val rsp = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
+    val rsp = Flipped(Decoupled(new CompactChiUpRspFlit(c)))
     val compAck = Decoupled(new CCHICompAck(c))
     val snpResp = Decoupled(new CCHISnoopResp(c))
   })

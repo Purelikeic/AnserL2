@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import anserl2.utils.StableArbiter
 import chisel3._
 import chisel3.util._
@@ -13,7 +15,7 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams) extends Module {
     "Compact CHI TagAlias_Width must match the cache alias width")
 
   val io = IO(new Bundle {
-    val req = Flipped(Decoupled(new CCHIREQ(c, p)))
+    val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val task = Decoupled(new TaskBundle(p))

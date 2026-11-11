@@ -60,7 +60,7 @@ class TXREQ(d: ChiParams, p: CacheParams) extends Module {
 
   // Decoupled2LCredit(queue.io.deq, io.out)
   io.out <> queue.io.deq
-  io.out.bits.tgtID := SAM(d.sam).lookup(io.out.bits.addr, io.homeNodeId)
+  io.out.bits.tgtID := Sam.lookup(d.sam, io.out.bits.addr, io.homeNodeId)
   io.out.bits.size := p.lineOffsetBits.U // TODO
   io.out.bits.addr := restoreAddressUInt(queue.io.deq.bits.addr, io.sliceId)
 

@@ -12,31 +12,29 @@ class DownstreamSliceHarness(d: ChiParams, p: CacheParams) extends Module {
   private val c = CompactChiParams(tagAliasBits = 1)
   val io = IO(new Bundle {
     val requester = Flipped(new CompactChiRequesterIO(c, p.wayBits))
-    val downReq = Decoupled(new CHITXREQFlit(d))
-    val downDat = Flipped(Decoupled(new CHIDownstreamData(d)))
-    val downSnp = Flipped(Decoupled(new CHISNPFlit(d)))
-    val downTxRsp = Decoupled(new CHIRSPFlit(d))
-    val downTxDat = Decoupled(new CHITXDATFlit(d))
+    val downReq = Decoupled(new chi.CHIREQ(d))
+    val downDat = Flipped(Decoupled(new chi.CHIDAT(d)))
+    val downSnp = Flipped(Decoupled(new chi.CHISNP(d)))
+    val downTxRsp = Decoupled(new chi.CHIRSP(d))
+    val downTxDat = Decoupled(new chi.CHIDAT(d))
     val mshrs = Output(UInt(8.W))
     val queues = Output(UInt(16.W))
   })
-  val adapter = Module(new CompactChiL2Adapter(c, p))
   val slice = Module(new L2Slice(c, d, p))
-  adapter.io.requester <> io.requester
-  slice.io.req <> adapter.io.req
-  slice.io.evt <> adapter.io.evt
-  slice.io.upRspIn <> adapter.io.upRspIn
-  slice.io.upDatIn <> adapter.io.upDatIn
-  adapter.io.upRsp <> slice.io.upRsp
-  adapter.io.upDat <> slice.io.upDat
-  adapter.io.upSnp <> slice.io.upSnp
+  slice.io.req <> io.requester.req
+  slice.io.evt <> io.requester.evt
+  slice.io.upRspIn <> io.requester.txRsp
+  slice.io.upDatIn <> io.requester.txDat
+  io.requester.rxRsp <> slice.io.upRsp
+  io.requester.rxDat <> slice.io.upDat
+  io.requester.rxSnp <> slice.io.upSnp
   io.downReq <> slice.io.downReq
   slice.io.downDat <> io.downDat
   slice.io.downSnp <> io.downSnp
   io.downTxRsp <> slice.io.downTxRsp
   io.downTxDat <> slice.io.downTxDat
   slice.io.downRsp.valid := false.B
-  slice.io.downRsp.bits := 0.U.asTypeOf(new CHIDownstreamResp(d))
+  slice.io.downRsp.bits := 0.U.asTypeOf(new chi.CHIRSP(d))
   slice.io.sliceId := 0.U
   slice.io.l2NodeId := 1.U
   slice.io.homeNodeId := 8.U

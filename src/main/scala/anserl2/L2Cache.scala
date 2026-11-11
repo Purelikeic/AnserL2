@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import anserl2.utils.{RoundRobinArbiter, StableArbiter}
 import chisel3._
 import chisel3.util._
@@ -31,17 +33,17 @@ class L2Cache(
     "downstream TxnID layout needs a namespace/prefix bit after Slice/local fields")
 
   val io = IO(new Bundle {
-    val req = Flipped(Decoupled(new CCHIREQ(c, p)))
+    val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val l1Prefetch = Flipped(Valid(new prefetch.L1PrefetchReq))
-    val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
+    val evt = Flipped(Decoupled(new CompactChiEvtFlit(c, p.wayBits)))
 
-    val upRsp = Decoupled(new CCHITXRSPFlit(c))
-    val upDat = Decoupled(new CCHITXDATFlit(c))
-    val upSnp = Decoupled(new CCHISNPFlit(c))
-    val upRspIn = Flipped(Decoupled(new CCHIRXRSPFlit(c)))
-    val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
+    val upRsp = Decoupled(new CompactChiDownRspFlit(c))
+    val upDat = Decoupled(new CompactChiDownDatFlit(c))
+    val upSnp = Decoupled(new CompactChiSnpFlit(c))
+    val upRspIn = Flipped(Decoupled(new CompactChiUpRspFlit(c)))
+    val upDatIn = Flipped(Decoupled(new CompactChiUpDatFlit(c)))
 
     // Downstream compatibility views are fed from the same pre-link decoupled
     // streams; the active external boundary is `chi` below.
@@ -229,9 +231,9 @@ class L2Cache(
       0.U(1.W), slice.U(sliceBits.W), local(downstreamLocalBits - 1, 0))
   }
 
-  val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), sliceCount + 1))
-  val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), sliceCount + 1))
-  val upSnpArb = Module(new StableArbiter(new CCHISNPFlit(c), sliceCount))
+  val upRspArb = Module(new StableArbiter(new CompactChiDownRspFlit(c), sliceCount + 1))
+  val upDatArb = Module(new StableArbiter(new CompactChiDownDatFlit(c), sliceCount + 1))
+  val upSnpArb = Module(new StableArbiter(new CompactChiSnpFlit(c), sliceCount))
   val downReqArb = Module(new RoundRobinArbiter(new chi.CHIREQ(d), sliceCount + 1))
   // Downstream TXRSP/TXDAT rotate like CoupledL2 fastArb; a stalled flit stays selected.
   val downRspArb = Module(new RoundRobinArbiter(new chi.CHIRSP(d), sliceCount))

@@ -45,18 +45,6 @@ class PrefetchResponse(p: CacheParams) extends Bundle {
   val traceTag = Bool()
 }
 
-class TranslationRequest extends Bundle {
-  val vaddr = UInt(ProtocolWidths.vaddr.W)
-  val id = UInt(4.W)
-}
-class TranslationResponse(p: CacheParams) extends Bundle {
-  val address = UInt(p.addrBits.W)
-  val id = UInt(4.W)
-  val miss = Bool()
-  val fault = Bool()
-  val uncacheable = Bool()
-}
-
 /** ChiselDB records for the local PBOP teacher path only. */
 class BOPTrainDbEntry(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)

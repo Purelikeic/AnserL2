@@ -9,5 +9,3 @@ object ChiDataIntegrity {
   def checkError(data: UInt, check: UInt, bytes: Int): Bool =
     oddParity(data, bytes) =/= check
 }
-
-class CHITXDATFlit(d: ChiParams) extends chi.CHIDAT(d)

@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import anserl2.chi._
 import chisel3._
 import chisel3.util._

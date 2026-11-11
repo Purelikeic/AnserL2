@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 
@@ -10,7 +12,7 @@ class CCHIRXEVT(c: CompactChiParams, p: CacheParams) extends Module {
     "L2 cache internal Client ID storage is narrower than Compact CHI UpstreamNodeID")
 
   val io = IO(new Bundle {
-    val evt = Flipped(Decoupled(new CCHIEVT(c, p)))
+    val evt = Flipped(Decoupled(new CompactChiEvtFlit(c, p.wayBits)))
     val task = Decoupled(new TaskBundle(p))
   })
 

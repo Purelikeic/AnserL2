@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 
@@ -9,7 +11,7 @@ class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
     "L2 CCHITXRSP requires 3 DnRSP Opcode bits for CompCMO")
   val io = IO(new Bundle {
     val task = Flipped(Decoupled(new TaskBundle(p)))
-    val rsp = Decoupled(new CCHITXRSPFlit(c))
+    val rsp = Decoupled(new CompactChiDownRspFlit(c))
     val l2NodeId = Input(UInt(c.downstreamNodeIdBits.W))
   })
 

@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 
 class CCHICompAck(c: CompactChiParams) extends Bundle {
@@ -26,7 +28,3 @@ class CCHIDataResp(c: CompactChiParams) extends Bundle {
   val respErr = UInt(c.respErrBits.W)
   val resp = UInt(c.respBits.W)
 }
-
-class CHIDownstreamResp(d: ChiParams) extends chi.CHIRSP(d)
-
-class CHIDownstreamData(d: ChiParams) extends chi.CHIDAT(d)

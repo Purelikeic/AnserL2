@@ -13,7 +13,6 @@ case class BOPParameters(
   scoreBits: Int = 5,
   roundMax: Int = 50,
   badScore: Int = 2,
-  tlbReplayCnt: Int = 10,
   dQEntries: Int = 16,
   dQLatency: Int = 300,
   dQMaxLatency: Int = 1024,

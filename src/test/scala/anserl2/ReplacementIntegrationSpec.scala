@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
@@ -146,7 +148,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
     }
 
     def response(txn: BigInt, dbid: Int, opcode: UInt,
-                 respErr: UInt = ChiRespErr.NoError): Unit = {
+                 respErr: UInt = chi.RespErrEncodings.OK): Unit = {
       dut.io.downRsp.valid.poke(true.B)
       dut.io.downRsp.bits.opcode.poke(opcode)
       dut.io.downRsp.bits.txnID.poke(txn.U)
@@ -161,7 +163,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
 
     def release(address: BigInt, txn: BigInt, opcode: UInt, dbid: Int,
                 words: Seq[BigInt], resp: Int, compOnly: Boolean, upstreamTxn: Int,
-                respErr: UInt = ChiRespErr.NoError): Unit = {
+                respErr: UInt = chi.RespErrEncodings.OK): Unit = {
       dut.io.downReq.ready.poke(false.B)
       until(dut.io.downReq.valid.peek().litToBoolean)
       for (_ <- 0 until 3) {
@@ -278,7 +280,7 @@ class ReplacementIntegrationSpec extends AnyFlatSpec with IndexedTreadleTester w
       ports.readDone(2, words(1))
       val aTxn = ports.acquire(addresses(2), 3, words(2), dirty = false, replacing = true)
       ports.release(addresses(0), aTxn, DownstreamOpcode.WriteBackFull, 71,
-        words(0), 6, compOnly = false, upstreamTxn = 3, respErr = ChiRespErr.NDERR)
+        words(0), 6, compOnly = false, upstreamTxn = 3, respErr = chi.RespErrEncodings.NDERR)
 
       // A is denied; its zero data response is separate from B's victim cleanup.
       ports.until(ports.upstream.count(_.txn == 3) == 2)

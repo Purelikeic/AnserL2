@@ -1,11 +1,13 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 
 class CCHIRXDAT(c: CompactChiParams, p: CacheParams) extends Module {
   val io = IO(new Bundle {
-    val dat = Flipped(Decoupled(new CCHIRXDATFlit(c)))
+    val dat = Flipped(Decoupled(new CompactChiUpDatFlit(c)))
     val dataResp = Output(Valid(new CCHIDataResp(c)))
   })
 

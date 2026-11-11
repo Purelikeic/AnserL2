@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import anserl2.utils.{RoundRobinArbiter, StableArbiter}
 
 import chisel3._
@@ -12,10 +14,10 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     "MMIOBridge implements two 256-bit beats per 64-byte line")
   val io = IO(new Bundle {
     val entryId = Input(UInt(localIdBits.W))
-    val req = Flipped(Decoupled(new CCHIREQ(c, p)))
-    val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
-    val upRsp = Decoupled(new CCHITXRSPFlit(c))
-    val upDat = Decoupled(new CCHITXDATFlit(c))
+    val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
+    val upDatIn = Flipped(Decoupled(new CompactChiUpDatFlit(c)))
+    val upRsp = Decoupled(new CompactChiDownRspFlit(c))
+    val upDat = Decoupled(new CompactChiDownDatFlit(c))
     val downReq = Decoupled(new chi.CHIREQ(d))
     val downRsp = Flipped(Decoupled(new chi.CHIRSP(d)))
     val downDat = Flipped(Decoupled(new chi.CHIDAT(d)))
@@ -30,7 +32,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     sWaitWriteDBID, sSendWriteData, sWaitWriteComp, sSendWriteComp, sWaitCredit) = Enum(10)
   val state = RegInit(sIdle)
   io.busy := state =/= sIdle
-  val reqReg = RegInit(0.U.asTypeOf(new CCHIREQ(c, p)))
+  val reqReg = RegInit(0.U.asTypeOf(new CompactChiReqFlit(c, p.wayBits)))
   val requestSrc = RegInit(0.U(d.nodeIdBits.W))
   val requestTgt = RegInit(0.U(d.nodeIdBits.W))
   val retried = RegInit(false.B)
@@ -89,7 +91,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   }
 
   io.upRsp.valid := state === sWriteDBID || state === sSendWriteComp
-  io.upRsp.bits := 0.U.asTypeOf(new CCHITXRSPFlit(c))
+  io.upRsp.bits := 0.U.asTypeOf(new CompactChiDownRspFlit(c))
   io.upRsp.bits.txnID := reqReg.txnID
   io.upRsp.bits.srcID := reqReg.tgtID
   io.upRsp.bits.tgtID := reqReg.srcID
@@ -273,7 +275,7 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   when (io.downDat.fire &&
     (ChiDataIntegrity.checkError(io.downDat.bits.data, io.downDat.bits.dataCheck, d.dataCheckBits) ||
       io.downDat.bits.poison.orR)) {
-    readDatQueue.io.enq.bits.respErr := ChiRespErr.DERR
+    readDatQueue.io.enq.bits.respErr := chi.RespErrEncodings.DERR
   }
 
   readDatQueue.io.deq.ready := io.upDat.ready &&
@@ -282,14 +284,14 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   io.upDat.valid := readDatValid &&
     (!needsReadReceipt || readReceiptSeen) &&
     (readDatReg.opcode =/= DownstreamDataOpcode.DataSepResp || readCompletion)
-  io.upDat.bits := 0.U.asTypeOf(new CCHITXDATFlit(c))
+  io.upDat.bits := 0.U.asTypeOf(new CompactChiDownDatFlit(c))
   io.upDat.bits.txnID := reqReg.txnID
   io.upDat.bits.srcID := reqReg.tgtID
   io.upDat.bits.tgtID := reqReg.srcID
   io.upDat.bits.opcode := CompactChiOpcode.Dat.CompData
-  io.upDat.bits.respErr := Mux(readDatReg.respErr === ChiRespErr.NDERR || readCompletionErr === ChiRespErr.NDERR,
-    ChiRespErr.NDERR, Mux(readDatReg.respErr === ChiRespErr.DERR || readCompletionErr === ChiRespErr.DERR,
-      ChiRespErr.DERR, readDatReg.respErr))
+  io.upDat.bits.respErr := Mux(readDatReg.respErr === chi.RespErrEncodings.NDERR || readCompletionErr === chi.RespErrEncodings.NDERR,
+    chi.RespErrEncodings.NDERR, Mux(readDatReg.respErr === chi.RespErrEncodings.DERR || readCompletionErr === chi.RespErrEncodings.DERR,
+      chi.RespErrEncodings.DERR, readDatReg.respErr))
   io.upDat.bits.resp := readDatReg.resp
   io.upDat.bits.dataID := Mux(readDatReg.dataID === 2.U, 1.U, 0.U)
   io.upDat.bits.data := readDatReg.data
@@ -313,10 +315,10 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
   require(c.dataBits == 256 && d.dataBits == 256 && p.beatCount == 2,
     "MMIOBridge implements two 256-bit beats per 64-byte line")
   val io = IO(new Bundle {
-    val req = Flipped(Decoupled(new CCHIREQ(c, p)))
-    val upDatIn = Flipped(Decoupled(new CCHIRXDATFlit(c)))
-    val upRsp = Decoupled(new CCHITXRSPFlit(c))
-    val upDat = Decoupled(new CCHITXDATFlit(c))
+    val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
+    val upDatIn = Flipped(Decoupled(new CompactChiUpDatFlit(c)))
+    val upRsp = Decoupled(new CompactChiDownRspFlit(c))
+    val upDat = Decoupled(new CompactChiDownDatFlit(c))
     val downReq = Decoupled(new chi.CHIREQ(d))
     val downRsp = Flipped(Decoupled(new chi.CHIRSP(d)))
     val downDat = Flipped(Decoupled(new chi.CHIDAT(d)))
@@ -326,8 +328,8 @@ class MMIOBridge(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Modu
     val busy = Output(Bool())
   })
   val entries = Seq.tabulate(p.mmioBridgeSize)(i => Module(new MMIOBridgeEntry(c, d, p, p.mmioBits)))
-  val upRspArb = Module(new StableArbiter(new CCHITXRSPFlit(c), p.mmioBridgeSize))
-  val upDatArb = Module(new StableArbiter(new CCHITXDATFlit(c), p.mmioBridgeSize))
+  val upRspArb = Module(new StableArbiter(new CompactChiDownRspFlit(c), p.mmioBridgeSize))
+  val upDatArb = Module(new StableArbiter(new CompactChiDownDatFlit(c), p.mmioBridgeSize))
   val downReqArb = Module(new RoundRobinArbiter(new chi.CHIREQ(d), p.mmioBridgeSize))
   val downDatArb = Module(new StableArbiter(new chi.CHIDAT(d), p.mmioBridgeSize))
 

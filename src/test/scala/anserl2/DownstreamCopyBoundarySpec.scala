@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import anserl2.chi.{CHIDAT, CHIREQ, CHIRSP, TXRSP}
 import chisel3._
 import chisel3.util._
@@ -14,8 +16,8 @@ class DownstreamCopyTopHarness extends Module {
   private val c = CompactChiParams(tagAliasBits = 1)
   private val d = ChiParams()
   val io = IO(new Bundle {
-    val req = Flipped(Decoupled(new CCHIREQ(c, p)))
-    val upDat = Decoupled(new CCHITXDATFlit(c))
+    val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
+    val upDat = Decoupled(new CompactChiDownDatFlit(c))
     val legacyReady = Input(Bool())
     val legacyReq = Output(Valid(new CHIREQ(d)))
     val txCredit = Input(Bool())

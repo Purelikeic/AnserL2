@@ -1,6 +1,6 @@
 package anserl2
 
-import chisel3._
+
 
 final case class ChiParams(
   addrBits: Int = 48,
@@ -28,12 +28,7 @@ final case class ChiParams(
   val byteEnableBits: Int = dataBits / 8
 }
 
-object ChiRespErr {
-  val NoError = 0.U(2.W)
-  val EXOK = 1.U(2.W)
-  val DERR = 2.U(2.W)
-  val NDERR = 3.U(2.W)
-}
+
 
 object DownstreamOpcode {
   val ReadNoSnp = chi.Opcode.ReadNoSnp
@@ -107,25 +102,3 @@ object DownstreamSnoopOpcode {
   val SnpPreferUniqueFwd = chi.Opcode.SnpPreferUniqueFwd
   val SnpUniqueFwd = chi.Opcode.SnpUniqueFwd
 }
-
-class CCHIREQ(c: CompactChiParams, cache: CacheParams)
-  extends compactchi.CompactChiReqFlit(c, cache.wayBits)
-
-class CCHIEVT(c: CompactChiParams, cache: CacheParams)
-  extends compactchi.CompactChiEvtFlit(c, cache.wayBits)
-
-class CCHIRXRSPFlit(c: CompactChiParams) extends compactchi.CompactChiUpRspFlit(c)
-
-class CCHIRXDATFlit(c: CompactChiParams) extends compactchi.CompactChiUpDatFlit(c)
-
-class CCHITXRSPFlit(c: CompactChiParams) extends compactchi.CompactChiDownRspFlit(c)
-
-class CCHISNPFlit(c: CompactChiParams) extends compactchi.CompactChiSnpFlit(c)
-
-class CHISNPFlit(d: ChiParams) extends chi.CHISNP(d)
-
-class CHIRSPFlit(d: ChiParams) extends chi.CHIRSP(d)
-
-class CHITXREQFlit(d: ChiParams) extends chi.CHIREQ(d)
-
-class CCHITXDATFlit(c: CompactChiParams) extends compactchi.CompactChiDownDatFlit(c)

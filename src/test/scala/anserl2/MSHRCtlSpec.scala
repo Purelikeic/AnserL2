@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 import chiseltest._
@@ -104,7 +106,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       val sliceId = Input(UInt(p.sliceBits.W))
       val alloc = Flipped(Valid(new MSHRRequest(p)))
       val msInfo = Output(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
-      val snp = Decoupled(new CCHISNPFlit(c))
+      val snp = Decoupled(new CompactChiSnpFlit(c))
     })
     val mshr = Module(new MSHRCtl(c, d, p))
     val txSnp = Module(new CCHITXSNP(c))
@@ -112,8 +114,8 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     mshr.io.mshrAlloc_s3 := io.alloc
     io.msInfo := mshr.io.msInfo
     mshr.io.free := VecInit(Seq.fill(p.mshrCount)(false.B))
-    mshr.io.chiRXRSP := 0.U.asTypeOf(Valid(new CHIDownstreamResp(d)))
-    mshr.io.chiRXDAT := 0.U.asTypeOf(Valid(new CHIDownstreamData(d)))
+    mshr.io.chiRXRSP := 0.U.asTypeOf(Valid(new chi.CHIRSP(d)))
+    mshr.io.chiRXDAT := 0.U.asTypeOf(Valid(new chi.CHIDAT(d)))
     mshr.io.replResp := 0.U.asTypeOf(Valid(new ReplacerResult(p)))
     mshr.io.aMergeTask := 0.U.asTypeOf(Valid(new AMergeTask(p)))
     mshr.io.snpResp := 0.U.asTypeOf(Valid(new CCHISnoopResp(c)))
@@ -1527,7 +1529,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
-      dut.io.chiRXRSP.bits.respErr.poke(ChiRespErr.NDERR)
+      dut.io.chiRXRSP.bits.respErr.poke(chi.RespErrEncodings.NDERR)
       dut.io.chiRXRSP.bits.txnID.poke(0.U)
       dut.io.chiRXRSP.bits.srcID.poke(9.U)
       dut.io.chiRXRSP.bits.dbID.poke(12.U)
@@ -1580,7 +1582,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
-      dut.io.chiRXRSP.bits.respErr.poke(ChiRespErr.NDERR)
+      dut.io.chiRXRSP.bits.respErr.poke(chi.RespErrEncodings.NDERR)
       dut.io.chiRXRSP.bits.txnID.poke(0.U)
       dut.io.chiRXRSP.bits.srcID.poke(9.U)
       dut.io.chiRXRSP.bits.dbID.poke(12.U)
@@ -2040,7 +2042,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
         dut.io.chiRXDAT.bits.txnID.poke(0.U)
         dut.io.chiRXDAT.bits.resp.poke(0.U)
-        dut.io.chiRXDAT.bits.respErr.poke(ChiRespErr.NoError)
+        dut.io.chiRXDAT.bits.respErr.poke(chi.RespErrEncodings.OK)
         for (beat <- 0 until 2) {
           val value = BigInt("1234", 16) + beat
           val check = ChiTestIntegrity.oddParity(value) ^ (if (badParity) BigInt(1) else BigInt(0))

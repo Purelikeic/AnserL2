@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import circt.stage.ChiselStage
 import anserl2.debug.ChiselDB
 import anserl2.debug.chiron.{CLog, CLogB}

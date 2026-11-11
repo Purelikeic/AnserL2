@@ -61,16 +61,6 @@ class DecoupledUpwardsLinkIO(d: ChiParams) extends Bundle {
   val snp = DecoupledIO(new CHISNP(d))
 }
 
-class DecoupledDownwardsNoSnpLinkIO(d: ChiParams) extends Bundle {
-  val req = DecoupledIO(new CHIREQ(d))
-  val dat = DecoupledIO(new CHIDAT(d))
-}
-
-class DecoupledUpwardsNoSnpLinkIO(d: ChiParams) extends Bundle {
-  val rsp = DecoupledIO(new CHIRSP(d))
-  val dat = DecoupledIO(new CHIDAT(d))
-}
-
 class PortIO(d: ChiParams) extends Bundle
   with HasPortSwitch
   with HasSystemCoherencyInterface {
@@ -81,11 +71,6 @@ class PortIO(d: ChiParams) extends Bundle
 class DecoupledPortIO(d: ChiParams) extends Bundle {
   val tx = new DecoupledDownwardsLinkIO(d)
   val rx = Flipped(new DecoupledUpwardsLinkIO(d))
-}
-
-class DecoupledNoSnpPortIO(d: ChiParams) extends Bundle {
-  val tx = new DecoupledDownwardsNoSnpLinkIO(d)
-  val rx = Flipped(new DecoupledUpwardsNoSnpLinkIO(d))
 }
 
 object LinkStates {

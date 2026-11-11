@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
@@ -373,7 +375,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
             dut.io.upDat.valid.expect(false.B)
             dut.io.downRsp.valid.poke(true.B)
             dut.io.downRsp.bits.opcode.poke(DownstreamResponseOpcode.RespSepData)
-            dut.io.downRsp.bits.respErr.poke(ChiRespErr.NDERR)
+            dut.io.downRsp.bits.respErr.poke(chi.RespErrEncodings.NDERR)
             dut.clock.step()
             dut.io.downRsp.valid.poke(false.B)
           }
@@ -381,7 +383,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
             dut.io.upDat.valid.expect(true.B)
             dut.io.upDat.bits.dataID.expect(beat.U)
             dut.io.upDat.bits.data.expect((100 + size * 2 + beat).U)
-            dut.io.upDat.bits.respErr.expect(ChiRespErr.NDERR)
+            dut.io.upDat.bits.respErr.expect(chi.RespErrEncodings.NDERR)
             dut.io.upDat.bits.traceTag.expect(true.B)
             dut.clock.step()
           }
@@ -512,7 +514,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
           dut.io.downRsp.bits.srcID.poke(8.U)
           dut.io.downRsp.bits.tgtID.poke(1.U)
           dut.io.downRsp.bits.traceTag.poke(false.B)
-          dut.io.downRsp.bits.respErr.poke(ChiRespErr.NDERR)
+          dut.io.downRsp.bits.respErr.poke(chi.RespErrEncodings.NDERR)
           dut.io.downRsp.ready.expect(true.B)
           dut.clock.step()
           dut.io.downRsp.valid.poke(false.B)
@@ -543,14 +545,14 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
           dut.io.downRsp.bits.srcID.poke(8.U)
           dut.io.downRsp.bits.tgtID.poke(1.U)
           dut.io.downRsp.bits.traceTag.poke(false.B)
-          dut.io.downRsp.bits.respErr.poke(ChiRespErr.NDERR)
+          dut.io.downRsp.bits.respErr.poke(chi.RespErrEncodings.NDERR)
         }
         dut.clock.step() // final data and possibly Comp accepted together
         dut.io.downTxDat.ready.poke(false.B)
         dut.io.downRsp.valid.poke(false.B)
         dut.io.upRsp.valid.expect(true.B)
         dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
-        dut.io.upRsp.bits.respErr.expect(ChiRespErr.NDERR)
+        dut.io.upRsp.bits.respErr.expect(chi.RespErrEncodings.NDERR)
         dut.io.upRsp.bits.txnID.expect((10 + order).U)
         dut.clock.step()
         dut.io.req.ready.expect(true.B)
@@ -967,7 +969,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     test(new MMIOBridge(c, d, p)) { dut =>
       read(dut, good, poison = 1)
       dut.io.upDat.valid.expect(true.B)
-      dut.io.upDat.bits.respErr.expect(ChiRespErr.DERR)
+      dut.io.upDat.bits.respErr.expect(chi.RespErrEncodings.DERR)
     }
     assertThrows[ChiselAssertionError] {
       test(new MMIOBridge(c, d, p))(dut => read(dut, good ^ 1, poison = 0))

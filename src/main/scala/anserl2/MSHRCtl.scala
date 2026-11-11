@@ -1,5 +1,7 @@
 package anserl2
 
+import anserl2.compactchi._
+
 import chisel3._
 import chisel3.util._
 
@@ -275,7 +277,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val nextMask = dataMaskReg(rxId) | rxDataBeatMask
     dataMaskReg(rxId) := nextMask
     refillDirtyReg(rxId) := refillDirtyReg(rxId) || io.chiRXDAT.bits.resp(2)
-    when (io.chiRXDAT.bits.respErr === ChiRespErr.NDERR) { stateReg(rxId).w_replResp := true.B }
+    when (io.chiRXDAT.bits.respErr === chi.RespErrEncodings.NDERR) { stateReg(rxId).w_replResp := true.B }
     stateReg(rxId).w_compfirst := true.B
     retryReissueReg(rxId) := false.B
     when (nextMask === Fill(p.beatCount, 1.U(1.W))) {
@@ -296,7 +298,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val rxRspInRange = io.chiRXRSP.bits.txnID < p.mshrCount.U
   val rxRspId = io.chiRXRSP.bits.txnID(p.mshrBits - 1, 0)
   when (io.chiRXRSP.valid && rxRspInRange && validReg(rxRspId)) {
-    when (io.chiRXRSP.bits.respErr === ChiRespErr.NDERR) { stateReg(rxRspId).w_replResp := true.B }
+    when (io.chiRXRSP.bits.respErr === chi.RespErrEncodings.NDERR) { stateReg(rxRspId).w_replResp := true.B }
     when (io.chiRXRSP.bits.opcode === DownstreamResponseOpcode.RespSepData) {
       // Completion half of a separated response: CompAck routes from RSP.
       stateReg(rxRspId).w_comp := true.B
@@ -343,7 +345,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
         victimTgtReg(rxRspId) := io.chiRXRSP.bits.srcID
         victimTxnReg(rxRspId) := io.chiRXRSP.bits.dbID
         copybackTraceReg(rxRspId) := io.chiRXRSP.bits.traceTag
-        when (io.chiRXRSP.bits.respErr === ChiRespErr.NDERR &&
+        when (io.chiRXRSP.bits.respErr === chi.RespErrEncodings.NDERR &&
           victimOpcodeReg(rxRspId) === DownstreamOpcode.WriteBackFull && !dirReg(rxRspId).hit) {
           victimInvalidatePendingReg(rxRspId) := true.B
         }
@@ -1027,19 +1029,19 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val nestedDataEvent = io.nestedwb.valid && nestedMatches(i) && io.nestedwb.bits.cSetDirty
     val replacementError = io.replResp.valid && !io.replResp.bits.retry && replId === i.U &&
       validReg(i) && io.replResp.bits.error
-    val deniedEvent = dataEvent && io.chiRXDAT.bits.respErr === ChiRespErr.NDERR ||
-      responseEvent && io.chiRXRSP.bits.respErr === ChiRespErr.NDERR ||
+    val deniedEvent = dataEvent && io.chiRXDAT.bits.respErr === chi.RespErrEncodings.NDERR ||
+      responseEvent && io.chiRXRSP.bits.respErr === chi.RespErrEncodings.NDERR ||
       snoopResponseEvent && io.snpResp.bits.respErr === CompactChiRespErr.NDERR ||
       snoopDataEvent && io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR ||
       nestedDataEvent && io.nestedwb.bits.denied || replacementError
-    // CHIRXDAT asserts on DataCheck errors; this fold is the synthesis fallback, as CoupledL2.
+    // L2Slice asserts on DataCheck errors; this fold is the synthesis fallback, as CoupledL2.
     val dataCheckError = dataEvent &&
       ChiDataIntegrity.checkError(io.chiRXDAT.bits.data, io.chiRXDAT.bits.dataCheck, d.dataCheckBits)
     val poisonError = dataEvent && io.chiRXDAT.bits.poison.orR
     val corruptEvent = dataEvent &&
-      (io.chiRXDAT.bits.respErr === ChiRespErr.DERR || io.chiRXDAT.bits.respErr === ChiRespErr.NDERR ||
+      (io.chiRXDAT.bits.respErr === chi.RespErrEncodings.DERR || io.chiRXDAT.bits.respErr === chi.RespErrEncodings.NDERR ||
         dataCheckError || poisonError) ||
-      responseEvent && io.chiRXRSP.bits.respErr === ChiRespErr.DERR ||
+      responseEvent && io.chiRXRSP.bits.respErr === chi.RespErrEncodings.DERR ||
       snoopResponseEvent && io.snpResp.bits.respErr === CompactChiRespErr.DERR ||
       snoopDataEvent &&
         (io.snpDataResp.bits.respErr === CompactChiRespErr.DERR || io.snpDataResp.bits.respErr === CompactChiRespErr.NDERR)
