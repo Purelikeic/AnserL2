@@ -137,13 +137,13 @@ The path must point to the directory containing `firtool`, not to the binary its
 
 ## Test targets
 
-All test gates call Mill directly. There is no runner script, lock file or acceptance JSON; record the pass count and HEAD by hand when evidence is needed.
+Scala test gates call Mill directly. Unit-gate counts/timings in the table below are historical; the integration row was rechecked after removing five redundant smoke cases. The full unit count and runtime have not been remeasured after this pruning. Native RTL/DPI acceptance has its own runner and JSON evidence below.
 
 | Target | Scope | Suites / tests | Wall time (M-series, measured 2026-10-27; integration and unit 2026-10-28) | Use |
 | --- | --- | --- | --- | --- |
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
-| `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 23 | 16 min 12 s | top-level integration |
+| `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 18 | 12 min 26 s (post-pruning recheck) | top-level integration |
 | `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | **54 / 337** | **58 min 33 s** | release gate |
 
 The release gates were rerun on `main` at merge commit **`47dcd92`** (`rtlCommit`): **54 suites / 337 tests, all passed**, independent integration **2 suites / 23 tests, all passed**, and `make verilog` elaboration passed. The unit log reports 58 min 22 s of test runtime; the complete `make unit` command took 58 min 33 s. Main logs are `../temp/downstream-copy/main-unit.log`, `main-integration.log` and `main-elaboration.log`. `main-release-acceptance.json` and `main-merge-source-hashes.json` in that directory bind the results to the merged source; no RTL/test/build source changed during the gates. This validates the E.b behavior covered by the tests and does not claim cycle equivalence with the reference implementation.
@@ -154,7 +154,7 @@ The earlier `downstream-copy` checkpoint at `4750701` passed the same 54/337 cas
 
 The `SlowTest` and `FocusedTest` tags in `src/test/scala/anserl2/TestTags.scala` are kept for ad hoc filtering (`mill anserL2.test -l SlowTest`); no gate depends on them.
 
-`L2CacheIntegrationSpec` holds five top-level smoke tests (read miss/refill/hit, replacement read when a set is full, `SnpCleanInvalid` → `SnpResp`, prefetch then demand hit, `ReadNoSnp` MMIO forwarding) and sixteen protocol scenarios:
+`L2CacheIntegrationSpec` retains sixteen protocol scenarios. Five older read/refill, replacement, Snoop, prefetch and MMIO smoke cases were removed because the retained protocol/Core loops check those paths with complete data and transaction obligations rather than output existence. The prefetch scenario explicitly checks a demand hit with exact returned data and no new downstream request before exercising Home Snoops. Retry, separated responses, errors, backpressure and resource-lifetime tests remain enabled:
 
 - CMO: `CleanShared` on a dirty line → `WriteCleanFull` + `CopyBackWrData` → `CleanShared` → `CompCMO`; then `CleanInvalid` → `Evict` → `CleanInvalid` → `CompCMO`, checked by a real miss.
 - Dirty victim: `WriteBackFull`, `CopyBackWrData` only after `CompDBIDResp` (DataID 0/2, TxnID = DBID), refill held until the victim leaves.
