@@ -754,4 +754,16 @@ class MainPipe(p: CacheParams) extends Module {
     t(TxTarget.Dct) := s.pendDct
     t.asUInt
   }
+
+  if (debug.ChiselDB.isEnabled) {
+    val row = Wire(new debug.MainPipeEntry(p))
+    row.slice := io.sliceId; row.channel := task.channel; row.opcode := task.opcode
+    row.srcID := task.srcID; row.txnID := task.txnID; row.tag := task.tag; row.set := task.set
+    row.tagAlias := task.alias; row.mshrTask := task.mshrTask; row.mshrId := task.mshrId
+    row.dirHit := dir.hit; row.dirWay := dir.way; row.clientID := dir.meta.clientID
+    row.clientAlias := dir.meta.alias; row.state := dir.meta.state.asUInt
+    row.allocate := io.mshrAlloc_s3.valid
+    debug.ChiselDB.createTable("L2MP", new debug.MainPipeEntry(p), basicDB = true)
+      .log(row, active, "MainPipe.s3", clock, reset)
+  }
 }

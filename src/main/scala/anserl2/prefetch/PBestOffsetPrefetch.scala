@@ -28,9 +28,9 @@ class PBestOffsetPrefetch(
     val busy = Output(Bool())
   })
   val recent = Module(new RecentRequestTable(p.addrBits, params))
-  private val trainDb = ChiselDB.createTable("L2PBOPTrain", new BOPTrainDbEntry(p))
-  private val issueDb = ChiselDB.createTable("L2PBOPIssue", new BOPIssueDbEntry(p))
-  private val feedbackDb = ChiselDB.createTable("L2PBOPFeedback", new BOPFeedbackDbEntry(p))
+  private val trainDb = ChiselDB.createTable("L2PBOPTrain", new BOPTrainDbEntry(p), basicDB = true)
+  private val issueDb = ChiselDB.createTable("L2PBOPIssue", new BOPIssueDbEntry(p), basicDB = true)
+  private val feedbackDb = ChiselDB.createTable("L2PBOPFeedback", new BOPFeedbackDbEntry(p), basicDB = true)
   val delay = Module(new DelayQueue(p.addrBits, params))
   val score = Module(new OffsetScoreTable(p.addrBits, params))
   recent.io.lookup <> score.io.test

@@ -425,5 +425,23 @@ class L2Cache(
   io.resources.controllers := slices.map(_.io.resources.controllers).reduce(_ +& _) +&
     PopCount(Seq(mmio.io.busy, pbopBusy, trainArb.io.held, feedbackArb.io.held, reqOffered, pftOffered, pftArb.io.held,
       upRspArb.io.held, upDatArb.io.held, upSnpArb.io.held, downReqArb.io.held, downRspArb.io.held, downDatArb.io.held))
-
+  if (debug.ChiselDB.isEnabled) {
+    debug.CacheTrace.transfer("CchiReq", io.req, clock, reset)
+    debug.CacheTrace.transfer("CchiEvt", io.evt, clock, reset)
+    debug.CacheTrace.transfer("CchiRxRsp", io.upRspIn, clock, reset)
+    debug.CacheTrace.transfer("CchiRxDat", io.upDatIn, clock, reset)
+    debug.CacheTrace.transfer("CchiTxRsp", io.upRsp, clock, reset)
+    debug.CacheTrace.transfer("CchiTxDat", io.upDat, clock, reset)
+    debug.CacheTrace.transfer("CchiSnp", io.upSnp, clock, reset)
+    val resourceTable = debug.ChiselDB.createTable("L2Resources", new ResourceStatus(p, sliceCount), basicDB = true)
+    resourceTable.log(io.resources, true.B, "L2", clock, reset)
+    val pf = Wire(new debug.CacheTrace.PrefetchCycle(p, sliceCount))
+    pf.trainingDropped := io.prefetchTrainingDropped
+    pf.delayedTrainingDropped := io.prefetchDelayedTrainingDropped
+    pf.train := io.prefetchTraining; pf.issue := io.prefetchIssued
+    pf.drop := io.prefetchDropped; pf.complete := io.prefetchCompleted
+    debug.ChiselDB.createTable("L2Prefetch", pf.cloneType, basicDB = true)
+      .log(pf, true.B, "L2", clock, reset)
+  }
+  debug.CacheTrace.physical(io.chi, d, io.l2NodeId, clock, reset)
 }
