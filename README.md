@@ -2,7 +2,7 @@
 
 AnserL2 is a standalone, non-Diplomacy L2 cache written in Chisel. It presents a Compact CHI interface to the upstream L1D, L1I and PTW agents and drives an AMBA CHI Issue E.b interface downstream.
 
-AnserL2 keeps its existing TaskBundle, L2Param-equivalent CacheParams, MSHR and MainPipe structure. The active downstream path is the copied CoupledL2 CHI stack under `src/main/scala/anserl2/chi`: E.b Message/Opcode definitions, NetworkLayer SAM, LinkLayer flit/credit/sysco control, and TXREQ/TXDAT/TXRSP/RXSNP controllers. The top-level `io.chi` port is the downstream physical CHI link. Storage ECC, DFT and MBIST are off; CHI DataCheck and Poison remain transport fields.
+AnserL2 uses one Compact CHI type source under `anserl2.compactchi` and one downstream E.b type source under `anserl2.chi`. The active Slice instantiates `chi.TXREQ/TXDAT/TXRSP/RXSNP`; receive RSP/DAT guards and forwarding are inline in `L2Slice`. Address-table selection uses `Sam.scala` directly. The top-level `io.chi` port is the physical downstream link. Storage ECC, DFT and MBIST are off; CHI DataCheck and Poison remain transport fields.
 
 
 ## Current status
@@ -10,7 +10,7 @@ AnserL2 keeps its existing TaskBundle, L2Param-equivalent CacheParams, MSHR and 
 The repository is at an initial RTL development complete milestone. The current baseline covers:
 
 - Compact CHI request, event, response, data and snoop transport;
-- CoupledL2 CHI Message/Opcode/NetworkLayer/LinkLayer stack with physical flit, flit-valid, L-Credit and sysco signals;
+- CHI Message/Opcode/LinkLayer stack and ordered SAM lookup with physical flit, flit-valid, L-Credit and sysco signals;
 - copied CoupledL2 downstream TXREQ/TXDAT/TXRSP/RXSNP control with AnserL2 TaskBundle field mapping;
 - ECC, DFT and MBIST disabled; CHI DataCheck and Poison retained;
 - four cache slices with directory and DataStorage;
@@ -27,7 +27,7 @@ The repository is at an initial RTL development complete milestone. The current 
 - Optional ChiselDB PBOP observability (`make verilog-chiseldb`); the generated DPI/SQLite writer records train/issue/feedback rows without entering control logic;
 - critical-beat early restart with partial/full replay and shared response DBID lifetime;
 - ChiselTest unit, slice and top-level regressions;
-- the `l2-test` Compact CHI Verilator frontend as a submodule (not wired into any Makefile gate; see [Native tester](#native-tester)).
+- the `l2-test` Compact CHI Verilator frontend as a submodule, exercised by `make native-test` (see [Native tester](#native-tester)).
 
 The current default L2 geometry is 1 MiB total, four slices, eight ways, 512 sets per slice, 64-byte lines, two 32-byte data beats, 16 MSHRs per slice and eight WriteBackBuffer/Snoop reservation entries per slice.
 
@@ -58,15 +58,15 @@ src/main/scala/anserl2/
   WriteBackCtl.scala          WBF/Snoop reservation and data ownership
   UpstreamRespCtl.scala       Compact CHI response DBID ownership
   MMIOBridge.scala            Non-cacheable multi-entry forwarding
-  CCHI*.scala                 Compact CHI channel adapters
-  CHI*.scala                  Downstream AMBA CHI channel adapters
-  chi/                       Copied CoupledL2 CHI message, link and downstream controllers
+  CCHI*.scala                 Compact CHI channel controllers
+  chi/                        E.b message, link and downstream controllers
+  Sam.scala                   Ordered downstream address-table selection
   compactchi/                  Reusable Compact CHI port and edge definitions
   prefetch/                    Physical PBOP implementation
   utils/                       Replacement and local helpers
 
 src/test/scala/anserl2/         ChiselTest module and integration suites
-l2-test/                        Adapted Compact CHI tester submodule (manual use only)
+l2-test/                        Native Compact CHI tester submodule
 build.sc                        Mill modules and dependency declarations
 Makefile                        Build, unit, RTL and integration targets
 ```
@@ -87,7 +87,7 @@ The versions used by `build.sc` are:
 
 The local toolchain also needs a working JDK and GNU Make. Chisel invokes CIRCT `firtool` during SystemVerilog emission. The default Chisel tool download is version 1.62.1; on Apple Silicon, use a native firtool binary through `CHISEL_FIRTOOL_PATH` when the cached default binary cannot run natively.
 
-### Native tester (manual use only)
+### Native tester
 
 The `l2-test` submodule builds a C++20 Verilator host and uses:
 
@@ -137,14 +137,14 @@ The path must point to the directory containing `firtool`, not to the binary its
 
 ## Test targets
 
-Scala test gates call Mill directly. Unit-gate counts/timings in the table below are historical; the integration row was rechecked after removing five redundant smoke cases. The full unit count and runtime have not been remeasured after this pruning. Native RTL/DPI acceptance has its own runner and JSON evidence below.
+Scala test gates call Mill directly. The complete post-cleanup run passed 55 suites / 332 tests; its logs and source hashes are in `build/verification/dedup/`. Other target timings below are historical measurements, except the noted integration recheck. Native RTL/DPI acceptance has its own runner and JSON evidence below.
 
 | Target | Scope | Suites / tests | Wall time (M-series, measured 2026-10-27; integration and unit 2026-10-28) | Use |
 | --- | --- | --- | --- | --- |
 | `make unit-fast` | explicit allowlist: `MainPipeSpec`, `MSHRCtlSpec`, `RequestBufferSpec`, `RequestArbSpec`, `CCHIRXREQSpec`, `prefetch.PBestOffsetPrefetchSpec` | 6 / 139 | ~6 min | daily development |
 | `make unit-focused` | `unit-fast` plus `PrefetchConflictSpec`, `PrefetchArbitrationSpec`, `CompactChiIdLayoutSpec`, `L2CacheSpec`, `L2SliceSpec`, `EvictSpec`, `IndexedTreadleSpec` | 13 / 163 | ~17 min | commit gate |
 | `make test-integration` | `L2CacheIntegrationSpec` + `CoreIntegrationSpec` (not in `unit-focused`) | 2 / 18 | 12 min 26 s (post-pruning recheck) | top-level integration |
-| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | **54 / 337** | **58 min 33 s** | release gate |
+| `make unit` / `make test` | every suite, including the slow top-level `L2CacheSpec`, `L2CacheIntegrationSpec` and `CoreIntegrationSpec` | **55 / 332** | **40 min 59 s** (post-cleanup; native build ran concurrently) | release gate |
 
 The release gates were rerun on `main` at merge commit **`47dcd92`** (`rtlCommit`): **54 suites / 337 tests, all passed**, independent integration **2 suites / 23 tests, all passed**, and `make verilog` elaboration passed. The unit log reports 58 min 22 s of test runtime; the complete `make unit` command took 58 min 33 s. Main logs are `../temp/downstream-copy/main-unit.log`, `main-integration.log` and `main-elaboration.log`. `main-release-acceptance.json` and `main-merge-source-hashes.json` in that directory bind the results to the merged source; no RTL/test/build source changed during the gates. This validates the E.b behavior covered by the tests and does not claim cycle equivalence with the reference implementation.
 
