@@ -1261,6 +1261,16 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
       t.homeSnoop(DownstreamSnoopOpcode.SnpShared, b, 354); respData(354, 5, bw)
       t.homeSnoop(DownstreamSnoopOpcode.SnpClean, b, 355); resp(355, 1)
       t.hit(b, 3, bw)
+      // E.b SnpCleanInvalid on a clean SC hit takes the simple RSP-only path:
+      // no Core client, no data, no forwarding. Its final I state is checked
+      // behaviorally by a real Home miss, not inferred from seeing any response.
+      t.homeSnoop(DownstreamSnoopOpcode.SnpCleanInvalid, b, 357); resp(357, 0)
+      val cleanReads = t.downReqs.size
+      t.acquire(b, 6, bw, resp = 1)
+      t.readDone(6, bw)
+      t.idle()
+      t.downReqs.size shouldBe cleanReads + 1
+      t.upSnps shouldBe 0
 
       // e: the Core holds UC and writes it; SnpShared becomes SnpToShared and the
       // Core's SnpRespData_SC_PD goes downstream as SC_PD with the Core data.
