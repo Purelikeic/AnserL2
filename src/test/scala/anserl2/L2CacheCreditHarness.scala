@@ -17,8 +17,10 @@ class L2CacheCreditHarness(
   d: ChiParams = ChiParams(),
   p: CacheParams = CacheParams(),
   sliceCount: Int = 4,
-  prefetchConfig: prefetch.PrefetchConfig = prefetch.PrefetchConfig()
+  prefetchConfig: prefetch.PrefetchConfig = prefetch.PrefetchConfig(),
+  syscoAckDelay: Int = 1
 ) extends Module {
+  require(syscoAckDelay > 0)
   val cache = Module(new L2Cache(c, d, p, sliceCount, prefetchConfig))
   val io = IO(cache.io.cloneType)
   io <> cache.io
@@ -62,7 +64,13 @@ class L2CacheCreditHarness(
   }
   cache.io.chi.tx.linkactiveack := homeAck
   // SPEC: IHI0050E.b §15.2: the Home follows the four-phase coherency request.
-  cache.io.chi.syscoack := RegNext(cache.io.chi.syscoreq, false.B)
+  // Home response delay is a fixture choice, not a CHI-mandated latency.
+  val homeSyscoack = (0 until syscoAckDelay).foldLeft(cache.io.chi.syscoreq) {
+    (request, _) => RegNext(request, false.B)
+  }
+  val physicalSYSCOACK = IO(Output(Bool()))
+  physicalSYSCOACK := homeSyscoack
+  cache.io.chi.syscoack := homeSyscoack
   cache.io.chi.rxsactive := true.B
   cache.io.chi.rx.linkactivereq := true.B
   val rxState = LinkState(Mux(cache.io.chi.rx.linkactiveack, LinkStates.RUN, LinkStates.ACTIVATE))
