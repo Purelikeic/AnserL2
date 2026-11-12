@@ -27,7 +27,7 @@ compile:
 unit:
 	$(MILL) anserL2.test
 
-# Fast unit tests: 6 suites / 139 tests (~6 min). Daily development.
+# Explicit daily module allowlist. Counts and timings come from the test report.
 unit-fast:
 	$(MILL) anserL2.test.testOnly \
 		anserl2.MainPipeSpec \
@@ -37,7 +37,7 @@ unit-fast:
 		anserl2.CCHIRXREQSpec \
 		anserl2.prefetch.PBestOffsetPrefetchSpec
 
-# Focused unit tests: 13 suites / 163 tests (~17 min). Commit gate.
+# Explicit focused allowlist for commit checks; not a full discovered regression.
 unit-focused:
 	$(MILL) anserL2.test.testOnly \
 		anserl2.MainPipeSpec \

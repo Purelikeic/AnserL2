@@ -439,6 +439,12 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   snoopQueue.io.enq.bits.chiOpcode := Mux(taskReg(snoopId).channel === TaskChannel.Snp,
     DownstreamSnoopTable.reverseSnoop(taskReg(snoopId).chiOpcode, dirReg(snoopId).meta.state), requestSnoop)
   snoopQueue.io.enq.bits.targetID := dirReg(snoopId).meta.clientID
+  when (snoopQueue.io.enq.fire) {
+    // Only the selected old client must be live; other ways may be unowned.
+    assert(validReg(snoopId) && stateReg(snoopId).w_replResp &&
+      dirReg(snoopId).meta.client && dirReg(snoopId).meta.state =/= CacheState.I,
+      "reverse Snoop has no live saved client snapshot")
+  }
   snoopQueue.io.enq.bits.snoopTxnID := snoopId
   snoopQueue.io.enq.bits.traceTag := Mux(taskReg(snoopId).channel === TaskChannel.Snp,
     taskReg(snoopId).traceTag, taskReg(snoopId).upstreamTraceTag)
@@ -911,6 +917,14 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   when (io.mshrTask.fire) {
     val firedTask = io.mshrTask.bits
     val firedId = firedTask.mshrId
+    when (firedTask.replaceData) {
+      // replaceData can name a complete high receive slot before it is copied,
+      // or the MSHR's low WBB slot after capture. Victim TXDAT uses only low.
+      val receiveComplete = snoopDataMaskReg(firedId) === Fill(p.beatCount, 1.U(1.W))
+      assert(validReg(firedId) && (victimDataReadyReg(firedId) ||
+        !firedTask.sendVictimData && receiveComplete),
+        "buffered task has no complete live owner data")
+    }
     when (firedTask.prefetchMergedDemand) { taskReg(firedId).prefetchMergedDemand := false.B }
     when (firedTask.sendVictimReq) {
       stateReg(firedId).s_victimreq := true.B

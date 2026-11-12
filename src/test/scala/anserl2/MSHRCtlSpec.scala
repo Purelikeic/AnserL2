@@ -1438,6 +1438,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       driveAlloc(dut, 1, 0x22, hit = true)
       dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
       dut.io.mshrAlloc_s3.bits.dirResult.meta.client.poke(true.B)
+      dut.io.mshrAlloc_s3.bits.dirResult.meta.state.poke(CacheState.SC)
       dut.io.mshrAlloc_s3.valid.poke(true.B)
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
