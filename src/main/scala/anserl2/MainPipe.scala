@@ -204,7 +204,9 @@ class MainPipe(p: CacheParams) extends Module {
   // Victim must not hold it back; the full-line replay keeps the protection.
   val victimBlocksRefill = refillDataAvailable && !task.earlyRefill && !task.denied && !task.dirHit &&
     io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimComplete
-  val dirtyVictimCapture = victimBlocksRefill && !io.replResp_s3.bits.meta.client
+  // A completed reverse-Snoop copy is newer than DataStorage. Do not capture
+  // that stale array line again while the Victim is waiting to write back.
+  val dirtyVictimCapture = victimBlocksRefill && !io.replResp_s3.bits.meta.client && !task.replaceData
   val replayDataValid = refillDataAvailable && !victimBlocksRefill && !task.replProbe
   val installRefill = replayDataValid && !task.denied && !task.earlyRefill &&
     task.opcode =/= InternalOpcode.MakeUnique && !readUniqueNoData

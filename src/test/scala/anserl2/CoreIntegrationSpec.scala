@@ -384,6 +384,131 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     }
   }
 
+  for (ownerAlias <- 1 to 3) {
+    it should s"recall victim alias $ownerAlias when a full set is replaced by alias zero" taggedAs(SlowTest) in {
+      run(dut => {
+        // Both ways hold real Core clients. Any valid replacement choice must
+        // recall one of these independent owner records, never the new address.
+        for (slice <- 0 until 4) {
+          val base = BigInt(0x10000 + ownerAlias * 0x2000 + slice * 64)
+          val oldLines = Seq(base, base + 0x200) // Same set/Slice, different tags.
+          val newLine = base + 0x400
+          val dirty = oldLines.zipWithIndex.map { case (addr, way) =>
+            addr -> Seq((BigInt(1) << (200 + way)) + ownerAlias * 0x100 + slice,
+              (BigInt(1) << (248 - way)) + 0xa500 + ownerAlias * 4 + way)
+          }.toMap
+          for ((addr, index) <- oldLines.zipWithIndex) {
+            dut.io.downTxRsp.ready.poke(false.B)
+            request(dut, CompactChiOpcode.Req.ReadUnique, addr, 40 + index, alias = ownerAlias)
+            val initial = Seq(BigInt(0x100 + index), BigInt(0x200 + index))
+            homeRead(dut, DownstreamOpcode.ReadUnique, addr, initial, resp = 2, dbid = 90 + index)
+            waitFor(dut, "owner refill CompAck")(dut.io.downTxRsp.valid.peek().litToBoolean)
+            dut.io.downTxRsp.bits.opcode.expect(DownstreamResponseOpcode.CompAck)
+            dut.io.downTxRsp.bits.txnID.expect((90 + index).U)
+            dut.io.downTxRsp.ready.poke(true.B)
+            dut.clock.step()
+            val dbid = coreData(dut, 40 + index, initial, resp = 2)
+            coreRsp(dut, CompactChiOpcode.Rsp.CompAck, dbid)
+            waitFor(dut, "old owner drains")(dut.io.resources.mshrs.peek().litValue == 0)
+          }
+          val fresh = Seq((BigInt(1) << 221) + 0x3333, (BigInt(1) << 250) + 0x4444)
+          dut.io.downTxRsp.ready.poke(false.B)
+          dut.io.downReq.ready.poke(false.B)
+          request(dut, CompactChiOpcode.Req.ReadUnique, newLine, 42, alias = 0)
+          // homeRead consumes exactly the incoming read; stop a later Victim REQ
+          // until its identity can be checked independently below.
+          waitFor(dut, "new-line read offer")(dut.io.downReq.valid.peek().litToBoolean)
+          dut.io.downReq.ready.poke(true.B)
+          homeRead(dut, DownstreamOpcode.ReadUnique, newLine, fresh, resp = 2, dbid = 92)
+          dut.io.downReq.ready.poke(false.B)
+          waitFor(dut, "replacement read CompAck")(dut.io.downTxRsp.valid.peek().litToBoolean)
+          dut.io.downTxRsp.bits.opcode.expect(DownstreamResponseOpcode.CompAck)
+          dut.io.downTxRsp.bits.txnID.expect(92.U)
+          dut.io.downTxRsp.ready.poke(true.B)
+          dut.clock.step()
+          waitFor(dut, "Victim Snoop")(dut.io.upSnp.valid.peek().litToBoolean)
+          val snp = dut.io.upSnp.bits
+          val victim = snp.addr.peek().litValue << 3
+          withClue("Victim address must name an existing owner, not the new request: ") {
+            oldLines should contain(victim)
+          }
+          val snpTxn = snp.txnID.peek().litValue
+          for (_ <- 0 until 3) {
+            dut.io.upSnp.valid.expect(true.B)
+            snp.opcode.expect(CompactChiOpcode.Snp.SnpToInvalid)
+            snp.addr.expect((victim >> 3).U)
+            snp.tagAlias.expect(ownerAlias.U)
+            snp.tgtID.expect(core.U)
+            snp.txnID.expect(snpTxn.U)
+            dut.clock.step()
+          }
+          dut.io.upSnp.ready.poke(true.B)
+          dut.clock.step()
+          dut.io.upSnp.ready.poke(false.B)
+          dut.io.downTxDat.ready.poke(false.B)
+          for (beat <- 0 until 2) {
+            val data = dut.io.upDatIn.bits
+            data.opcode.poke(CompactChiOpcode.Dat.SnpRespData)
+            data.srcID.poke(core.U)
+            data.tgtID.poke(l2.U)
+            data.txnID.poke(snpTxn.U)
+            data.dataID.poke(beat.U)
+            data.resp.poke(4.U) // I_PD: old Core store intent goes back to Home.
+            data.respErr.poke(0.U)
+            data.traceTag.poke(false.B)
+            data.byteEnable.poke(((BigInt(1) << 32) - 1).U)
+            data.data.poke(dirty(victim)(beat).U)
+            dut.io.upDatIn.valid.poke(true.B)
+            waitFor(dut, "Victim Snoop data ready")(dut.io.upDatIn.ready.peek().litToBoolean)
+            dut.clock.step()
+            dut.io.upDatIn.valid.poke(false.B)
+          }
+          waitFor(dut, "dirty Victim WriteBackFull")(dut.io.downReq.valid.peek().litToBoolean)
+          val wb = dut.io.downReq.bits
+          wb.opcode.expect(DownstreamOpcode.WriteBackFull)
+          wb.addr.expect(victim.U)
+          wb.expCompAck.expect(false.B)
+          val wbTxn = wb.txnID.peek().litValue
+          dut.io.downReq.ready.poke(true.B)
+          dut.clock.step()
+          val rsp = dut.io.downRsp.bits
+          rsp.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+          rsp.txnID.poke(wbTxn.U)
+          rsp.srcID.poke(home.U)
+          rsp.tgtID.poke(l2.U)
+          rsp.dbID.poke(93.U)
+          rsp.resp.poke(0.U)
+          rsp.respErr.poke(0.U)
+          rsp.pCrdType.poke(0.U)
+          rsp.traceTag.poke(false.B)
+          dut.io.downRsp.valid.poke(true.B)
+          waitFor(dut, "Victim DBID ready")(dut.io.downRsp.ready.peek().litToBoolean)
+          dut.clock.step()
+          dut.io.downRsp.valid.poke(false.B)
+          for (beat <- 0 until 2) {
+            waitFor(dut, "Victim CopyBack data")(dut.io.downTxDat.valid.peek().litToBoolean)
+            val data = dut.io.downTxDat.bits
+            data.opcode.expect(DownstreamDataOpcode.CopyBackWrData)
+            data.txnID.expect(93.U)
+            data.tgtID.expect(home.U)
+            data.dataID.expect((beat * 2).U)
+            data.data.expect(dirty(victim)(beat).U)
+            data.resp.expect(6.U)
+            dut.io.downTxDat.ready.poke(true.B)
+            dut.clock.step()
+            dut.io.downTxDat.ready.poke(false.B)
+          }
+          dut.io.downTxDat.ready.poke(true.B)
+          val newDbid = coreData(dut, 42, fresh, resp = 2)
+          coreRsp(dut, CompactChiOpcode.Rsp.CompAck, newDbid)
+          waitFor(dut, "replacement drains")(dut.io.resources.mshrs.peek().litValue == 0)
+          dut.io.resources.writebacks.expect(0.U)
+          dut.io.resources.responses.expect(0.U)
+        }
+      }, aliasBits = 2)
+    }
+  }
+
   it should "reject an unsupported Core opcode at the boundary" taggedAs(SlowTest) in {
     assertThrows[ChiselAssertionError] {
       run { dut =>

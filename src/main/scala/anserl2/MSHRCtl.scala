@@ -876,9 +876,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.beatMask := Mux(earlySentReg(replayId),
     Fill(p.beatCount, 1.U(1.W)) & ~UIntToOH(taskReg(replayId).off(5), p.beatCount),
     Fill(p.beatCount, 1.U(1.W)))
+  // A miss can also own freshly recalled Victim bytes in its low WBB slot.
+  // Keep that source after the high receive slot's mask is retired.
   replayTask.replaceData := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)) ||
-    dirReg(replayId).hit && victimDataReadyReg(replayId)
-  replayTask.writeBackId := Mux(dirReg(replayId).hit && victimDataReadyReg(replayId) &&
+    victimDataReadyReg(replayId)
+  replayTask.writeBackId := Mux(victimDataReadyReg(replayId) &&
     snoopDataMaskReg(replayId) =/= Fill(p.beatCount, 1.U(1.W)), replayId, snoopDataIdReg(replayId))
   replayTask.victimComplete := victimCompleteReg(replayId)
   replayTask.denied := deniedReg(replayId)

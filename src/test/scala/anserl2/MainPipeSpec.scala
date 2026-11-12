@@ -846,6 +846,11 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.refillBufResp_s3.valid.poke(true.B)
       dut.io.dsReq_s3.valid.expect(true.B) // WriteEvictOrEvict may request clean data
       dut.io.dsReq_s3.bits.wen.expect(false.B)
+      // Once the Victim bytes were copied to the WBB, the same blocked
+      // refill must neither overwrite them with the older DataStorage line
+      // nor install the incoming refill before the Victim finishes.
+      dut.io.taskFromArb_s2.bits.replaceData.poke(true.B)
+      dut.io.dsReq_s3.valid.expect(false.B)
       dut.io.cchiTXDATTask.valid.expect(false.B)
       dut.io.metaWReq.valid.expect(false.B)
       dut.io.mshrDone.valid.expect(false.B)
