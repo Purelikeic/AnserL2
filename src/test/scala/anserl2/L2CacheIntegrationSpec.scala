@@ -65,7 +65,10 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
 
     private def fire(v: Bool, r: Bool): Boolean = v.peek().litToBoolean && r.peek().litToBoolean
 
+    var observeCycle: () => Unit = () => ()
+
     def tick(): Unit = {
+      observeCycle()
       val q = dut.io.downReq
       if (fire(q.valid, q.ready))
         downReqs += DReq(q.bits.opcode.peek().litValue, q.bits.addr.peek().litValue,
@@ -298,12 +301,216 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
-  private def runTop(d: ChiParams = ChiParams())(body: (L2CacheCreditHarness, Top) => Unit): Unit =
-    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), d, tp)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+  private def runTop(d: ChiParams = ChiParams(), p: CacheParams = tp)(body: (L2CacheCreditHarness, Top) => Unit): Unit =
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), d, p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       val t = new Top(dut)
       for (_ <- 0 until 3) t.tick()
       body(dut, t)
     }
+
+  it should "flush dirty L2 and Core lines before disconnecting and refill after reactivation" taggedAs(SlowTest) in {
+    runTop(p = tp.copy(debugObservation = true)) { (dut, t) =>
+      t.until("reset scan")(dut.io.resources.ready.peek().litToBoolean)
+      val localLines = (0 until 4).map(s => BigInt(0x4000 + s * 64))
+      val coreLines = (0 until 4).map(s => BigInt(0x4100 + s * 64))
+      val lines = localLines ++ coreLines
+      val expected = lines.zipWithIndex.map { case (addr, i) =>
+        addr -> Seq((BigInt(1) << (192 + i)) + 0xa500 + i,
+          (BigInt(1) << (240 - i)) + 0x5a00 + i)
+      }.toMap
+      var delayedAck = BigInt(0)
+      for (s <- 0 until 4) {
+        t.acquire(localLines(s), 1 + s, expected(localLines(s)), resp = 6)
+        t.readDone(1 + s, expected(localLines(s)))
+        t.idle()
+        val txn = 8 + s
+        val initial = Seq(BigInt(0x1100 + s), BigInt(0x2200 + s))
+        val before = t.downReqs.size
+        t.issue(coreLines(s), txn, CompactChiOpcode.Req.ReadUnique, expData = Some(true))
+        t.until("Core ownership read")(t.downReqs.size == before + 1)
+        val read = t.downReqs.last
+        read.op shouldBe DownstreamOpcode.ReadUnique.litValue
+        read.addr shouldBe coreLines(s)
+        t.downData(read.txn, DownstreamDataOpcode.CompData, initial, resp = 2, dbid = 60 + s)
+        t.readDone(txn, initial)
+        t.until("Home read CompAck")(t.downRsps.exists(_.txn == 60 + s))
+        if (s == 3) delayedAck = t.upDatDbid(txn)
+        else t.coreRsp(CompactChiOpcode.Rsp.CompAck, t.upDatDbid(txn))
+        t.idle()
+      }
+      // Core stores are independent intent. L2 still has the initial clean
+      // bytes for coreLines; only the Snoop data below supplies the new bytes.
+      val reqStart = t.downReqs.size
+      val upDataStart = t.upDats.size
+      val acknowledged = scala.collection.mutable.Set.empty[BigInt]
+      val recalled = scala.collection.mutable.Set.empty[BigInt]
+      val writes = scala.collection.mutable.Map.empty[BigInt, BigInt] // Home DBID -> address
+      val physicalBeats = scala.collection.mutable.Map.empty[BigInt, Set[Int]]
+      var reqCursor = reqStart
+      var snpCursor = 0
+      var checkExit = true
+      t.observeCycle = () => {
+        if (checkExit) {
+          // E.b §15.2.1: SYSCOREQ can fall only on a cycle after all CopyBack
+          // packets were sent. Observe physical FLITV, not Home FIFO ready.
+          if (!dut.io.chi.syscoreq.peek().litToBoolean) {
+            physicalBeats.values.map(_.size).sum shouldBe 16
+            recalled.toSet shouldBe coreLines.toSet
+          }
+          t.upDats.size shouldBe upDataStart
+          t.upRsps shouldBe empty // Internal scan must not emit Core CompCMO.
+          if (dut.io.upSnp.valid.peek().litToBoolean) {
+            dut.io.upSnp.bits.srcID.expect(1.U)
+            dut.io.upSnp.bits.tgtID.expect(2.U)
+            dut.io.upSnp.bits.tagAlias.expect(0.U)
+          }
+          val packet = dut.physicalTXData
+          if (packet.valid.peek().litToBoolean &&
+            packet.bits.opcode.peek().litValue == DownstreamDataOpcode.CopyBackWrData.litValue) {
+            val dbid = packet.bits.txnID.peek().litValue
+            withClue("CopyBack must follow a Home DBID grant: ") { writes.contains(dbid) shouldBe true }
+            val addr = writes(dbid)
+            val id = packet.bits.dataID.peek().litValue.toInt
+            Set(0, 2) should contain(id)
+            val previous = physicalBeats.getOrElse(dbid, Set.empty[Int])
+            previous should not contain id
+            packet.bits.srcID.expect(1.U)
+            packet.bits.tgtID.expect(home.U)
+            packet.bits.resp.expect(6.U) // UC_PD
+            packet.bits.respErr.expect(0.U)
+            packet.bits.be.expect(((BigInt(1) << 32) - 1).U)
+            packet.bits.data.expect(expected(addr)(id / 2).U)
+            packet.bits.dataCheck.expect(ChiTestIntegrity.oddParity(expected(addr)(id / 2)).U)
+            physicalBeats(dbid) = previous + id
+          }
+        }
+      }
+      dut.io.downReq.ready.poke(false.B)
+      dut.io.downTxDat.ready.poke(false.B)
+      dut.io.upSnp.ready.poke(false.B)
+      dut.io.flush.poke(true.B)
+      for (_ <- 0 until 12) {
+        dut.io.flushDone.expect(false.B)
+        dut.io.chi.syscoreq.expect(true.B)
+        t.tick()
+      }
+      // The outstanding Core CompAck must drain before its Slice starts scanning.
+      t.coreRsp(CompactChiOpcode.Rsp.CompAck, delayedAck)
+      dut.io.downReq.ready.poke(true.B)
+      dut.io.upSnp.ready.poke(true.B)
+
+      def service(): Unit = {
+        while (snpCursor < t.upSnpLog.size) {
+          val (op, txn, rawAddr) = t.upSnpLog(snpCursor)
+          snpCursor += 1
+          val addr = rawAddr << 3
+          coreLines should contain(addr)
+          recalled should not contain addr
+          op shouldBe CompactChiOpcode.Snp.SnpToInvalid.litValue
+          recalled += addr
+          t.coreData(CompactChiOpcode.Dat.SnpRespData, txn, expected(addr), resp = 4)
+        }
+        while (reqCursor < t.downReqs.size) {
+          val req = t.downReqs(reqCursor)
+          reqCursor += 1
+          req.op shouldBe DownstreamOpcode.WriteBackFull.litValue
+          lines should contain(req.addr)
+          acknowledged should not contain req.addr
+          req.expCompAck shouldBe false
+          req.src shouldBe 1
+          req.tgt shouldBe home
+          downSlice(req.txn) shouldBe ((req.addr >> 6) & 3).toInt
+          val dbid = 100 + writes.size
+          acknowledged += req.addr
+          writes(BigInt(dbid)) = req.addr
+          t.response(req.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = dbid)
+        }
+        t.tick()
+      }
+      var cycles = 0
+      while (!dut.io.downTxDat.valid.peek().litToBoolean && cycles < 300) {
+        service()
+        cycles += 1
+      }
+      dut.io.downTxDat.valid.expect(true.B)
+      val held = dut.io.downTxDat.bits.peek()
+      // One physical packet may already reside in the credit-backed Home FIFO;
+      // the remaining packet cannot be sent until the Home consumes that slot.
+      for (_ <- 0 until 8) {
+        dut.io.downTxDat.valid.expect(true.B)
+        dut.io.downTxDat.bits.expect(held)
+        dut.io.chi.syscoreq.expect(true.B)
+        service()
+      }
+      dut.io.downTxDat.ready.poke(true.B)
+      cycles = 0
+      while ((!dut.io.flushDone.peek().litToBoolean || t.downDats.size != 16 ||
+        dut.io.chi.syscoreq.peek().litToBoolean) && cycles < 600) {
+        service()
+        cycles += 1
+      }
+      dut.io.flushDone.expect(true.B)
+      dut.io.chi.syscoreq.expect(false.B)
+      acknowledged.toSet shouldBe lines.toSet
+      recalled.toSet shouldBe coreLines.toSet
+      t.downReqs.drop(reqStart).size shouldBe 8
+      t.downDats.size shouldBe 16
+      for ((dbid, addr) <- writes) {
+        val beats = t.downDats.filter(_.txn == dbid)
+        beats.map(_.id).sorted shouldBe Seq(0, 2)
+        beats.sortBy(_.id).map(_.data).toSeq shouldBe expected(addr)
+      }
+      t.until("all resources drain")(dut.io.resources.elements.filter(_._1 != "ready")
+        .values.forall(_.peek().litValue == 0))
+      for (set <- 0 until tp.sets; way <- 0 until tp.ways) {
+        dut.io.directorySet.poke(set.U)
+        dut.io.directoryWay.poke(way.U)
+        for (entry <- dut.io.directoryEntries) {
+          entry.state.expect(0.U)
+          entry.client.expect(false.B)
+        }
+      }
+      // A fresh cacheable request stays offered while flush is high; it must
+      // not enter the disconnected cache. Release flush without withdrawing it.
+      val pending = dut.io.req.bits
+      pending.opcode.poke(CompactChiOpcode.Req.ReadOnce)
+      pending.addr.poke(lines.head.U)
+      pending.txnID.poke(32.U)
+      pending.srcID.poke(2.U)
+      pending.tgtID.poke(1.U)
+      pending.size.poke(6.U)
+      pending.tagAlias.poke(0.U)
+      pending.order.poke(0.U)
+      pending.ns.poke(false.B)
+      pending.memAttr.poke(0.U)
+      pending.excl.poke(false.B)
+      pending.expCompData.poke(true.B)
+      pending.expCompStash.poke(false.B)
+      pending.wayValid.poke(false.B)
+      pending.traceTag.poke(false.B)
+      dut.io.req.valid.poke(true.B)
+      for (_ <- 0 until 6) {
+        dut.io.req.ready.expect(false.B)
+        dut.io.chi.syscoreq.expect(false.B)
+        dut.io.downReq.valid.expect(false.B)
+        t.tick()
+      }
+      checkExit = false
+      dut.io.flush.poke(false.B)
+      // acquire re-presents the identical held request and handshakes it once.
+      // Each Home answer is permitted only after all its writeback bytes were
+      // checked above, and every address must miss rather than use stale data.
+      for ((addr, i) <- lines.zipWithIndex) {
+        t.acquire(addr, 32 + i, expected(addr), resp = 1)
+        dut.io.chi.syscoreq.expect(true.B)
+        t.readDone(32 + i, expected(addr))
+        t.idle()
+      }
+      t.downReqs.size shouldBe reqStart + 8 + lines.size
+      t.upSnps shouldBe coreLines.size
+      dut.io.flushDone.expect(false.B)
+    }
+  }
 
   it should "clean a dirty line with CleanShared, then drop it with CleanInvalid" taggedAs(FocusedTest, SlowTest) in {
     runTop() { (_, t) =>

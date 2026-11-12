@@ -34,9 +34,9 @@ for profiles, configuration and checker boundaries.
 
 The local baseline passes ChiselTest and six bounded native profiles with
 independent data/coherence/resource checks and ChiselDB/VCD alignment. This is
-not full protocol signoff or Core/DiffTest acceptance. Arbitrary same-line
-interleavings, dirty-line flush/drain validation and workload performance qualification
-remain open; synthetic traffic results are not Core IPC measurements.
+not full protocol signoff or Core/DiffTest acceptance. General same-line/flush
+race interleavings and workload performance qualification remain open; synthetic
+traffic results are not Core IPC measurements.
 
 Atomic/AMO, WriteUnique, virtual-address prefetching, storage ECC, DFT and MBIST
 are outside the current scope. CHI DataCheck, Poison and RespErr remain supported

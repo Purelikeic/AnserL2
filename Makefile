@@ -54,7 +54,7 @@ unit-focused:
 		anserl2.EvictSpec \
 		anserl2.IndexedTreadleSpec
 
-# Top-level L2Cache integration tests (2 suites / 18 tests). Not in unit-focused.
+# Top-level L2Cache integration tests (2 suites / 22 tests). Not in unit-focused.
 test-integration:
 	$(MILL) anserL2.test.testOnly anserl2.L2CacheIntegrationSpec anserl2.CoreIntegrationSpec
 

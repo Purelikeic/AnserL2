@@ -26,6 +26,9 @@ class L2CacheCreditHarness(
   // physical FLITV, distinct from later consumption of the Home receive FIFO.
   val physicalWritePackets = IO(Output(UInt(32.W)))
   val physicalDat = ChiTestWire.unpack(cache.io.chi.tx.dat.flit, new CHIDAT(d))
+  val physicalTXData = IO(Output(Valid(new CHIDAT(d))))
+  physicalTXData.valid := cache.io.chi.tx.dat.flitv
+  physicalTXData.bits := physicalDat
   val writeFlit = cache.io.chi.tx.dat.flitv && physicalDat.opcode === 3.U
   val writePacketCount = RegInit(0.U(32.W))
   when (writeFlit) { writePacketCount := writePacketCount + 1.U }
