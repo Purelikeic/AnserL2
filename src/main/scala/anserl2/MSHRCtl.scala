@@ -430,7 +430,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   snoopQueue.io.enq.valid := snoopValid && !snoopBlockedByResp && !pendingWbf(snoopId) && snoopQueue.io.count === 0.U
   snoopQueue.io.enq.bits.address := CacheAddress.restore(snoopTag, taskReg(snoopId).set,
     io.sliceId, 0.U(p.lineOffsetBits.W))
-  snoopQueue.io.enq.bits.tagAlias := taskReg(snoopId).alias
+  // The Snoop targets the directory's old client, not the triggering request's alias.
+  snoopQueue.io.enq.bits.tagAlias := dirReg(snoopId).meta.alias
   val discardTarget = taskReg(snoopId).channel === TaskChannel.Req && dirReg(snoopId).hit &&
     (taskReg(snoopId).opcode === InternalOpcode.MakeUnique || taskReg(snoopId).opcode === InternalOpcode.MakeInvalid)
   val requestSnoop = Mux(discardTarget, CompactChiOpcode.Snp.SnpMakeInvalid,

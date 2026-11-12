@@ -34,8 +34,8 @@ for profiles, configuration and checker boundaries.
 
 The local baseline passes ChiselTest and six bounded native profiles with
 independent data/coherence/resource checks and ChiselDB/VCD alignment. This is
-not full protocol signoff or Core/DiffTest acceptance. Nonzero-alias end-to-end
-acceptance, dirty-line flush/drain validation and workload performance qualification
+not full protocol signoff or Core/DiffTest acceptance. Arbitrary same-line
+interleavings, dirty-line flush/drain validation and workload performance qualification
 remain open; synthetic traffic results are not Core IPC measurements.
 
 Atomic/AMO, WriteUnique, virtual-address prefetching, storage ECC, DFT and MBIST

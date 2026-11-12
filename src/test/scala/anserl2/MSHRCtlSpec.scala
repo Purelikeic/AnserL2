@@ -2080,6 +2080,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.msInfo(0).bits.aliasTask.expect(true.B)
       dut.io.cchiSnoopTask.valid.expect(true.B)
       dut.io.cchiSnoopTask.bits.chiOpcode.expect(CompactChiOpcode.Snp.SnpToInvalid)
+      dut.io.cchiSnoopTask.bits.tagAlias.expect(0.U)
       dut.io.cchiSnoopTask.ready.poke(true.B)
       dut.clock.step()
       // after the probe retires, the replay resolves the alias
@@ -2129,6 +2130,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.msInfo(1).bits.aliasTask.expect(true.B)
       dut.io.snp.valid.expect(true.B)
       dut.io.snp.bits.opcode.expect(CompactChiOpcode.Snp.SnpToInvalid)
+      dut.io.snp.bits.tagAlias.expect(2.U)
       dut.io.snp.bits.addr.expect((lineAddr >> 3).U)
     }
   }

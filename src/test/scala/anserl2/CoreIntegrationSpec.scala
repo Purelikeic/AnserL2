@@ -17,8 +17,9 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   private val core = 2
   private val home = 8
 
-  private def run(body: L2CacheCreditHarness => Unit): Unit =
-    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p)).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+  private def run(body: L2CacheCreditHarness => Unit, aliasBits: Int = 1): Unit =
+    test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = aliasBits), ChiParams(),
+      p.copy(aliasBits = aliasBits))).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(l2.U)
       dut.io.homeNodeId.poke(home.U)
       dut.io.flush.poke(false.B)
@@ -50,7 +51,8 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     withClue(s"$what: timeout after $cycles cycles: ") { cond shouldBe true }
   }
 
-  private def request(dut: L2CacheCreditHarness, opcode: UInt, addr: BigInt, txn: Int): Unit = {
+  private def request(dut: L2CacheCreditHarness, opcode: UInt, addr: BigInt, txn: Int,
+                      alias: Int = 0): Unit = {
     val r = dut.io.req.bits
     r.opcode.poke(opcode)
     r.addr.poke(addr.U)
@@ -58,7 +60,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     r.srcID.poke(core.U)
     r.tgtID.poke(l2.U)
     r.txnID.poke(txn.U)
-    r.tagAlias.poke(0.U)
+    r.tagAlias.poke(alias.U)
     r.ns.poke(false.B)
     r.order.poke(0.U)
     r.memAttr.poke(0.U)
@@ -286,6 +288,99 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         dut.clock.step()
       }
       dut.io.resources.mshrs.expect(0.U)
+    }
+  }
+
+  for (ownerAlias <- 1 to 3) {
+    it should s"recall owner alias $ownerAlias before granting alias zero in every Slice" taggedAs(SlowTest) in {
+      run(dut => {
+        // Two alias bits deliberately differ from PA[13:12]. A two-bit test
+        // catches both alias truncation and selecting the new request's zero.
+        for (slice <- 0 until 4) {
+          val addr = BigInt(0x4000 + slice * 64)
+          val initial = Seq(BigInt(0x10203040 + slice), (BigInt(1) << 248) + ownerAlias)
+          // Independent Core store intent: neither beat comes from DUT output.
+          val dirty = Seq(initial.head ^ BigInt("fedcba9876543210", 16),
+            initial(1) ^ (BigInt(0xa5 + slice) << 120))
+          val firstTxn = 16 + slice * 4
+          dut.io.downTxRsp.ready.poke(false.B)
+          request(dut, CompactChiOpcode.Req.ReadUnique, addr, firstTxn, alias = ownerAlias)
+          homeRead(dut, DownstreamOpcode.ReadUnique, addr, initial, resp = 2, dbid = 80 + slice)
+          waitFor(dut, "Home read CompAck")(dut.io.downTxRsp.valid.peek().litToBoolean)
+          dut.io.downTxRsp.bits.opcode.expect(DownstreamResponseOpcode.CompAck)
+          dut.io.downTxRsp.bits.txnID.expect((80 + slice).U)
+          dut.io.downTxRsp.bits.tgtID.expect(home.U)
+          dut.io.downTxRsp.ready.poke(true.B)
+          dut.clock.step()
+          val firstDbid = coreData(dut, firstTxn, initial, resp = 2)
+          coreRsp(dut, CompactChiOpcode.Rsp.CompAck, firstDbid)
+          waitFor(dut, "initial owner drains")(dut.io.resources.mshrs.peek().litValue == 0)
+
+          request(dut, CompactChiOpcode.Req.ReadShared, addr, firstTxn + 1, alias = 0)
+          waitFor(dut, "old alias Snoop")(dut.io.upSnp.valid.peek().litToBoolean)
+          val snp = dut.io.upSnp.bits
+          val snpTxn = snp.txnID.peek().litValue // Opaque DUT allocation, echoed only.
+          for (_ <- 0 until 3) {
+            dut.io.upSnp.valid.expect(true.B)
+            snp.opcode.expect(CompactChiOpcode.Snp.SnpToInvalid)
+            snp.srcID.expect(l2.U)
+            snp.tgtID.expect(core.U)
+            snp.addr.expect((addr >> 3).U)
+            snp.tagAlias.expect(ownerAlias.U)
+            snp.txnID.expect(snpTxn.U)
+            dut.io.upDat.valid.expect(false.B)
+            dut.io.downReq.valid.expect(false.B)
+            dut.clock.step()
+          }
+          dut.io.upSnp.ready.poke(true.B)
+          dut.clock.step()
+          dut.io.upSnp.ready.poke(false.B)
+
+          // The old owner wrote the line after its UC grant. Its invalidating
+          // Snoop answer returns those exact bytes with I_PD, including a stall
+          // between the beats; alias zero must not read the stale initial data.
+          for (beat <- 0 until 2) {
+            val b = dut.io.upDatIn.bits
+            b.opcode.poke(CompactChiOpcode.Dat.SnpRespData)
+            b.txnID.poke(snpTxn.U)
+            b.srcID.poke(core.U)
+            b.tgtID.poke(l2.U)
+            b.resp.poke(4.U) // I_PD
+            b.respErr.poke(0.U)
+            b.traceTag.poke(false.B)
+            b.byteEnable.poke(((BigInt(1) << 32) - 1).U)
+            b.dataID.poke(beat.U)
+            b.data.poke(dirty(beat).U)
+            dut.io.upDatIn.valid.poke(true.B)
+            waitFor(dut, s"old alias data beat $beat")(dut.io.upDatIn.ready.peek().litToBoolean)
+            dut.clock.step()
+            dut.io.upDatIn.valid.poke(false.B)
+            if (beat == 0) {
+              for (_ <- 0 until 3) {
+                dut.io.upDat.valid.expect(false.B)
+                dut.clock.step()
+              }
+            }
+          }
+          val nextDbid = coreData(dut, firstTxn + 1, dirty, resp = 1)
+          coreRsp(dut, CompactChiOpcode.Rsp.CompAck, nextDbid)
+          waitFor(dut, "new alias drains")(dut.io.resources.mshrs.peek().litValue == 0)
+
+          // Behavioral metadata check: the new alias is now the same owner,
+          // so its reread must be a data hit without another self-Snoop.
+          request(dut, CompactChiOpcode.Req.ReadShared, addr, firstTxn + 2, alias = 0)
+          val hitDbid = coreData(dut, firstTxn + 2, dirty, resp = 1, () => {
+            dut.io.upSnp.valid.expect(false.B)
+            dut.io.downReq.valid.expect(false.B)
+          })
+          coreRsp(dut, CompactChiOpcode.Rsp.CompAck, hitDbid)
+          waitFor(dut, "alias-zero reread drains")(dut.io.resources.mshrs.peek().litValue == 0)
+          dut.io.resources.responses.expect(0.U)
+          dut.io.resources.writebacks.expect(0.U)
+          dut.io.upSnp.valid.expect(false.B)
+          dut.io.downReq.valid.expect(false.B)
+        }
+      }, aliasBits = 2)
     }
   }
 
