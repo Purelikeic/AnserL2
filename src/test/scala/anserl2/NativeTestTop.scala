@@ -10,8 +10,9 @@ import chisel3.util._
   * FIFO capacity reserves real L-credits; software ready stalls FIFO consumption.
   * The external selected names are views of Home-side packets, not legacy DUT taps.
   */
-class NativeTestTop(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
-  val cache = Module(new L2Cache(c, d, p))
+class NativeTestTop(c: CompactChiParams, d: ChiParams, p: CacheParams,
+  prefetchConfig: prefetch.PrefetchConfig = prefetch.PrefetchConfig()) extends Module {
+  val cache = Module(new L2Cache(c, d, p, prefetchConfig = prefetchConfig))
   override def desiredName: String = "NativeTestTop"
   val io = IO(cache.io.cloneType)
   io <> cache.io

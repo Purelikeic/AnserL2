@@ -23,6 +23,7 @@ make test-integration         # Top-level protocol loops
 make unit                     # Complete ChiselTest regression
 make test-chiseldb             # Real RTL → DPI → SQLite integration
 make native-test NATIVE_OUTPUT="$PWD/build/native-run-01"
+make pbop-ablation PBOP_OUTPUT="$PWD/build/pbop-pair-01" # Synthetic on/off study
 ```
 
 Native acceptance uses the independent `../CHIron` checkout for physical CHI

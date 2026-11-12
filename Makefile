@@ -88,6 +88,16 @@ native-test: native-build
 	$(PYTHON) -B src/test/test-native.py --binary $(NATIVE_OBJ_DIR)/VL2Cache \
 		--audit $(BUILD_DIR)/chiron-log/audit-chiron --output $(NATIVE_OUTPUT) --profiles $(NATIVE_PROFILES)
 
+# Synthetic paired mechanism study; the runner requires a fresh output directory.
+.PHONY: pbop-ablation test-native-stats
+PBOP_OUTPUT ?= $(BUILD_DIR)/pbop-ablation
+PBOP_SEED ?= 42
+pbop-ablation:
+	$(PYTHON) -B src/test/test-pbop-ablation.py --output $(PBOP_OUTPUT) --seed $(PBOP_SEED) --threads $(NATIVE_THREADS)
+
+test-native-stats:
+	$(PYTHON) -B src/test/test-native-mechanism-stats.py
+
 verilog:
 	$(MILL) anserL2.runMain anserl2.Elaborate --target-dir $(BUILD_DIR)
 
