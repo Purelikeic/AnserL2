@@ -71,9 +71,9 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         r.valid.poke(false.B)
       }
 
-      // Use the same PA for all four attribute combinations.
-      val cases = Seq((0, false, false), (1, false, true), (2, true, false), (3, true, true))
-      for (((attr, device, ewa), i) <- cases.zipWithIndex) {
+      // Normal non-cacheable and both Device EWA variants share one address.
+      val cases = Seq((1, false, true, 2), (2, true, false, 3), (3, true, true, 3))
+      for ((((attr, device, ewa, order), i)) <- cases.zipWithIndex) {
         val upTxn = 7 + i
         val data = BigInt(0x1234 + i)
         dut.io.downReq.ready.poke(false.B)
@@ -82,7 +82,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         r.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
         r.bits.addr.poke(0x1000.U)
         r.bits.size.poke(2.U)
-        r.bits.order.poke(2.U)
+        r.bits.order.poke(order.U)
         r.bits.memAttr.poke(attr.U)
         r.bits.txnID.poke(upTxn.U)
         r.bits.srcID.poke(3.U)
@@ -97,7 +97,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
           val q = dut.io.downReq
           q.valid.expect(true.B)
           q.bits.txnID.expect(downTxn.U)
-          q.bits.order.expect(2.U)
+          q.bits.order.expect(order.U)
           q.bits.memAttr.allocate.expect(false.B)
           q.bits.memAttr.cacheable.expect(false.B)
           q.bits.memAttr.device.expect(device.B)

@@ -71,10 +71,15 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     assert(io.req.bits.size <= 6.U, "MMIO request exceeds the cache-line size")
     assert(io.req.bits.opcode =/= CompactChiOpcode.Req.WriteNoSnpFull || io.req.bits.size === 6.U,
       "WriteNoSnpFull must cover a complete cache line")
-    assert(io.req.bits.order <= 2.U, "MMIO request Order encoding is unsupported")
     if (c.explicitMmioMemAttr) {
       assert(io.req.bits.memAttr(3, 2) === 0.U,
         "NoSnp MemAttr must not request allocation or cache lookup")
+      assert(Mux(io.req.bits.memAttr(1), io.req.bits.order === 3.U, io.req.bits.order === 2.U),
+        "NoSnp Order must match Device EndpointOrder or Normal RequestOrder")
+      assert(io.req.bits.memAttr(1) || io.req.bits.memAttr(0),
+        "bufferable Normal non-cacheable requests require EWA")
+    } else {
+      assert(io.req.bits.order <= 2.U, "MMIO request Order encoding is unsupported")
     }
     reqReg := io.req.bits
     requestSrc := io.l2NodeId
