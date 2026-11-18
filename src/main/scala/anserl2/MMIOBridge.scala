@@ -72,6 +72,10 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
     assert(io.req.bits.opcode =/= CompactChiOpcode.Req.WriteNoSnpFull || io.req.bits.size === 6.U,
       "WriteNoSnpFull must cover a complete cache line")
     assert(io.req.bits.order <= 2.U, "MMIO request Order encoding is unsupported")
+    if (c.explicitMmioMemAttr) {
+      assert(io.req.bits.memAttr(3, 2) === 0.U,
+        "NoSnp MemAttr must not request allocation or cache lookup")
+    }
     reqReg := io.req.bits
     requestSrc := io.l2NodeId
     requestTgt := Sam.lookup(d.sam, io.req.bits.addr, io.homeNodeId)
@@ -150,8 +154,8 @@ class MMIOBridgeEntry(c: CompactChiParams, d: ChiParams, p: CacheParams, localId
   io.downReq.bits.order := reqReg.order
   io.downReq.bits.memAttr.allocate := false.B
   io.downReq.bits.memAttr.cacheable := false.B
-  io.downReq.bits.memAttr.device := true.B
-  io.downReq.bits.memAttr.ewa := false.B
+  io.downReq.bits.memAttr.device := (if (c.explicitMmioMemAttr) reqReg.memAttr(1) else true.B)
+  io.downReq.bits.memAttr.ewa := (if (c.explicitMmioMemAttr) reqReg.memAttr(0) else false.B)
   io.downReq.bits.traceTag := reqReg.traceTag
   // All request fields come from the saved context; only Retry fields change.
   io.downReq.bits.allowRetry := !retried

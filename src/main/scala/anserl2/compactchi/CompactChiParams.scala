@@ -39,6 +39,9 @@ final case class CompactChiParams(
   respBits:             Int = 3,
   cBusyBits:            Int = 3,
   dataSourceBits:       Int = 5,
+  // Local NoSnp profile: use E.b meanings for {0, 0, Device, EWA}.
+  // By default the bridge ignores REQ MemAttr and uses Device without EWA.
+  explicitMmioMemAttr:  Boolean = false,
 ) {
   require(addrBits > 6, "Compact CHI addresses must contain a cache-line offset")
   require(upstreamNodeIdBits > 0 && downstreamNodeIdBits > 0)

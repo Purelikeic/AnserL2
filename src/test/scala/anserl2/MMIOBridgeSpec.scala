@@ -51,6 +51,96 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "preserve explicit non-cacheable read attributes through stall and retry" in {
+    val c = CompactChiParams(tagAliasBits = 1, explicitMmioMemAttr = true)
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
+    test(new MMIOBridge(c, d, p)) { dut =>
+      init(dut)
+      val downTxn = BigInt(1) << (d.txnIdBits - 1)
+      def homeRsp(opcode: UInt, creditType: Int = 0): Unit = {
+        val r = dut.io.downRsp
+        r.bits.opcode.poke(opcode)
+        r.bits.txnID.poke(downTxn.U)
+        r.bits.srcID.poke(8.U)
+        r.bits.tgtID.poke(1.U)
+        r.bits.pCrdType.poke(creditType.U)
+        r.valid.poke(true.B)
+        r.ready.expect(true.B)
+        dut.clock.step()
+        r.valid.poke(false.B)
+      }
+
+      // Use the same PA for all four attribute combinations.
+      val cases = Seq((0, false, false), (1, false, true), (2, true, false), (3, true, true))
+      for (((attr, device, ewa), i) <- cases.zipWithIndex) {
+        val upTxn = 7 + i
+        val data = BigInt(0x1234 + i)
+        dut.io.downReq.ready.poke(false.B)
+        dut.io.upDat.ready.poke(false.B)
+        val r = dut.io.req
+        r.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+        r.bits.addr.poke(0x1000.U)
+        r.bits.size.poke(2.U)
+        r.bits.order.poke(2.U)
+        r.bits.memAttr.poke(attr.U)
+        r.bits.txnID.poke(upTxn.U)
+        r.bits.srcID.poke(3.U)
+        r.bits.tgtID.poke(1.U)
+        r.valid.poke(true.B)
+        r.ready.expect(true.B)
+        dut.clock.step()
+        r.valid.poke(false.B)
+        r.bits.memAttr.poke((attr ^ 3).U)
+
+        def checkRequest(retry: Boolean): Unit = {
+          val q = dut.io.downReq
+          q.valid.expect(true.B)
+          q.bits.txnID.expect(downTxn.U)
+          q.bits.order.expect(2.U)
+          q.bits.memAttr.allocate.expect(false.B)
+          q.bits.memAttr.cacheable.expect(false.B)
+          q.bits.memAttr.device.expect(device.B)
+          q.bits.memAttr.ewa.expect(ewa.B)
+          q.bits.allowRetry.expect((!retry).B)
+          q.bits.pCrdType.expect((if (retry) 5 else 0).U)
+        }
+        checkRequest(retry = false)
+        dut.clock.step(2)
+        checkRequest(retry = false)
+        dut.io.downReq.ready.poke(true.B)
+        dut.clock.step()
+        homeRsp(DownstreamResponseOpcode.RetryAck, creditType = 5)
+        dut.io.downReq.valid.expect(false.B)
+        homeRsp(DownstreamResponseOpcode.PCrdGrant, creditType = 5)
+        checkRequest(retry = true)
+        dut.clock.step()
+
+        val dat = dut.io.downDat
+        dat.bits.opcode.poke(DownstreamDataOpcode.CompData)
+        dat.bits.txnID.poke(downTxn.U)
+        dat.bits.srcID.poke(8.U)
+        dat.bits.tgtID.poke(1.U)
+        dat.bits.dataID.poke(0.U)
+        dat.bits.data.poke(data.U)
+        dat.bits.dataCheck.poke(ChiTestIntegrity.oddParity(data).U)
+        dat.valid.poke(true.B)
+        dat.ready.expect(true.B)
+        dut.clock.step()
+        dat.valid.poke(false.B)
+        dut.io.upDat.valid.expect(false.B)
+        homeRsp(DownstreamResponseOpcode.ReadReceipt)
+        dut.clock.step(2)
+        dut.io.upDat.valid.expect(true.B)
+        dut.io.upDat.bits.txnID.expect(upTxn.U)
+        dut.io.upDat.bits.data.expect(data.U)
+        dut.io.upDat.ready.poke(true.B)
+        dut.clock.step()
+        dut.io.busy.expect(false.B)
+      }
+    }
+  }
+
   it should "wait for ReadReceipt before returning an ordered MMIO read" in {
     val c = CompactChiParams(tagAliasBits = 1)
     val d = ChiParams()
@@ -813,8 +903,8 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
-  it should "complete an ordered WriteNoSnp with DBIDRespOrd" in {
-    val c = CompactChiParams(tagAliasBits = 1)
+  it should "complete an ordered Normal non-cacheable write with DBIDRespOrd" in {
+    val c = CompactChiParams(tagAliasBits = 1, explicitMmioMemAttr = true)
     val d = ChiParams()
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MMIOBridge(c, d, p)) { dut =>
@@ -828,6 +918,7 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.req.bits.addr.poke("h2000".U)
       dut.io.req.bits.size.poke(5.U)
       dut.io.req.bits.order.poke(2.U)
+      dut.io.req.bits.memAttr.poke(1.U) // Normal non-cacheable, EWA enabled
       dut.io.req.bits.srcID.poke(3.U)
       dut.io.req.bits.tgtID.poke(1.U)
       dut.io.req.bits.txnID.poke(8.U)
@@ -853,8 +944,8 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.downReq.bits.order.expect(2.U)
       dut.io.downReq.bits.memAttr.allocate.expect(false.B)
       dut.io.downReq.bits.memAttr.cacheable.expect(false.B)
-      dut.io.downReq.bits.memAttr.device.expect(true.B)
-      dut.io.downReq.bits.memAttr.ewa.expect(false.B)
+      dut.io.downReq.bits.memAttr.device.expect(false.B)
+      dut.io.downReq.bits.memAttr.ewa.expect(true.B)
       dut.clock.step()
 
       dut.io.downRsp.valid.poke(true.B)
@@ -973,6 +1064,25 @@ class MMIOBridgeSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
     assertThrows[ChiselAssertionError] {
       test(new MMIOBridge(c, d, p))(dut => read(dut, good ^ 1, poison = 0))
+    }
+  }
+
+  it should "reject cache lookup and allocation in explicit non-cacheable attributes" in {
+    val c = CompactChiParams(tagAliasBits = 1, explicitMmioMemAttr = true)
+    val d = ChiParams()
+    val p = CacheParams(capacityBytes = 1024, ways = 2)
+    for (attr <- Seq(4, 8)) {
+      assertThrows[ChiselAssertionError] {
+        test(new MMIOBridge(c, d, p)) { dut =>
+          init(dut)
+          dut.io.req.bits.opcode.poke(CompactChiOpcode.Req.ReadNoSnp)
+          dut.io.req.bits.addr.poke(0x1000.U)
+          dut.io.req.bits.size.poke(2.U)
+          dut.io.req.bits.memAttr.poke(attr.U)
+          dut.io.req.valid.poke(true.B)
+          dut.clock.step()
+        }
+      }
     }
   }
 
