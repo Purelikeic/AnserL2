@@ -74,6 +74,8 @@ class L2Cache(
     val prefetchIssued = Output(Valid(new PrefetchReq(p)))
     val prefetchCompleted = Output(Valid(new prefetch.PrefetchResponse(p)))
     val prefetchDropped = Output(Valid(new PrefetchReq(p)))
+    val l1PrefetchDropped = Output(Valid(new prefetch.L1PrefetchReq))
+    val l1PrefetchDroppedCount = Output(UInt(32.W))
     val prefetchTrainingDropped = Output(UInt(sliceCount.W))
     val prefetchDelayedTrainingDropped = Output(Bool())
   })
@@ -140,6 +142,8 @@ class L2Cache(
   l1Receiver.io.enable := true.B
   l1Receiver.io.in.valid := io.l1Prefetch.valid
   l1Receiver.io.in.bits := io.l1Prefetch.bits
+  io.l1PrefetchDropped := l1Receiver.io.dropped
+  io.l1PrefetchDroppedCount := l1Receiver.io.droppedCount
   val pftArb = Module(new StableArbiter(new PrefetchReq(p), 3))
   pftArb.io.in(0) <> io.prefetchTask
   pftArb.io.in(1) <> l1Receiver.io.out
