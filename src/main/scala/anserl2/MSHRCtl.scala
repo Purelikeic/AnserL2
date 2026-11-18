@@ -96,7 +96,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val replayDoneReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val retryCountReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(2.W))))
   val backoffReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(5.W))))
-  val retryWaysReg = RegInit(VecInit(Seq.fill(p.mshrCount)(Fill(p.ways, 1.U(1.W)))))
+  val retryWaysReg = RegInit(VecInit(Seq.fill(p.mshrCount)((BigInt(1) << p.ways) - 1).map(_.U(p.ways.W))))
   for (i <- 0 until p.mshrCount) {
     when (validReg(i) && backoffReg(i) =/= 0.U) { backoffReg(i) := backoffReg(i) - 1.U }
   }
