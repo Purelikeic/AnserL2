@@ -58,6 +58,38 @@ class PrefetchReceiverSpec extends AnyFlatSpec with ChiselScalatestTester with M
     }
   }
 
+  it should "count only overflow in a five-hint burst at the default depth" in {
+    test(new PrefetchReceiver(CacheParams())) { dut =>
+      val admitted = Seq(0x2000, 0x2040, 0x2080, 0x20c0)
+      dut.io.enable.poke(true.B)
+      dut.io.out.ready.poke(false.B)
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.bits.source.poke(PrefetchSource.L1D.U)
+      dut.io.in.bits.traceTag.poke(false.B)
+      for (addr <- admitted) {
+        dut.io.in.bits.addr.poke(addr.U)
+        dut.io.dropped.valid.expect(false.B)
+        dut.clock.step()
+        dut.io.droppedCount.expect(0.U)
+      }
+      dut.io.in.bits.addr.poke(0x2100.U)
+      dut.io.dropped.valid.expect(true.B)
+      dut.io.dropped.bits.addr.expect(0x2100.U)
+      dut.clock.step()
+
+      dut.io.in.valid.poke(false.B)
+      dut.io.out.ready.poke(true.B)
+      for (addr <- admitted) {
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.address.expect(addr.U)
+        dut.io.droppedCount.expect(1.U)
+        dut.clock.step()
+      }
+      dut.io.out.valid.expect(false.B)
+      dut.io.droppedCount.expect(1.U)
+    }
+  }
+
   it should "release one held L1D request when the downstream prefetch arbiter is ready" in {
     test(new PrefetchReceiver(CacheParams())) { dut =>
       dut.io.enable.poke(true.B)
