@@ -139,8 +139,15 @@ class TlCompactChiMmioEndpoint(
     state(reqSel) := Mux(isWrite(reqSel), sWriteDbid, sRead)
   }
 
-  val writeId = PriorityEncoder(VecInit(state.map(_ === sWriteData)))
-  io.chi.txDat.valid := state(writeId) === sWriteData
+  val writeHeld = RegInit(false.B)
+  val heldWriteId = RegInit(0.U(idBits.W))
+  val writeCandidates = VecInit(state.map(_ === sWriteData))
+  val writeId = Mux(writeHeld, heldWriteId, PriorityEncoder(writeCandidates))
+  io.chi.txDat.valid := writeCandidates(writeId)
+  when (!writeHeld && io.chi.txDat.valid && !io.chi.txDat.ready) {
+    writeHeld := true.B
+    heldWriteId := writeId
+  }
   io.chi.txDat.bits := 0.U.asTypeOf(io.chi.txDat.bits)
   io.chi.txDat.bits.txnID := dbid(writeId)
   io.chi.txDat.bits.srcID := requesterNodeId.U
@@ -151,6 +158,7 @@ class TlCompactChiMmioEndpoint(
   io.chi.txDat.bits.byteEnable := byteEnable(writeId)
   io.chi.txDat.bits.traceTag := false.B
   when (io.chi.txDat.fire) {
+    writeHeld := false.B
     dataSent(writeId) := true.B
     state(writeId) := sWriteComp
   }
@@ -165,10 +173,6 @@ class TlCompactChiMmioEndpoint(
   io.chi.rxRsp.ready := rxRspValid
   when (io.chi.rxRsp.fire) {
     val id = io.chi.rxRsp.bits.txnID(idBits - 1, 0)
-    when (io.chi.rxRsp.bits.respErr =/= CompactChiRespErr.NoError) {
-      denied(id) := true.B
-      corrupt(id) := true.B
-    }
     when (io.chi.rxRsp.bits.opcode === CompactChiOpcode.Rsp.DBIDResp ||
       io.chi.rxRsp.bits.opcode === CompactChiOpcode.Rsp.CompDBIDResp) {
       dbid(id) := io.chi.rxRsp.bits.dbID
@@ -176,6 +180,10 @@ class TlCompactChiMmioEndpoint(
     }
     when (io.chi.rxRsp.bits.opcode === CompactChiOpcode.Rsp.Comp ||
       io.chi.rxRsp.bits.opcode === CompactChiOpcode.Rsp.CompDBIDResp) {
+      val err = io.chi.rxRsp.bits.respErr
+      when (err === CompactChiRespErr.NDERR || err === CompactChiRespErr.DERR) {
+        denied(id) := true.B
+      }
       completion(id) := true.B
     }
   }
@@ -188,26 +196,38 @@ class TlCompactChiMmioEndpoint(
     when (io.chi.rxDat.bits.dataID === 0.U) { data0(id) := io.chi.rxDat.bits.data }
       .otherwise { data1(id) := io.chi.rxDat.bits.data }
     dataMask(id) := dataMask(id) | UIntToOH(io.chi.rxDat.bits.dataID, 2)
-    when (io.chi.rxDat.bits.respErr =/= CompactChiRespErr.NoError) {
-      denied(id) := true.B
+    val err = io.chi.rxDat.bits.respErr
+    when (err === CompactChiRespErr.NDERR) { denied(id) := true.B }
+    when (err === CompactChiRespErr.NDERR || err === CompactChiRespErr.DERR) {
       corrupt(id) := true.B
     }
   }
 
-  val responseCandidates = VecInit((0 until entries).map(i =>
-    state(i) === sRead && dataMask(i).andR ||
-      state(i) === sWriteComp && completion(i) && dataSent(i)))
-  val responseId = PriorityEncoder(responseCandidates)
+  val responseHeld = RegInit(false.B)
+  val heldResponseId = RegInit(0.U(idBits.W))
+  val responseCandidates = VecInit((0 until entries).map { i =>
+    val readDone = Mux(size(i) === 6.U, dataMask(i).andR, dataMask(i)(address(i)(5)))
+    (state(i) === sRead && readDone) ||
+      (state(i) === sWriteComp && completion(i) && dataSent(i))
+  })
+  val responseId = Mux(responseHeld, heldResponseId, PriorityEncoder(responseCandidates))
   val responseIsRead = state(responseId) === sRead
-  io.d.valid := responseCandidates.asUInt.orR
+  io.d.valid := responseCandidates(responseId)
+  when (!responseHeld && io.d.valid && !io.d.ready) {
+    responseHeld := true.B
+    heldResponseId := responseId
+  }
   io.d.bits := 0.U.asTypeOf(io.d.bits)
   io.d.bits.opcode := Mux(responseIsRead, 1.U, 0.U)
   io.d.bits.size := size(responseId)
   io.d.bits.source := source(responseId)
   io.d.bits.data := Mux(address(responseId)(5), data1(responseId), data0(responseId))
   io.d.bits.denied := denied(responseId)
-  io.d.bits.corrupt := corrupt(responseId)
-  when (io.d.fire) { state(responseId) := sIdle }
+  io.d.bits.corrupt := responseIsRead && corrupt(responseId)
+  when (io.d.fire) {
+    responseHeld := false.B
+    state(responseId) := sIdle
+  }
 
   io.chi.rxSnp.ready := false.B
   io.bad := io.a.valid && io.a.bits.corrupt ||
