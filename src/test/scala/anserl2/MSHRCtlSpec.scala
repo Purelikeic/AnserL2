@@ -541,6 +541,66 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  for (queued <- Seq(false, true)) {
+    it should s"preserve reverse Snoop ownership across a relinquishing nested writeback (queued=$queued)" in {
+      val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+      test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
+        init(dut, p)
+        driveAlloc(dut, 0, 3, hit = true)
+        val owner = dut.io.mshrAlloc_s3.bits
+        owner.task.channel.poke(TaskChannel.Req)
+        owner.task.opcode.poke(InternalOpcode.ReadShared)
+        owner.task.srcID.poke(1.U)
+        owner.dirResult.meta.state.poke(CacheState.UD)
+        owner.dirResult.meta.client.poke(true.B)
+        owner.dirResult.meta.clientID.poke(2.U)
+        owner.dirResult.meta.clientState.poke(2.U)
+
+        // The preceding response holds the reverse Snoop until the client's
+        // already outstanding writeback has drained into the live MSHR.
+        dut.io.upRespInfo(0).bits.set.poke(0.U)
+        dut.io.upRespInfo(0).bits.tag.poke(3.U)
+        dut.io.upRespInfo(0).valid.poke(true.B)
+        dut.io.mshrAlloc_s3.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.mshrAlloc_s3.valid.poke(false.B)
+        dut.io.cchiSnoopTask.valid.expect(false.B)
+        if (queued) {
+          dut.io.upRespInfo(0).valid.poke(false.B)
+          dut.io.cchiSnoopTask.ready.poke(false.B)
+          dut.io.cchiSnoopTask.valid.expect(true.B)
+          dut.clock.step()
+        }
+        dut.io.nestedwb.bits.set.poke(0.U)
+        dut.io.nestedwb.bits.tag.poke(3.U)
+        dut.io.nestedwb.bits.cSetDirty.poke(true.B)
+        dut.io.nestedwb.bits.cRetainClient.poke(false.B)
+        dut.io.nestedwb.valid.poke(true.B)
+        dut.io.nestedwbDataId.valid.expect(true.B)
+        dut.clock.step()
+        dut.io.nestedwb.valid.poke(false.B)
+        dut.io.upRespInfo(0).valid.poke(false.B)
+        if (queued) {
+          dut.io.cchiSnoopTask.valid.expect(true.B)
+          dut.io.cchiSnoopTask.bits.targetID.expect(2.U)
+          dut.io.cchiSnoopTask.ready.poke(true.B)
+          dut.clock.step()
+          dut.io.mshrTask.valid.expect(false.B)
+          dut.io.snpResp.valid.poke(true.B)
+          dut.io.snpResp.bits.txnID.poke(0.U)
+          dut.io.snpResp.bits.resp.poke(0.U)
+          dut.clock.step()
+          dut.io.snpResp.valid.poke(false.B)
+        }
+        dut.io.cchiSnoopTask.valid.expect(false.B)
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.replaceData.expect(true.B)
+        dut.io.mshrTask.bits.writeBackId.expect(0.U)
+        dut.clock.step()
+      }
+    }
+  }
+
   it should "write refill beats and schedule replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>

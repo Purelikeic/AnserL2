@@ -409,10 +409,16 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     }
   }
 
-  // Reverse-Snoop need is decided at allocation. An entry sends an upstream
-  // Snoop only when its directory snapshot shows the client holds the line.
+  // A relinquishing nested writeback supplies the data and removes the
+  // client before an unsent reverse Snoop. An already queued Snoop still
+  // owes a response, even if output backpressure has delayed its handshake.
+  val queuedSnoopOwner = RegEnable(snoopQueue.io.enq.bits.snoopTxnID, snoopQueue.io.enq.fire)
+  val relinquishedBeforeSnoop = VecInit((0 until p.mshrCount).map(i =>
+    io.nestedwb.valid && nestedMatches(i) && io.nestedwb.bits.cSetDirty && !io.nestedwb.bits.cRetainClient &&
+      taskReg(i).channel === TaskChannel.Req && !stateReg(i).s_rsnoop &&
+      !(snoopQueue.io.count =/= 0.U && queuedSnoopOwner === i.U)))
   val snoopCandidates = VecInit((0 until p.mshrCount).map(i =>
-    validReg(i) && (!stateReg(i).s_rsnoop || !stateReg(i).s_psnoop)))
+    validReg(i) && (!stateReg(i).s_rsnoop || !stateReg(i).s_psnoop) && !relinquishedBeforeSnoop(i)))
   val snoopValid = snoopCandidates.asUInt.orR
   val snoopId = PriorityEncoder(snoopCandidates)
   val invalidatingSnoop = aliasMismatchReg(snoopId) ||
@@ -443,7 +449,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     // Only the selected old client must be live; other ways may be unowned.
     assert(validReg(snoopId) && stateReg(snoopId).w_replResp &&
       dirReg(snoopId).meta.client && dirReg(snoopId).meta.state =/= CacheState.I,
-      "reverse Snoop has no live saved client snapshot")
+      p"reverse Snoop has no live saved client snapshot slice=${io.sliceId} mshr=${snoopId} " +
+        p"repl=${stateReg(snoopId).w_replResp} client=${dirReg(snoopId).meta.client} state=${dirReg(snoopId).meta.state.asUInt}")
   }
   snoopQueue.io.enq.bits.snoopTxnID := snoopId
   snoopQueue.io.enq.bits.traceTag := Mux(taskReg(snoopId).channel === TaskChannel.Snp,
@@ -969,6 +976,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       when (io.nestedwb.bits.cSetDirty) {
         dirReg(i).meta.state := CacheState.UD
         when (!io.nestedwb.bits.cRetainClient) { dirReg(i).meta.client := false.B }
+        when (relinquishedBeforeSnoop(i)) {
+          stateReg(i).s_rsnoop := true.B
+          stateReg(i).w_rsnoopackfirst := true.B
+          stateReg(i).w_rsnoopacklast := true.B
+        }
         victimDataReadyReg(i) := true.B
         dirReg(i).meta.dataErr := io.nestedwb.bits.corrupt
         when (InternalOpcode.isCmo(taskReg(i).opcode) && taskReg(i).opcode =/= InternalOpcode.MakeInvalid &&
