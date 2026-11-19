@@ -860,8 +860,13 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       stateReg(i).w_complast && stateReg(i).w_comp && stateReg(i).w_rsnoopacklast &&
         (!txClass.isCmo || stateReg(i).w_victimresp && stateReg(i).s_cbwrdata && !victimPendingReg(i)) &&
         (taskReg(i).opcode =/= InternalOpcode.MakeUnique || !victimPendingReg(i)))
+    // Once a Victim request has issued, the replay must see its completion.
+    // A stale replay firing with victimDataDone would overwrite its s_refill
+    // clear, then stall in MainPipe with victimComplete still false.
+    val waitingForVictim = !txClass.isSnoop && !txClass.isCmo &&
+      victimPendingReg(i) && stateReg(i).s_victimreq
     validReg(i) && !victimInvalidatePendingReg(i) && !pendingWbf(i) && backoffReg(i) === 0.U &&
-      replayPending && responseReady
+      replayPending && responseReady && !waitingForVictim
   }))
   val replayValid = replayCandidates.asUInt.orR
   val replayId = PriorityEncoder(replayCandidates)

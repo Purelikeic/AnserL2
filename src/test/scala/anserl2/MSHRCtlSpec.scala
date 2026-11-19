@@ -1092,6 +1092,74 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "replay the remaining refill beat when a dirty victim completes as refill becomes eligible" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.mshrAlloc_s3.bits.task.off.poke(0.U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.victimDataReady.valid.poke(true.B)
+      dut.io.victimDataReady.bits.poke(0.U)
+      driveReplResp(dut, 0, CacheState.UD)
+      dut.io.victimDataReady.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(true.B)
+      dut.io.mshrTask.bits.beatMask.expect(1.U)
+      dut.clock.step()
+
+      // An overlapping WBF can hold replay while the read CompAck drains.
+      val wbf = dut.io.wbfInfo(0)
+      wbf.bits.set.poke(0.U)
+      wbf.bits.tag.poke(3.U)
+      wbf.valid.poke(true.B)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.chiTXRSP.valid.expect(true.B)
+      dut.clock.step()
+      wbf.valid.poke(false.B)
+      expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.clock.step()
+
+      wbf.valid.poke(true.B)
+      dut.io.chiRXRSP.valid.poke(true.B)
+      dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
+      dut.io.chiRXRSP.bits.txnID.poke(0.U)
+      dut.clock.step()
+      dut.io.chiRXRSP.valid.poke(false.B)
+      wbf.valid.poke(false.B)
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.sendVictimData.expect(true.B)
+      dut.clock.step()
+
+      // The writeback queue accepts the Victim data as the refill can issue.
+      dut.io.victimDataDone.valid.poke(true.B)
+      dut.io.victimDataDone.bits.poke(0.U)
+      dut.clock.step()
+      dut.io.victimDataDone.valid.poke(false.B)
+
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.victimComplete.expect(true.B)
+      dut.io.mshrTask.bits.earlyRefill.expect(false.B)
+      dut.io.mshrTask.bits.beatMask.expect(2.U)
+    }
+  }
+
   it should "write back dirty CMO data before issuing CleanInvalid" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
