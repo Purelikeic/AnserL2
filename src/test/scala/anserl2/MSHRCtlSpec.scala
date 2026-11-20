@@ -601,6 +601,47 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "consume a nested dirty invalidation before an unsent reverse Snoop" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.channel.poke(TaskChannel.Req)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.mshrAlloc_s3.bits.task.srcID.poke(1.U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.mshrAlloc_s3.valid.poke(false.B)
+
+      dut.io.replResp.bits.mshrId.poke(0.U)
+      dut.io.replResp.bits.way.poke(1.U)
+      dut.io.replResp.bits.tag.poke("h55".U)
+      dut.io.replResp.bits.meta.state.poke(CacheState.UD)
+      dut.io.replResp.bits.meta.client.poke(true.B)
+      dut.io.replResp.bits.meta.clientID.poke(2.U)
+      dut.io.replResp.bits.meta.alias.poke(0.U)
+      dut.io.replResp.bits.retry.poke(false.B)
+      dut.io.replResp.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.replResp.valid.poke(false.B)
+
+      dut.io.upRespInfo(0).bits.set.poke(0.U)
+      dut.io.upRespInfo(0).bits.tag.poke("h55".U)
+      dut.io.upRespInfo(0).valid.poke(true.B)
+      dut.io.cchiSnoopTask.valid.expect(false.B)
+      dut.io.nestedwb.bits.set.poke(0.U)
+      dut.io.nestedwb.bits.tag.poke("h55".U)
+      dut.io.nestedwb.bits.bInvDirty.poke(true.B)
+      dut.io.nestedwb.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.nestedwb.valid.poke(false.B)
+      dut.io.upRespInfo(0).valid.poke(false.B)
+      dut.io.cchiSnoopTask.valid.expect(false.B)
+      dut.clock.step()
+      dut.io.cchiSnoopTask.valid.expect(false.B)
+    }
+  }
+
   it should "write refill beats and schedule replay" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>

@@ -242,6 +242,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
       stateReg(i).w_replResp && (stateReg(i).s_cmoresp || dirReg(i).hit) &&
       (mayReplace || dirReg(i).hit)
   })
+  val nestedHitMatch = VecInit((0 until p.mshrCount).map(i =>
+    validReg(i) && dirReg(i).hit && taskReg(i).set === io.nestedwb.bits.set &&
+      dirReg(i).tag === io.nestedwb.bits.tag && taskReg(i).channel === TaskChannel.Req))
   io.nestedwbDataId.valid := io.nestedwb.valid && io.nestedwb.bits.cSetDirty && nestedMatches.asUInt.orR
   io.nestedwbDataId.bits := PriorityEncoder(nestedMatches)
   assert(!io.nestedwbDataId.valid || PopCount(nestedMatches) === 1.U, "multiple nested writeback owners")
@@ -409,12 +412,13 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     }
   }
 
-  // A relinquishing nested writeback supplies the data and removes the
-  // client before an unsent reverse Snoop. An already queued Snoop still
-  // owes a response, even if output backpressure has delayed its handshake.
+  // Any nested operation that invalidates the saved client supersedes an
+  // unsent reverse Snoop. An already queued Snoop still owes its response.
   val queuedSnoopOwner = RegEnable(snoopQueue.io.enq.bits.snoopTxnID, snoopQueue.io.enq.fire)
   val relinquishedBeforeSnoop = VecInit((0 until p.mshrCount).map(i =>
-    io.nestedwb.valid && nestedMatches(i) && io.nestedwb.bits.cSetDirty && !io.nestedwb.bits.cRetainClient &&
+    io.nestedwb.valid && (nestedMatches(i) || nestedHitMatch(i)) &&
+      (io.nestedwb.bits.cSetDirty && !io.nestedwb.bits.cRetainClient ||
+        io.nestedwb.bits.bInvDirty || io.nestedwb.bits.bToInvalid) &&
       taskReg(i).channel === TaskChannel.Req && !stateReg(i).s_rsnoop &&
       !(snoopQueue.io.count =/= 0.U && queuedSnoopOwner === i.U)))
   val snoopCandidates = VecInit((0 until p.mshrCount).map(i =>
@@ -972,6 +976,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   }
 
   for (i <- 0 until p.mshrCount) {
+    when (io.nestedwb.valid && (nestedMatches(i) || nestedHitMatch(i)) && relinquishedBeforeSnoop(i)) {
+      stateReg(i).s_rsnoop := true.B
+      stateReg(i).w_rsnoopackfirst := true.B
+      stateReg(i).w_rsnoopacklast := true.B
+    }
     when (io.nestedwb.valid && nestedMatches(i)) {
       when (io.nestedwb.bits.cSetDirty) {
         dirReg(i).meta.state := CacheState.UD
