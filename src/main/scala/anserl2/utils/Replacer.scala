@@ -19,7 +19,7 @@ object OriginTracking {
 }
 
 private object RRIP {
-  /** Two-bit RRIP update with a distinct insertion point for cold evictions. */
+  /** Two-bit RRIP update with saturating age for ways excluded from selection. */
   def next(state: Vec[UInt], way: UInt, hit: Bool, invalid: Bool,
     coldInsertion: UInt, request: UInt): Vec[UInt] = {
     val result = Wire(Vec(state.length, UInt(2.W)))
@@ -29,10 +29,11 @@ private object RRIP {
     val prefetchRefill = request(2, 0) === 3.U
     val coldEviction = request === 4.U || request(2, 0) === 6.U
     for (i <- state.indices) {
+      val aged = state(i) +& age
       result(i) := Mux(way === i.U,
         Mux(demand, 0.U, Mux(prefetchRefill, 1.U,
           Mux(coldEviction, coldInsertion, state(i)))),
-        Mux(hit || invalid, state(i), state(i) + age))
+        Mux(hit || invalid, state(i), Mux(aged(2), 3.U, aged(1, 0))))
     }
     result
   }

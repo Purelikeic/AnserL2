@@ -87,16 +87,15 @@ class ReplacementPackageSpec extends AnyFlatSpec with ChiselScalatestTester {
           dut.io.next(i).expect((if (i == 2) { if (bimodal) br else sr } else peers(i)).U)
         }
       }
-      // Independent vectors retained from the narrower replacement smoke:
-      // alternate touched ways and saturated peers exercise two-bit wraparound.
+      // A peer excluded from victim selection can already have a larger RRPV.
       val alternate = Seq(
-        (3, false, false, 1, false, Seq(0, 1, 2, 0)),
-        (3, false, false, 3, false, Seq(0, 1, 2, 1)),
+        (2, false, false, 1, false, Seq(1, 2, 0, 3)),
+        (2, false, false, 3, false, Seq(1, 2, 1, 3)),
         (1, true, false, 4, false, Seq(0, 2, 2, 3)),
         (1, true, false, 4, true, Seq(0, 3, 2, 3)),
         (1, true, false, 12, true, Seq(0, 0, 2, 3)),
         (1, true, false, 2, true, Seq(0, 1, 2, 3)),
-        (1, false, false, 1, true, Seq(2, 0, 0, 1)),
+        (1, false, false, 1, true, Seq(2, 0, 3, 3)),
         (1, false, true, 1, true, Seq(0, 0, 2, 3)))
       for ((way, hit, invalid, req, bimodal, expected) <- alternate) {
         Seq(0, 1, 2, 3).zipWithIndex.foreach { case (x, i) => dut.io.state(i).poke(x.U) }
@@ -154,7 +153,7 @@ class ReplacementPackageSpec extends AnyFlatSpec with ChiselScalatestTester {
     }
   }
 
-  it should "match complementary leaders across CPL2 geometries including overlapping bits" in {
+  it should "match complementary leaders across set geometries including overlapping bits" in {
     for (bits <- Seq(0, 1, 2, 4, 7, 8, 9)) {
       test(new LeaderVectorProbe(bits)) { dut =>
         for (set <- 0 until (1 << bits)) {
