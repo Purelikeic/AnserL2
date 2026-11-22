@@ -64,7 +64,8 @@ class RequestArb(p: CacheParams) extends Module {
   val taskPipe_valid = RegInit(false.B)
 
   val dsMcp2Stall = RegInit(false.B)
-  val baseReady = resetFinish && io.dirRead_s1.ready && !dsMcp2Stall
+  val earlyRefillBypass = replayValid && replayTask.earlyRefill && replayTask.useMetaSnapshot
+  val baseReady = resetFinish && (io.dirRead_s1.ready || earlyRefillBypass) && !dsMcp2Stall
   def txBlocked(task: TaskBundle, replay: Boolean = false): Bool = {
     val contexts = io.fromUpResp && InternalOpcode.needsCompAck(task.opcode) &&
       (task.txTarget(TxTarget.CchiRsp) || task.txTarget(TxTarget.CchiDat))
@@ -119,7 +120,7 @@ class RequestArb(p: CacheParams) extends Module {
   val entranceReady = baseReady && (replaySelected || !txBlocked(selectedTask))
   val selectedFire = entranceReady && selectedValid && !mshrFire
   io.snapshotReplayDirectoryWait.foreach(_ := resetFinish && replaySelected && replayTask.useMetaSnapshot &&
-    !dsMcp2Stall && !mshrFire && !io.dirRead_s1.ready)
+    !dsMcp2Stall && !mshrFire && !earlyRefillBypass && !io.dirRead_s1.ready)
   val lightPrefetch = !selectedTask.mshrTask && selectedTask.channel === TaskChannel.Req &&
     (selectedTask.fromL2pft || InternalOpcode.isStash(selectedTask.opcode))
   dsMcp2Stall := selectedFire && !lightPrefetch
@@ -130,7 +131,7 @@ class RequestArb(p: CacheParams) extends Module {
   io.snpTask.ready := selectedFire && !mshrFire && snpSelected
   io.reqTask.ready := selectedFire && !mshrFire && reqSelected
 
-  io.dirRead_s1.valid := selectedFire
+  io.dirRead_s1.valid := selectedFire && !earlyRefillBypass
   io.dirRead_s1.bits.tag := selectedTask.tag
   io.dirRead_s1.bits.set := selectedTask.set
   io.dirRead_s1.bits.wayMask := Mux(selectedTask.wayMask.orR,

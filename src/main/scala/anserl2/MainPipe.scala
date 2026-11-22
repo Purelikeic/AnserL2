@@ -101,7 +101,9 @@ class MainPipe(p: CacheParams) extends Module {
   val isDrain = io.taskFromArb_s2.valid && task.mshrTask && task.drainWriteBack && io.writeBackBufResp_s3.valid
   val refillRetry = io.taskFromArb_s2.valid && task.mshrTask && task.refill &&
     io.replResp_s3.valid && io.replResp_s3.bits.retry
-  val isReplay = io.taskFromArb_s2.valid && task.mshrTask && task.refill && io.replResp_s3.valid && !refillRetry
+  val earlyRefillSnapshot = task.earlyRefill && task.useMetaSnapshot
+  val isReplay = io.taskFromArb_s2.valid && task.mshrTask && task.refill &&
+    (io.replResp_s3.valid || earlyRefillSnapshot) && !refillRetry
   // CMO completion and CopyBackWrData are independent MSHR obligations. A CMO
   // victim copyback retains the original opcode but is not a CompCMO task.
   val isMshrCmo = io.taskFromArb_s2.valid && task.mshrTask && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&

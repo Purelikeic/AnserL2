@@ -259,6 +259,34 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "dispatch an early refill snapshot while the directory is busy" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, observeReplayStalls = true)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(p.sets + 1)
+      dut.io.dirRead_s1.ready.poke(false.B)
+      dut.io.mshrTask.bits.mshrTask.poke(true.B)
+      dut.io.mshrTask.bits.refill.poke(true.B)
+      dut.io.mshrTask.bits.earlyRefill.poke(true.B)
+      dut.io.mshrTask.bits.useMetaSnapshot.poke(true.B)
+      dut.io.mshrTask.bits.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.mshrTask.bits.mshrId.poke(1.U)
+      dut.io.mshrTask.valid.poke(true.B)
+      dut.io.mshrTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.mshrTask.valid.poke(false.B)
+      dut.io.snapshotReplayDirectoryWait.get.expect(false.B)
+      dut.io.dirRead_s1.valid.expect(false.B)
+      dut.io.taskInfo_s1.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.refillBufRead_s2.valid.expect(true.B)
+      dut.io.refillBufRead_s2.bits.id.expect(1.U)
+      dut.clock.step()
+      dut.io.taskToPipe_s2.valid.expect(true.B)
+      dut.io.taskToPipe_s2.bits.earlyRefill.expect(true.B)
+    }
+  }
+
   it should "accept an MSHR replay before a same-cycle ordinary request" in {
     val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
