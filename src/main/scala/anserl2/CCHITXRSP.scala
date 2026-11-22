@@ -17,12 +17,11 @@ class CCHITXRSP(c: CompactChiParams, p: CacheParams) extends Module {
 
   val active = RegInit(false.B)
   val taskReg = RegInit(0.U.asTypeOf(new TaskBundle(p)))
-  io.task.ready := !active
+  io.task.ready := !active || io.rsp.ready
   when (io.task.fire) {
     active := true.B
     taskReg := io.task.bits
-  }
-  when (io.rsp.fire) {
+  }.elsewhen (io.rsp.fire) {
     active := false.B
   }
 

@@ -38,6 +38,31 @@ class CCHITXRSPSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
   }
 
+  it should "replace a consumed response without a bubble" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
+    test(new CCHITXRSP(CompactChiParams(tagAliasBits = 1), p)) { dut =>
+      dut.io.l2NodeId.poke(1.U)
+      dut.io.task.valid.poke(true.B)
+      dut.io.task.bits.opcode.poke(InternalOpcode.Evict)
+      dut.io.task.bits.txnID.poke(11.U)
+      dut.io.rsp.ready.poke(false.B)
+      dut.clock.step()
+      dut.io.task.bits.txnID.poke(12.U)
+      dut.io.task.ready.expect(false.B)
+      dut.io.rsp.bits.txnID.expect(11.U)
+      dut.clock.step()
+      dut.io.rsp.ready.poke(true.B)
+      dut.io.task.ready.expect(true.B)
+      dut.io.rsp.bits.txnID.expect(11.U)
+      dut.clock.step()
+      dut.io.task.valid.poke(false.B)
+      dut.io.rsp.valid.expect(true.B)
+      dut.io.rsp.bits.txnID.expect(12.U)
+      dut.clock.step()
+      dut.io.rsp.valid.expect(false.B)
+    }
+  }
+
   it should "encode CMO and CompStash response opcodes" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     val c = CompactChiParams(tagAliasBits = 1)
