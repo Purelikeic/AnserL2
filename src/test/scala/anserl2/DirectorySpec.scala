@@ -253,7 +253,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
   }
 
-  it should "apply package updates at s3 while excluding reserved replays and counting retry misses" in {
+  it should "count only successful fresh replacement misses in set dueling" in {
     val p = CacheParams(capacityBytes = 65536, ways = 2, mshrCount = 2)
     test(new DirectoryPolicyProbe(p)) { dut =>
       clearInputs(dut, p)
@@ -273,21 +273,21 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
         dut.clock.step()
         dut.io.replResp.valid.expect(true.B)
       }
-      refill(0) // no eligible way: CPL2 PSEL counts even though no RRPV write occurs
+      refill(0) // No eligible way: neither set dueling nor RRPV state should change.
       dut.io.replResp.bits.retry.expect(true.B)
       dut.policy.psel.expect(512.U)
       dut.io.read.ready.expect(true.B)
       dut.clock.step()
-      dut.policy.psel.expect(513.U)
+      dut.policy.psel.expect(512.U)
       dut.policy.rrpv(0).expect(2.U)
       refill(3)
       dut.io.replResp.bits.retry.expect(false.B)
       dut.io.replResp.bits.way.expect(0.U)
-      dut.policy.psel.expect(513.U)
+      dut.policy.psel.expect(512.U)
       dut.policy.rrpv(0).expect(2.U)
       dut.io.read.ready.expect(false.B)
       dut.clock.step()
-      dut.policy.psel.expect(514.U)
+      dut.policy.psel.expect(513.U)
       dut.policy.rrpv(0).expect(0.U)
       dut.policy.origin(0).expect(false.B)
       // Selected way/tag/meta remain owned even with an empty request mask.
@@ -305,7 +305,7 @@ class DirectorySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.replResp.bits.meta.state.expect(CacheState.UD)
       dut.io.read.ready.expect(true.B)
       dut.clock.step()
-      dut.policy.psel.expect(514.U)
+      dut.policy.psel.expect(513.U)
       dut.policy.rrpv(1).expect(2.U)
     }
   }

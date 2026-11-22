@@ -65,7 +65,7 @@ object DRRIP {
     }
   }
 
-  /** Count leader-set refill misses independently of the successful RRPV write. */
+  /** Update the selector for a successful leader-set refill miss. */
   def nextPsel(psel: UInt, srripLeader: Bool, brripLeader: Bool, refillMiss: Bool): UInt =
     Mux(refillMiss && srripLeader && psel =/= 1023.U, psel + 1.U,
       Mux(refillMiss && brripLeader && psel =/= 0.U, psel - 1.U, psel))
