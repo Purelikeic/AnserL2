@@ -85,7 +85,8 @@ class TlRefillGrant(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16)
     (io.in.bits.resp === TlCompactChiMap.Resp.I.U || io.in.bits.resp === TlCompactChiMap.Resp.UC.U) &&
     dataIdResult.supported
   // ready does not depend on in.valid, matching the other issuers.
-  val canGrant = hit && Mux(readOnce, readOnceBeat, beat.supported)
+  val canGrant = hit && selectedOpcode =/= CompactChiOpcode.Req.MakeUnique &&
+    Mux(readOnce, readOnceBeat, beat.supported)
 
   io.out.valid := io.in.valid && canGrant
   io.in.ready := io.out.ready && canGrant

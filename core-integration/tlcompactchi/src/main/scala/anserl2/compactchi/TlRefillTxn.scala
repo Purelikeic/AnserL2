@@ -54,7 +54,8 @@ class TlRefillTxnEntry(c: CompactChiParams, sourceBits: Int) extends Bundle {
   * capture only from the next cycle. A free, including one that shares an
   * allocation, clears the entry's DBID.
   */
-class TlRefillTxn(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16) extends Module {
+class TlRefillTxn(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16,
+  fullLineAcquirePerm: Boolean = false) extends Module {
   require(entries >= 1 && entries <= (1 << c.txnIdBits))
   require(sourceBits >= 1)
 
@@ -71,6 +72,9 @@ class TlRefillTxn(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16) e
   val dbids = RegInit(VecInit(Seq.fill(entries)(0.U.asTypeOf(Valid(UInt(c.dbidBits.W))))))
   val refill = TlCompactChiMap.refillRequest(c, io.in.bits.aOpcode, io.in.bits.grow, io.in.bits.addr, io.in.bits.size)
 
+  val issuedOpcode = Mux(fullLineAcquirePerm.B && io.in.bits.aOpcode === TlCompactChiMap.A.AcquirePerm.U,
+    CompactChiOpcode.Req.MakeUnique, refill.opcode)
+
   // free is ignored unless it names an entry that exists and is occupied.
   val freeLegal = io.free.valid && io.free.bits < entries.U
   val available = VecInit((0 until entries).map(i => !table(i).valid || (freeLegal && io.free.bits === i.U)))
@@ -81,7 +85,7 @@ class TlRefillTxn(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16) e
   io.out.valid := issuable
   io.in.ready := io.out.ready && refill.supported && hasAvailable
   io.out.bits.txnID := Mux(issuable, allocId, 0.U)
-  io.out.bits.opcode := Mux(issuable, refill.opcode, 0.U)
+  io.out.bits.opcode := Mux(issuable, issuedOpcode, 0.U)
   io.out.bits.addr := Mux(issuable, refill.addr, 0.U)
   io.out.bits.size := Mux(issuable, refill.size, 0.U)
 
@@ -98,7 +102,7 @@ class TlRefillTxn(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16) e
     when(allocHere) {
       table(i).valid := true.B
       table(i).source := io.in.bits.source
-      table(i).opcode := refill.opcode
+      table(i).opcode := issuedOpcode
       table(i).addr := refill.addr
       table(i).size := refill.size
     }

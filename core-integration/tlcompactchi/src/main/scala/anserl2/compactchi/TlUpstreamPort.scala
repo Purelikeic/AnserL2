@@ -70,7 +70,8 @@ class TlUpstreamPort(
   evictEntries: Int = 4,
   idBase: Int = 4,
   aliasBits: Int = 1,
-  refillLookahead: Boolean = false
+  refillLookahead: Boolean = false,
+  fullLineAcquirePerm: Boolean = false
 ) extends Module {
   require(c.dataBits == 256)
   require(c.dataIdBits == 1)
@@ -129,7 +130,7 @@ class TlUpstreamPort(
   val dPort = Module(new TlUpstreamDPort(c, sourceBits, refillEntries, refillLookahead))
   io.refillHint.foreach(_ := dPort.io.refillHint.get)
   dPort.io.keywordSources.foreach(_ := io.keywordSources.get)
-  val bridge = Module(new TlUpstreamBridge(c, refillEntries, evictEntries, idBase, sourceBits))
+  val bridge = Module(new TlUpstreamBridge(c, refillEntries, evictEntries, idBase, sourceBits, fullLineAcquirePerm))
   val probe = Module(new TlInvalidatingProbe(c, sourceBits, aliasBits))
 
   aPort.io.a.valid := io.a.valid

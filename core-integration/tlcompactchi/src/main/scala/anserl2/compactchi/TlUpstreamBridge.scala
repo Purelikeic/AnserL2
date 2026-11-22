@@ -28,7 +28,8 @@ class TlUpstreamBridge(
   refillEntries: Int = 4,
   evictEntries: Int = 4,
   idBase: Int = 4,
-  sourceBits: Int = 16
+  sourceBits: Int = 16,
+  fullLineAcquirePerm: Boolean = false
 ) extends Module {
   require(refillEntries >= 1 && evictEntries >= 1 && idBase >= refillEntries)
   require(idBase + evictEntries <= (1 << c.txnIdBits))
@@ -59,7 +60,7 @@ class TlUpstreamBridge(
     val rsp = Flipped(Decoupled(new TlCompactChiRsp(c)))
   })
 
-  val refill = Module(new TlRefillBridge(c, refillEntries, sourceBits))
+  val refill = Module(new TlRefillBridge(c, refillEntries, sourceBits, fullLineAcquirePerm))
   val evict = Module(new TlEvictBridge(c, evictEntries, idBase, sourceBits))
   val writeback = Module(new TlWriteBackOne(c, writeBase = idBase + evictEntries, sourceBits = sourceBits))
   // The demux default writeBase is 8, so the bridge base is always passed.

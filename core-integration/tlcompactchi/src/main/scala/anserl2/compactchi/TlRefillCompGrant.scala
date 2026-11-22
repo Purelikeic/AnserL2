@@ -64,8 +64,11 @@ class TlRefillCompGrant(c: CompactChiParams, entries: Int = 4, sourceBits: Int =
   val selectedSize = Mux1H(txnMatch.zip(io.entry.map(_.size)))
   val selectedOpcode = Mux1H(txnMatch.zip(io.entry.map(_.opcode)))
   val hit = inRange && selectedValid
+  // MakeUnique grants writable permission to the full-line store.
+  val capMatches = cap.supported && (selectedOpcode =/= CompactChiOpcode.Req.MakeUnique ||
+    cap.param === TlCompactChiMap.Cap.toT.U)
   // A ReadOnce Get is transient and must return data, never a dataless Grant.
-  val canGrant = io.in.bits.rspOpcode === CompactChiOpcode.Rsp.Comp && hit && cap.supported &&
+  val canGrant = io.in.bits.rspOpcode === CompactChiOpcode.Rsp.Comp && hit && capMatches &&
     selectedOpcode =/= CompactChiOpcode.Req.ReadOnce
 
   // ready does not depend on in.valid, matching the other issuers.

@@ -26,7 +26,8 @@ import chisel3.util.{Decoupled, Mux1H, PriorityEncoder}
   * keeps its registered per-slot DataID mask and retires on a later cycle. A
   * same-cycle allocation clears the mask of the slot it reuses.
   */
-class TlRefillBridge(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16) extends Module {
+class TlRefillBridge(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16,
+  fullLineAcquirePerm: Boolean = false) extends Module {
   require(entries >= 1 && entries <= (1 << c.txnIdBits))
   require(sourceBits >= 1)
 
@@ -42,7 +43,7 @@ class TlRefillBridge(c: CompactChiParams, entries: Int = 4, sourceBits: Int = 16
     val compAck = Decoupled(new TlRefillCompAckOut(c))
   })
 
-  val txn = Module(new TlRefillTxn(c, entries, sourceBits))
+  val txn = Module(new TlRefillTxn(c, entries, sourceBits, fullLineAcquirePerm))
   val grant = Module(new TlRefillGrant(c, entries, sourceBits))
   val comp = Module(new TlRefillCompGrant(c, entries, sourceBits))
   val ack = Module(new TlRefillCompAck(c, entries, sourceBits))

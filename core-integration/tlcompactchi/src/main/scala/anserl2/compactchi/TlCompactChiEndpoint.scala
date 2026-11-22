@@ -19,7 +19,9 @@ final case class TlCompactChiEndpointConfig(
   probeSource: Int,
   readMemAttr: Int,
   eventAllocate: Boolean,
-  refillLookahead: Boolean = false
+  refillLookahead: Boolean = false,
+  // Set only for a requester whose AcquirePerm always overwrites the entire line.
+  fullLineAcquirePerm: Boolean = false
 )
 
 /** Two-input stable round-robin over whole messages.
@@ -168,7 +170,7 @@ class TlCompactChiEndpoint(
   })
 
   val port = Module(new TlUpstreamPort(c, sourceBits, addressBits, refillEntries, evictEntries, idBase,
-    aliasBits, config.refillLookahead))
+    aliasBits, config.refillLookahead, config.fullLineAcquirePerm))
   io.refillHint.foreach(_ := port.io.refillHint.get)
   port.io.keywordSources.foreach(_ := io.keywordSources.get)
 
