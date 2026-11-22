@@ -2,6 +2,7 @@ package anserl2.prefetch
 
 import anserl2.{CacheParams, ProtocolWidths}
 import chisel3._
+import chisel3.util.Decoupled
 
 object PrefetchSource {
   val None = 0
@@ -16,6 +17,7 @@ object PrefetchSource {
 class PrefetchTrain(p: CacheParams) extends Bundle {
   val address = UInt(p.addrBits.W)
   val vaddr = UInt(ProtocolWidths.vaddr.W)
+  val vaddrValid = Bool()
   val unique = Bool()
   val source = UInt(ProtocolWidths.nodeId.W)
   val hit = Bool()
@@ -35,6 +37,16 @@ class PrefetchRequest(p: CacheParams) extends Bundle {
   val traceTag = Bool()
 }
 
+/** One outstanding, ordered translation. The provider returns cacheable=true
+  * only after translation and permission checks complete for this address. */
+class PrefetchTranslation(p: CacheParams) extends Bundle {
+  val req = Decoupled(UInt(ProtocolWidths.vaddr.W))
+  val resp = Flipped(Decoupled(new Bundle {
+    val paddr = UInt(p.addrBits.W)
+    val cacheable = Bool()
+  }))
+}
+
 /** Terminal feedback from the local Stash lifecycle.
   * Learning uses delayed training addresses rather than response-hit bonuses. */
 class PrefetchResponse(p: CacheParams) extends Bundle {
@@ -45,9 +57,9 @@ class PrefetchResponse(p: CacheParams) extends Bundle {
   val traceTag = Bool()
 }
 
-/** ChiselDB records for the local PBOP teacher path only. */
-class BOPTrainDbEntry(p: CacheParams) extends Bundle {
-  val address = UInt(p.addrBits.W)
+/** ChiselDB training event in the teacher address space. */
+class BOPTrainDbEntry(addrBits: Int) extends Bundle {
+  val address = UInt(addrBits.W)
   val offset = SInt(12.W)
   val hit = Bool()
   val prefetched = Bool()

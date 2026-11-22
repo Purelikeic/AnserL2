@@ -12,10 +12,11 @@ import chisel3.util._
   * buffering, entrance arbitration, directory lookup, and MSHR broadcasts.
   * MainPipe and transaction completion are intentionally separate stages.
   */
-class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module {
+class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAddress: Boolean = false) extends Module {
   val io = IO(new Bundle {
     val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
+    val vaddrValid = Option.when(trackVirtualAddress)(Input(Bool()))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val evt = Flipped(Decoupled(new CompactChiEvtFlit(c, p.wayBits)))
     val sliceId = Input(UInt(p.sliceBits.W))
@@ -50,7 +51,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val dataStorageError = Output(Bool())
   })
 
-  val rxreq = Module(new CCHIRXREQ(c, p))
+  val rxreq = Module(new CCHIRXREQ(c, p, trackVirtualAddress))
   val rxevt = Module(new CCHIRXEVT(c, p))
   val reqBuffer = Module(new RequestBuffer(p))
   val requestArb = Module(new RequestArb(p))
@@ -109,6 +110,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   rxreq.io.req <> io.req
   rxreq.io.vaddr := io.vaddr
+  rxreq.io.vaddrValid.foreach(_ := io.vaddrValid.get)
   rxreq.io.prefetchTask <> io.prefetchTask
   reqBuffer.io.in <> rxreq.io.task
 
