@@ -45,7 +45,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         dut.io.in.valid.poke(true.B)
         dut.io.mshrInfo(0).valid.poke(true.B)
         dut.io.mshrInfo(0).bits.isPrefetch.poke(true.B)
-        dut.io.mshrInfo(0).bits.wCompFirst.poke(granted.B)
+        dut.io.mshrInfo(0).bits.prefetchMergeClosed.poke(granted.B)
         dut.io.mshrInfo(0).bits.set.poke(1.U)
         dut.io.mshrInfo(0).bits.tag.poke("h123".U)
         dut.io.aMergeTask.valid.expect(false.B)
@@ -155,12 +155,14 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
 
-  it should "merge an ordinary read into a matching prefetch MSHR" in {
+  it should "merge an ordinary read after the first beat of a matching prefetch" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
       init(dut, p)
       dut.io.mshrInfo(0).valid.poke(true.B)
       dut.io.mshrInfo(0).bits.isPrefetch.poke(true.B)
+      dut.io.mshrInfo(0).bits.wCompFirst.poke(true.B)
+      dut.io.mshrInfo(0).bits.prefetchMergeClosed.poke(false.B)
       dut.io.mshrInfo(0).bits.set.poke(1.U)
       dut.io.mshrInfo(0).bits.tag.poke("h123".U)
       driveRead(dut, p)

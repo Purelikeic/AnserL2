@@ -753,7 +753,8 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "replace prefetch context with a merged demand request" in {
+  for (lateMerge <- Seq(false, true)) {
+  it should s"replace prefetch context with a merged demand request (late=$lateMerge)" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
@@ -767,6 +768,19 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrAlloc_s3.valid.poke(true.B)
       dut.clock.step()
       dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.chiTXRSP.ready.poke(false.B)
+      if (lateMerge) {
+        dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+        dut.io.chiRXDAT.bits.txnID.poke(0.U)
+        dut.io.chiRXDAT.bits.dbID.poke(7.U)
+        dut.io.chiRXDAT.bits.homeNID.poke(5.U)
+        dut.io.chiRXDAT.bits.dataID.poke(0.U)
+        dut.io.chiRXDAT.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.msInfo(0).bits.wCompFirst.expect(true.B)
+        dut.io.msInfo(0).bits.prefetchMergeClosed.expect(false.B)
+        dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      }
       dut.io.aMergeTask.valid.poke(true.B)
       dut.io.aMergeTask.bits.id.poke(0.U)
       dut.io.aMergeTask.bits.task.opcode.poke(InternalOpcode.ReadShared)
@@ -779,17 +793,10 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.aMergeTask.bits.task.tag.poke(3.U)
       dut.clock.step()
       dut.io.aMergeTask.valid.poke(false.B)
-      dut.io.msInfo(0).bits.prefetchMerge.expect(true.B)
-      dut.io.chiRXDAT.valid.poke(true.B)
-      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
-      dut.io.chiRXDAT.bits.txnID.poke(0.U)
-      dut.io.chiRXDAT.bits.dbID.poke(7.U)
-      dut.io.chiRXDAT.bits.homeNID.poke(5.U)
-      dut.io.chiRXDAT.bits.dataID.poke(0.U)
-      dut.clock.step()
-      dut.io.chiRXDAT.bits.dataID.poke(2.U)
-      dut.clock.step()
       dut.io.chiRXDAT.valid.poke(false.B)
+      dut.io.msInfo(0).bits.prefetchMerge.expect(true.B)
+      if (!lateMerge) feedBeats(dut, 0, 7, 5)
+      dut.io.msInfo(0).bits.prefetchMergeClosed.expect(true.B)
       dut.io.mshrTask.valid.expect(true.B)
       dut.io.mshrTask.bits.opcode.expect(InternalOpcode.ReadShared)
       dut.io.mshrTask.bits.srcID.expect(3.U)
@@ -814,6 +821,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.mshrTask.bits.pftResp.expect(true.B)
       dut.io.mshrTask.bits.prefetchAddress.expect(0x1040.U)
     }
+  }
   }
 
   it should "suppress replacement probes during retry backoff" in {

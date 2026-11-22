@@ -1062,6 +1062,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.aliasTask := aliasMismatchReg(i)
     io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
     io.msInfo(i).bits.prefetchMerge := mergeReg(i)
+    // A complete prefetch may have handed its task to the replay queue.
+    io.msInfo(i).bits.prefetchMergeClosed := stateReg(i).w_complast || stateReg(i).s_refill ||
+      deniedReg(i) || corruptReg(i)
     io.msInfo(i).bits.wCompFirst := stateReg(i).w_compfirst
     io.msInfo(i).bits.wVictimResp := stateReg(i).w_victimresp
     io.msInfo(i).bits.wReplResp := stateReg(i).w_replResp
