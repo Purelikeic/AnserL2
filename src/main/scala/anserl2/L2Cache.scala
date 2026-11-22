@@ -84,6 +84,7 @@ class L2Cache(
     val l1PrefetchDroppedCount = Output(UInt(32.W))
     val prefetchTrainingDropped = Output(UInt(sliceCount.W))
     val prefetchDelayedTrainingDropped = Output(Bool())
+    val prefetchBOPTrainingDropped = Option.when(bopProfiles.size == 2)(Output(UInt(2.W)))
   })
 
   io.directorySets := p.sets.U
@@ -107,15 +108,25 @@ class L2Cache(
     bop.io.enable := true.B
     bop.io.degree := prefetchConfig.degree.U(2.W)
     bop.io.delayCycles := prefetchConfig.delayCycles.U
-    bop.io.train.valid := trainArb.io.out.valid && trainArb.io.out.ready
-    bop.io.train.bits := trainArb.io.out.bits
     bop.io.resp.valid := feedbackArb.io.out.valid && feedbackArb.io.out.bits.prefetchSource ===
       (if (profile.virtualTrain) prefetch.PrefetchSource.VBOP else prefetch.PrefetchSource.PBOP).U
     bop.io.resp.bits := feedbackArb.io.out.bits
     bop.io.translation.foreach(_ <> io.prefetchTranslation.get)
     bop
   }
-  trainArb.io.out.ready := bops.map(_.io.train.ready).foldLeft(true.B)(_ && _)
+  val queuedBOPTraining = if (bops.size == 2) {
+    val fanout = Module(new prefetch.BOPTrainingFanout(p))
+    fanout.io.in <> trainArb.io.out
+    for ((out, bop) <- fanout.io.out.zip(bops)) bop.io.train <> out
+    io.prefetchBOPTrainingDropped.get := fanout.io.dropped
+    fanout.io.queued
+  } else {
+    bops.headOption match {
+      case Some(bop) => bop.io.train <> trainArb.io.out
+      case None => trainArb.io.out.ready := true.B
+    }
+    0.U
+  }
   feedbackArb.io.out.ready := true.B
 
   val pftOut = Wire(Decoupled(new PrefetchReq(p)))
@@ -407,10 +418,11 @@ class L2Cache(
     slices.map(_.io.downSnp.ready))
 
   // Pure observation: never feed resource summaries into functional admission.
-  val observedFields = io.resources.elements.keys.filter(_ != "ready")
+  val observedFields = io.resources.elements.keys.filterNot(Set("ready", "queues"))
   for (field <- observedFields) {
     io.resources.elements(field) := slices.map(_.io.resources.elements(field).asUInt).reduce(_ +& _)
   }
+  io.resources.queues := slices.map(_.io.resources.queues).reduce(_ +& _) +& queuedBOPTraining
   io.resources.ready := slices.map(_.io.resources.ready).reduce(_ && _)
   io.resources.retryOwners := credits.io.ownerCount
   io.resources.credits := credits.io.creditCount
