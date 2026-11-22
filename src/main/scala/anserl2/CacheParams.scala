@@ -26,8 +26,12 @@ final case class CacheParams(
   tagECC: Option[String] = None,
   dataECC: Option[String] = None,
   hasMbist: Boolean = false,
-  hasSramCtl: Boolean = false
+  hasSramCtl: Boolean = false,
+  // Only explicitly configured Type 1 requesters may receive Unique on ReadShared.
+  writableRequesters: Set[Int] = Set.empty
 ) {
+  require(writableRequesters.forall(id => id >= 0 && id < (1 << ProtocolWidths.nodeId)),
+    "writable requester ID must fit UpstreamNodeID")
   require(tagECC.isEmpty && dataECC.isEmpty, "storage ECC is disabled in AnserL2")
   require(!hasMbist && !hasSramCtl, "DFT/MBIST are disabled in AnserL2")
   val sliceCount: Int = 4

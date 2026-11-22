@@ -17,9 +17,11 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   private val core = 2
   private val home = 8
 
-  private def run(body: L2CacheCreditHarness => Unit, aliasBits: Int = 1): Unit =
+  private def run(body: L2CacheCreditHarness => Unit, aliasBits: Int = 1,
+                  writableRequesters: Set[Int] = Set.empty): Unit =
     test(new L2CacheCreditHarness(CompactChiParams(tagAliasBits = aliasBits), ChiParams(),
-      p.copy(aliasBits = aliasBits))).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
+      p.copy(aliasBits = aliasBits, writableRequesters = writableRequesters,
+        debugObservation = writableRequesters.nonEmpty))).withAnnotations(Seq(IndexedTreadle.annotation)) { dut =>
       dut.io.l2NodeId.poke(l2.U)
       dut.io.homeNodeId.poke(home.U)
       dut.io.flush.poke(false.B)
@@ -65,7 +67,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     r.order.poke(0.U)
     r.memAttr.poke(0.U)
     r.excl.poke(false.B)
-    r.expCompData.poke(true.B)
+    r.expCompData.poke((opcode != CompactChiOpcode.Req.StashShared).B)
     r.expCompStash.poke(false.B)
     r.wayValid.poke(false.B)
     r.way.poke(0.U)
@@ -78,7 +80,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   /** Home side of a read: wait for the TXREQ, check it, answer with two CompData beats. */
   private def homeRead(dut: L2CacheCreditHarness, opcode: UInt, addr: BigInt, words: Seq[BigInt],
-                       resp: Int, dbid: Int): Unit = {
+                       resp: Int, dbid: Int, secondResp: Option[Int] = None): Unit = {
     waitFor(dut, "downstream read")(dut.io.downReq.valid.peek().litToBoolean)
     val q = dut.io.downReq.bits
     q.opcode.expect(opcode)
@@ -95,7 +97,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       b.tgtID.poke(l2.U)
       b.homeNID.poke(home.U)
       b.dbID.poke(dbid.U)
-      b.resp.poke(resp.U)
+      b.resp.poke((if (beat == 0) resp else secondResp.getOrElse(resp)).U)
       b.respErr.poke(0.U)
       b.traceTag.poke(false.B)
       b.dataID.poke((beat * 2).U)
@@ -150,6 +152,36 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     waitFor(dut, s"Core RSP $txn ready")(dut.io.upRspIn.ready.peek().litToBoolean)
     dut.clock.step()
     dut.io.upRspIn.valid.poke(false.B)
+  }
+
+  for ((first, second, writable, expected) <- Seq((2, 2, true, 2), (1, 1, true, 1),
+    (2, 1, true, 1), (2, 2, false, 1))) {
+    it should s"grant state $expected on a stash hit with lower states $first/$second and writable=$writable" in {
+      run({ dut =>
+        val addr = BigInt(0x1000)
+        val words = Seq(BigInt(0x1234), BigInt(0x5678))
+        request(dut, CompactChiOpcode.Req.StashShared, addr, 5)
+        homeRead(dut, DownstreamOpcode.ReadNotSharedDirty, addr, words, first, dbid = 33, secondResp = Some(second))
+        waitFor(dut, "stash drained")(dut.io.resources.mshrs.peek().litValue == 0)
+        val entry = dut.io.directoryEntries(0)
+        dut.io.directorySet.poke(p.setOf(addr).U)
+        val way = (0 until p.ways).find { index =>
+          dut.io.directoryWay.poke(index.U)
+          entry.tag.peek().litValue == p.tagOf(addr) && entry.state.peek().litValue != CacheState.I.litValue
+        }.getOrElse(fail("stash refill was not installed"))
+        dut.io.directoryWay.poke(way.U)
+        entry.client.expect(false.B)
+        dut.io.downReq.ready.poke(false.B)
+        request(dut, CompactChiOpcode.Req.ReadShared, addr, 6)
+        val dbid = coreData(dut, 6, words, expected)
+        entry.client.expect(true.B)
+        entry.clientID.expect(core.U)
+        entry.clientState.expect(expected.U)
+        dut.io.downReq.valid.expect(false.B)
+        coreRsp(dut, CompactChiOpcode.Rsp.CompAck, dbid)
+        dut.io.resources.responses.expect(0.U)
+      }, writableRequesters = if (writable) Set(core) else Set(core + 1))
+    }
   }
 
   it should "close ReadShared, SnpUnique and MMIO loops between Core and Home" taggedAs(SlowTest) in {

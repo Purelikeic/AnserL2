@@ -81,6 +81,7 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val cmoWay = UInt(p.wayBits.W)
   val refill = Bool()
   val refillDirty = Bool()
+  val stashRefillUnique = Bool()
   val refillPrefetch = Bool()
   val drainWriteBack = Bool()
   val copySnoopData = Bool()

@@ -53,6 +53,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // victim bookkeeping. None of these are progress bits.
   val dataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
   val refillDirtyReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val cleanUniqueDataReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val snoopDataMaskReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
   val snoopDataIdReg = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.wbbBits.W))))
   val victimPendingReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -165,6 +166,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     }
     dataMaskReg(allocPtr) := 0.U
     refillDirtyReg(allocPtr) := false.B
+    cleanUniqueDataReg(allocPtr) := false.B
     snoopDataMaskReg(allocPtr) := 0.U
     victimPendingReg(allocPtr) := false.B
     victimCompleteReg(allocPtr) := false.B
@@ -280,6 +282,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val nextMask = dataMaskReg(rxId) | rxDataBeatMask
     dataMaskReg(rxId) := nextMask
     refillDirtyReg(rxId) := refillDirtyReg(rxId) || io.chiRXDAT.bits.resp(2)
+    val cleanUniqueBeat = io.chiRXDAT.bits.opcode === DownstreamDataOpcode.CompData &&
+      io.chiRXDAT.bits.resp === chi.CHICohStates.UC &&
+      io.chiRXDAT.bits.respErr === chi.RespErrEncodings.OK
+    cleanUniqueDataReg(rxId) := cleanUniqueBeat &&
+      (!dataMaskReg(rxId).orR || cleanUniqueDataReg(rxId))
     when (io.chiRXDAT.bits.respErr === chi.RespErrEncodings.NDERR) { stateReg(rxId).w_replResp := true.B }
     stateReg(rxId).w_compfirst := true.B
     retryReissueReg(rxId) := false.B
@@ -893,6 +900,9 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     !replayClass.isCmo &&
     (!dirReg(replayId).hit || dataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)))
   replayTask.refillDirty := refillDirtyReg(replayId)
+  replayTask.stashRefillUnique := p.writableRequesters.nonEmpty.B &&
+    taskReg(replayId).opcode === InternalOpcode.StashShared &&
+    dataMaskReg(replayId).andR && cleanUniqueDataReg(replayId)
   replayTask.earlyRefill := false.B
   replayTask.partialData := false.B
   replayTask.beatMask := Mux(earlySentReg(replayId),

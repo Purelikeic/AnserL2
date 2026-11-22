@@ -149,8 +149,7 @@ class MainPipe(p: CacheParams) extends Module {
   val snoopNeedsUpstream = isSnoop && !task.snpHitVictim && dir.hit && dir.meta.client
   val doDct = isSnoop && DownstreamSnoopTable.dctRequired(task.chiOpcode, dir.hit) &&
     !dir.error && !dir.meta.tagErr && !task.denied
-  // CPL2 does not probe the requester that already owns the line. A different
-  // client, or the same client with a different alias, still needs a snoop.
+  // A different client or alias requires a snoop; the current owner does not.
   val selfClient = dir.meta.client && dir.meta.clientID === task.srcID &&
     Alias.equal(dir.meta.alias, task.alias, p)
   val reqNeedsUpstream = !isSnoop && dir.hit && dir.meta.client && !selfClient &&
@@ -236,6 +235,12 @@ class MainPipe(p: CacheParams) extends Module {
     (reqWbbData && task.opcode =/= InternalOpcode.MakeUnique && !readUniqueNoData)
   val s3DeferUpDat = (active && !needsMshr && !task.mshrTask &&
     transactionClass.isRead && !readUniqueNoData) || reqSnoopStorageRead
+  val writableRequester = p.writableRequesters.toSeq.sorted
+    .map(id => task.srcID === id.U).foldLeft(false.B)(_ || _)
+  val grantCleanUnique = s3DeferUpDat && !task.mshrTask && dir.hit &&
+    task.opcode === InternalOpcode.ReadShared && writableRequester &&
+    dir.meta.state === CacheState.UC && !dir.meta.client &&
+    !task.denied && !task.corrupt && !dir.error && !dir.meta.tagErr && !dir.meta.dataErr
   val snoopDsRead = active && isSnoop && !needsMshr && !snoopWbbData && (snoopNeedsData || doDct)
   val s3DeferDownDat = snoopDsRead && snoopNeedsData
   val s3DeferDct = snoopDsRead && doDct
@@ -261,7 +266,7 @@ class MainPipe(p: CacheParams) extends Module {
   when (s3UpDatWant || s3DeferUpDat) {
     s3TxTask.beatMask := Mux(task.beatMask.orR, task.beatMask, Fill(p.beatCount, 1.U(1.W)))
     s3TxTask.resp := Mux(task.denied, CompactChiResp.I,
-      Mux(task.opcode === InternalOpcode.ReadUnique, CompactChiResp.UC,
+      Mux(task.opcode === InternalOpcode.ReadUnique || grantCleanUnique, CompactChiResp.UC,
         Mux(task.opcode === InternalOpcode.ReadShared, CompactChiResp.SC, CompactChiResp.I)))
   }
   when (s3DownRspWant) {
@@ -433,7 +438,7 @@ class MainPipe(p: CacheParams) extends Module {
     Mux(isDrain || reqSnoopMetaWrite || isCmoMeta, task.way, dir.way))
   io.metaWReq.bits.meta := Mux(installRefill || makeUniqueInstall, io.replResp_s3.bits.meta, dir.meta)
   val localReqMetaState = Mux(task.opcode === InternalOpcode.MakeUnique, CacheState.UC,
-    Mux(task.opcode === InternalOpcode.ReadShared,
+    Mux(task.opcode === InternalOpcode.ReadShared && !grantCleanUnique,
       Mux(dir.meta.state === CacheState.UD, CacheState.UD, CacheState.SC), dir.meta.state))
   when (isVictimInvalidate || errorInvalidate) {
     io.metaWReq.bits.meta.state := CacheState.I
@@ -441,7 +446,8 @@ class MainPipe(p: CacheParams) extends Module {
     io.metaWReq.bits.meta.clientState := 0.U
   }.elsewhen (installRefill) {
     io.metaWReq.bits.meta.state := Mux(task.refillDirty, CacheState.UD,
-      Mux(task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.StashUnique,
+      Mux(task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.StashUnique ||
+        (task.stashRefillUnique && !task.corrupt),
         CacheState.UC, CacheState.SC))
     io.metaWReq.bits.meta.client := InternalOpcode.needsCompAck(task.opcode)
     io.metaWReq.bits.meta.clientState := Mux(InternalOpcode.needsCompAck(task.opcode), s3TxTask.resp(1, 0), 0.U)
@@ -485,7 +491,8 @@ class MainPipe(p: CacheParams) extends Module {
   }.elsewhen (localReqMetaWrite) {
     io.metaWReq.bits.meta.state := localReqMetaState
     io.metaWReq.bits.meta.client := true.B
-    io.metaWReq.bits.meta.clientState := Mux(task.opcode === InternalOpcode.ReadShared, 1.U, 2.U)
+    io.metaWReq.bits.meta.clientState := Mux(task.opcode === InternalOpcode.ReadShared && !grantCleanUnique,
+      CompactChiResp.SC(1, 0), CompactChiResp.UC(1, 0))
     io.metaWReq.bits.meta.clientID := task.srcID
     io.metaWReq.bits.meta.alias := task.alias
     io.metaWReq.bits.meta.accessed := true.B
