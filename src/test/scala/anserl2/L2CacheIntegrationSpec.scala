@@ -1102,6 +1102,37 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "return the overwritten line after a dataless MakeUnique and client writeback" in {
+    runTop() { (dut, t) =>
+      val address = BigInt(0x1000)
+      val words = Seq(BigInt(0x13579), (BigInt(1) << 240) + 0x24680)
+      t.issue(address, 1, CompactChiOpcode.Req.MakeUnique)
+      t.until("MakeUnique request")(t.downReqs.nonEmpty)
+      val request = t.downReqs.head
+      request.op shouldBe DownstreamOpcode.MakeUnique.litValue
+      request.addr shouldBe address
+      request.expCompAck shouldBe true
+      t.response(request.txn, DownstreamResponseOpcode.Comp, dbid = 41, resp = 2)
+      t.until("permission completion")(t.upRsps.exists(_.txn == 1))
+      val grant = t.upRsps.find(_.txn == 1).get
+      grant.op shouldBe CompactChiOpcode.Rsp.Comp.litValue
+      grant.respErr shouldBe 0
+      t.upDats shouldBe empty
+      t.until("downstream completion acknowledgment")(t.downRsps.exists(_.txn == 41))
+      t.coreRsp(CompactChiOpcode.Rsp.CompAck, grant.dbID)
+      t.idle()
+      dut.io.resources.responses.expect(0.U)
+
+      t.evt(address, 2, CompactChiOpcode.Evt.WriteBackFull)
+      t.until("writeback DBID")(t.upRsps.exists(_.txn == 2))
+      val writeback = t.upRsps.find(_.txn == 2).get
+      writeback.op shouldBe CompactChiOpcode.Rsp.CompDBIDResp.litValue
+      t.coreData(CompactChiOpcode.Dat.CopyBackWrData, writeback.dbID, words, resp = 6)
+      t.hit(address, 3, words)
+      t.downReqs.size shouldBe 1
+    }
+  }
+
   it should "take Core WriteBackFull data as UD and drop the Core client on Evict" taggedAs(FocusedTest, SlowTest) in {
     runTop() { (dut, t) =>
       val a = BigInt(0x1000) // Slice 0
