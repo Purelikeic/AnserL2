@@ -843,6 +843,42 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  for (complete <- Seq(false, true)) {
+    it should s"schedule a ready refill before a new replacement probe (complete=$complete)" in {
+      val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+      test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
+        init(dut, p)
+        dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+        allocReadMiss(dut, 0, 0, 3)
+        dut.io.mshrTask.bits.replProbe.expect(true.B)
+        dut.clock.step()
+        dut.io.chiRXDAT.valid.poke(true.B)
+        dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+        dut.io.chiRXDAT.bits.txnID.poke(0.U)
+        dut.io.chiRXDAT.bits.dataID.poke(0.U)
+        dut.clock.step()
+        dut.io.chiRXDAT.valid.poke(complete.B)
+        dut.io.chiRXDAT.bits.dataID.poke(2.U)
+        // Make both contenders eligible at the same edge. A full-line replay
+        // can otherwise issue before the replacement response arrives.
+        dut.io.replResp.valid.poke(true.B)
+        dut.io.replResp.bits.mshrId.poke(0.U)
+        dut.io.replResp.bits.meta.state.poke(CacheState.I)
+        allocReadMiss(dut, 1, 1, 4)
+        dut.io.chiRXDAT.valid.poke(false.B)
+        dut.io.replResp.valid.poke(false.B)
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.mshrId.expect(0.U)
+        dut.io.mshrTask.bits.replProbe.expect(false.B)
+        dut.io.mshrTask.bits.earlyRefill.expect((!complete).B)
+        dut.clock.step()
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.mshrId.expect(1.U)
+        dut.io.mshrTask.bits.replProbe.expect(true.B)
+      }
+    }
+  }
+
   it should "probe replacement before early replay and retry the probe" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>

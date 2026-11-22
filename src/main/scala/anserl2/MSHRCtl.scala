@@ -888,6 +888,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   }))
   val replayValid = replayCandidates.asUInt.orR
   val replayId = PriorityEncoder(replayCandidates)
+  val replayHasWay = stateReg(replayId).w_replResp || dirReg(replayId).hit
   replayTask := taskReg(replayId)
   replayTask.mshrTask := true.B
   replayTask.mshrId := replayId
@@ -939,7 +940,8 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     Mux(victimFirstValid, victimRequest,
       Mux(victimDataValid, victimDataTask,
         Mux(victimInvalidateValid, victimInvalidateTask,
-          Mux(replProbeValid, replProbeTask, Mux(earlyValid, earlyTask, Mux(replayValid, replayTask, metaTask)))))))
+          Mux(earlyValid, earlyTask, Mux(replayValid && (replayHasWay || !replProbeValid), replayTask,
+            Mux(replProbeValid, replProbeTask, metaTask)))))))
   when (io.mshrTask.fire) {
     val firedTask = io.mshrTask.bits
     val firedId = firedTask.mshrId
