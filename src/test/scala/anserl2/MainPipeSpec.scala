@@ -73,6 +73,57 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "train unique demand on a MakeUnique miss or prefetched hit" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      val task = dut.io.taskFromArb_s2.bits
+      val dir = dut.io.dirResp_s3.bits
+      task.channel.poke(TaskChannel.Req)
+      task.tag.poke(9.U)
+      task.srcID.poke(7.U)
+      task.vaddr.poke(0x12340.U)
+      task.vaddrValid.poke(true.B)
+      dut.io.sliceId.poke(2.U)
+      dir.meta.state.poke(CacheState.UC)
+      dir.meta.prefetchSrc.poke(prefetch.PrefetchSource.PBOP.U)
+
+      def submit(hit: Boolean, prefetched: Boolean, replay: Boolean = false, denied: Boolean = false): Unit = {
+        drive(dut, InternalOpcode.MakeUnique, hit)
+        dir.meta.prefetch.poke(prefetched.B)
+        task.mshrTask.poke(replay.B)
+        task.denied.poke(denied.B)
+        dut.clock.step()
+        dut.io.taskFromArb_s2.valid.poke(false.B)
+        dut.io.dirResp_s3.valid.poke(false.B)
+      }
+
+      for (hit <- Seq(false, true)) {
+        submit(hit, prefetched = hit)
+        val train = dut.io.prefetchTrain
+        train.valid.expect(true.B)
+        train.bits.address.expect(((BigInt(9) << 10) | (1 << 8) | (2 << 6)).U)
+        train.bits.vaddr.expect(0x12340.U)
+        train.bits.vaddrValid.expect(true.B)
+        train.bits.source.expect(7.U)
+        train.bits.requestSource.expect(InternalOpcode.MakeUnique)
+        train.bits.demand.expect(true.B)
+        train.bits.unique.expect(true.B)
+        train.bits.hit.expect(hit.B)
+        train.bits.prefetched.expect(hit.B)
+        dut.clock.step()
+        train.valid.expect(false.B)
+      }
+
+      submit(hit = true, prefetched = false)
+      dut.io.prefetchTrain.valid.expect(false.B)
+      submit(hit = true, prefetched = true, replay = true)
+      dut.io.prefetchTrain.valid.expect(false.B)
+      submit(hit = false, prefetched = false, denied = true)
+      dut.io.prefetchTrain.valid.expect(false.B)
+    }
+  }
+
   it should "train a merged demand once while ignoring ordinary replays" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2)
     test(new MainPipe(p)) { dut =>

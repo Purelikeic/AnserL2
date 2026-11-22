@@ -123,13 +123,14 @@ class MainPipe(p: CacheParams) extends Module {
   // Snapshot it even if replacement retry cancels this cycle's installation;
   // MSHRCtl consumed the one-shot token at dispatch, so later retries must not train again.
   val trainingBoundary = active || (refillRetry && task.prefetchMergedDemand)
+  val makeUniqueDemand = task.opcode === InternalOpcode.MakeUnique
   val trainDemand = trainingBoundary && (!task.mshrTask || task.prefetchMergedDemand) && task.channel === TaskChannel.Req &&
-    !task.fromL2pft && transactionClass.isRead && !task.denied && !dir.error && !dir.meta.tagErr
+    !task.fromL2pft && (transactionClass.isRead || makeUniqueDemand) && !task.denied && !dir.error && !dir.meta.tagErr
   trainQueue.io.enq.valid := trainDemand && (!dir.hit || dir.meta.prefetch || task.prefetchMergedDemand)
   trainQueue.io.enq.bits.address := CacheAddress.restore(task.tag, task.set, io.sliceId, 0.U(6.W))
   trainQueue.io.enq.bits.vaddr := task.vaddr
   trainQueue.io.enq.bits.vaddrValid := task.vaddrValid
-  trainQueue.io.enq.bits.unique := task.opcode === InternalOpcode.ReadUnique
+  trainQueue.io.enq.bits.unique := task.opcode === InternalOpcode.ReadUnique || makeUniqueDemand
   trainQueue.io.enq.bits.source := task.srcID
   trainQueue.io.enq.bits.hit := dir.hit || task.prefetchMergedDemand
   trainQueue.io.enq.bits.prefetched := dir.meta.prefetch || task.prefetchMergedDemand
