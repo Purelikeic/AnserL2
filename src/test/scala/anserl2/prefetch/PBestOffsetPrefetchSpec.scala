@@ -15,12 +15,13 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
   }
   private case class Expected(address: BigInt, source: Int, unique: Boolean, tag: Boolean)
 
-  for (direction <- Seq(-1, 1)) {
-  it should s"match independent physical teacher decisions and retained request metadata ($direction)" in {
+  for ((direction, gate) <- Seq((-1, false), (1, false), (1, true))) {
+  it should s"match independent physical teacher decisions ($direction, gate=$gate)" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, addrBits = 24)
     val cfg = BOPParameters(virtualTrain = false, rrTableEntries = 16, rrTagBits = 8,
       scoreBits = 3, roundMax = 8, badScore = 2, dQEntries = 8, dQLatency = 2,
-      dQMaxLatency = 16, offsetList = Seq(-2, 2))
+      dQMaxLatency = 16, offsetList = Seq(-2, 2), issueConfidenceGate = gate,
+      issueConfidenceThreshold = 2)
     val reference = new BOPReference(p.addrBits, cfg)
     val expected = mutable.Queue.empty[Expected]
     var sample: Option[Sample] = None
@@ -29,11 +30,15 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
     var sent = 0
     var crossPageSuppressed = 0
     var learnedDirection = false
+    var confidenceSuppressed = false
+    var confidenceRecovered = false
     test(new PBestOffsetPrefetch(p, cfg)) { dut =>
-      for (cycle <- 0 until 650) {
-        if (sample.isEmpty && cycle < 480 && cycle % 4 == 0) {
+      val trainUntil = if (gate) 1200 else 480
+      for (cycle <- 0 until trainUntil + 170) {
+        if (sample.isEmpty && cycle < trainUntil && cycle % 4 == 0) {
           val index = offered
-          sample = Some(Sample(BigInt(0x6000 + direction * index * 128), index % 4, index % 2 == 0,
+          val addr = if (gate && cycle < 280) 0x6000 + index * 512 else 0x20000 + direction * index * 128
+          sample = Some(Sample(BigInt(addr), index % 4, index % 2 == 0,
             index % 17 != 8, index % 11 == 6 || index % 5 == 3, index % 5 == 3, index % 3 == 0))
           offered += 1
         }
@@ -89,10 +94,13 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
             val predicted = (value.address + reference.offset * 64) & ((BigInt(1) << p.addrBits) - 1)
             val samePage = (value.address >> 12) == (predicted >> 12)
             if (enable && degree != 0 && !reference.disabled) {
-              if (samePage) {
+              if (!samePage) crossPageSuppressed += 1
+              else if (!reference.confidenceAllowsIssue) confidenceSuppressed = true
+              else {
+                confidenceRecovered ||= confidenceSuppressed
                 expected.enqueue(Expected(predicted, value.source, value.unique, value.tag))
                 generated += 1
-              } else crossPageSuppressed += 1
+              }
             }
           }
           sample = None
@@ -106,6 +114,10 @@ class PBestOffsetPrefetchSpec extends AnyFlatSpec with ChiselScalatestTester wit
       sent should be > 20
       crossPageSuppressed should be > 0
       learnedDirection shouldBe true
+      if (gate) {
+        confidenceSuppressed shouldBe true
+        confidenceRecovered shouldBe true
+      }
       reference.phases should be > 3
       dut.io.req.valid.expect(false.B)
     }

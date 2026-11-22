@@ -22,6 +22,8 @@ private[prefetch] class BOPReference(addrBits: Int, cfg: BOPParameters) {
   var offset = 2
   var disabled = false
   var phases = 0
+  private var confidencePenalty = 0
+  def confidenceAllowsIssue: Boolean = !cfg.issueConfidenceGate || confidencePenalty < cfg.issueConfidenceThreshold
   def ready: Boolean = learning
   private def mapping(address: BigInt): (Int, BigInt) = {
     val line = (address & mask) >> 6
@@ -55,6 +57,9 @@ private[prefetch] class BOPReference(addrBits: Int, cfg: BOPParameters) {
       round = 0
       offset = bestOffset
       disabled = bestScore < cfg.badScore
+      if (phases > 0) {
+        confidencePenalty = if (disabled) math.min(15, confidencePenalty + 2) else math.max(0, confidencePenalty - 1)
+      }
       bestScore = 0
       learning = true
     } else {

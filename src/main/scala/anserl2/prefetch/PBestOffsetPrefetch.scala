@@ -48,7 +48,16 @@ class PBestOffsetPrefetch(
   val bytes = (score.io.prefetchOffset.pad(p.addrBits) << 6).asUInt
   val predicted = (address + bytes)(p.addrBits - 1, 0)
   val samePage = address(p.addrBits - 1, 12) === predicted(p.addrBits - 1, 12)
-  val issue = io.enable && io.degree =/= 0.U && !score.io.prefetchDisable && samePage
+  val confidenceAllowsIssue = if (params.issueConfidenceGate) {
+    val penalty = RegInit(0.U(4.W))
+    when (score.io.phaseEnd) {
+      val weakPhase = score.io.phaseScore < params.badScore.U
+      penalty := Mux(weakPhase, Mux(penalty >= 13.U, 15.U, penalty + 2.U),
+        Mux(penalty === 0.U, 0.U, penalty - 1.U))
+    }
+    penalty < params.issueConfidenceThreshold.U
+  } else true.B
+  val issue = io.enable && io.degree =/= 0.U && !score.io.prefetchDisable && samePage && confidenceAllowsIssue
   io.train.ready := !eligible || (score.io.train.ready && stageReady)
   score.io.train.valid := io.train.valid && eligible && stageReady
   score.io.train.bits := address
