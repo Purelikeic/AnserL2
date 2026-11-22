@@ -65,15 +65,13 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   io.empty := !chosenValid && !entriesReg.map(_.valid).reduce(_ || _)
   io.occupancy := PopCount(entriesReg.map(_.valid)) // chosenTask is a copy of its occupied entry.
   val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
-  val hasFreeEntry = freeMask.orR
   val canFlow = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit &&
     !blockedByPipe && !noFreeWay
   val doFlow = canFlow && io.out.ready
 
   io.out.valid := chosenValid || canFlow
   io.out.bits := Mux(chosenValid, chosenTask, io.in.bits)
-  io.in.ready := !retryOwnerConflict && (mergeHit || duplicateHit ||
-    (!chosenValid && !full))
+  io.in.ready := !retryOwnerConflict && (mergeHit || duplicateHit || !full)
 
   val inFire = io.in.valid && io.in.ready
   val enqueue = inFire && !doFlow && !mergeHit && !duplicateHit

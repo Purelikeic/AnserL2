@@ -128,6 +128,33 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
 
+  it should "fill free entries while a selected request is stalled" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
+    test(new RequestBuffer(p, entries = 2)) { dut =>
+      init(dut, p)
+      driveRead(dut, p)
+      dut.io.out.ready.poke(false.B)
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.bits.txnID.poke(1.U)
+      dut.clock.step()
+      dut.io.in.bits.set.poke(0.U)
+      dut.io.in.bits.txnID.poke(2.U)
+      dut.io.in.ready.expect(true.B)
+      dut.io.out.bits.txnID.expect(1.U)
+      dut.clock.step()
+      dut.io.occupancy.expect(2.U)
+      dut.io.in.ready.expect(false.B)
+      dut.io.in.valid.poke(false.B)
+      dut.io.out.ready.poke(true.B)
+      dut.io.out.bits.txnID.expect(1.U)
+      dut.clock.step(2)
+      dut.io.out.valid.expect(true.B)
+      dut.io.out.bits.txnID.expect(2.U)
+      dut.clock.step()
+      dut.io.empty.expect(true.B)
+    }
+  }
+
   it should "merge an ordinary read into a matching prefetch MSHR" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
