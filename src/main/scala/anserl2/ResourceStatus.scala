@@ -24,3 +24,9 @@ class ResourceStatus(p: CacheParams, slices: Int = 1) extends Bundle {
   def idle: Bool = ready && !Seq(mshrs, responses, writebacks, requests, queues,
     pipeline, serializers, controllers, retryOwners, credits).map(_.orR).reduce(_ || _)
 }
+
+/** Per-cycle replay observations from one slice. */
+class ReplayStalls(p: CacheParams) extends Bundle {
+  val snapshotReplayDirectoryWait = Bool()
+  val victimBlockedRefills = UInt(Widths.index(p.mshrCount + 1).W)
+}

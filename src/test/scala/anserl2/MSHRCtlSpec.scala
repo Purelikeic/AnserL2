@@ -1265,7 +1265,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "replay the remaining refill beat when a dirty victim completes as refill becomes eligible" in {
-    val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, observeReplayStalls = true)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
       init(dut, p)
       driveAlloc(dut, 0, 3, hit = false)
@@ -1306,9 +1306,12 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       wbf.valid.poke(false.B)
       expectVictimRequest(dut, DownstreamOpcode.WriteBackFull)
+      dut.io.victimBlockedRefills.get.expect(0.U)
       dut.clock.step()
+      dut.io.victimBlockedRefills.get.expect(1.U)
 
       wbf.valid.poke(true.B)
+      dut.io.victimBlockedRefills.get.expect(0.U)
       dut.io.chiRXRSP.valid.poke(true.B)
       dut.io.chiRXRSP.bits.opcode.poke(DownstreamResponseOpcode.CompDBIDResp)
       dut.io.chiRXRSP.bits.txnID.poke(0.U)
@@ -1320,11 +1323,13 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
 
       // The writeback queue accepts the Victim data as the refill can issue.
+      dut.io.victimBlockedRefills.get.expect(1.U)
       dut.io.victimDataDone.valid.poke(true.B)
       dut.io.victimDataDone.bits.poke(0.U)
       dut.clock.step()
       dut.io.victimDataDone.valid.poke(false.B)
 
+      dut.io.victimBlockedRefills.get.expect(0.U)
       dut.io.mshrTask.valid.expect(true.B)
       dut.io.mshrTask.bits.victimComplete.expect(true.B)
       dut.io.mshrTask.bits.earlyRefill.expect(false.B)

@@ -28,7 +28,8 @@ final case class CacheParams(
   hasMbist: Boolean = false,
   hasSramCtl: Boolean = false,
   // Only explicitly configured Type 1 requesters may receive Unique on ReadShared.
-  writableRequesters: Set[Int] = Set.empty
+  writableRequesters: Set[Int] = Set.empty,
+  observeReplayStalls: Boolean = false
 ) {
   require(writableRequesters.forall(id => id >= 0 && id < (1 << ProtocolWidths.nodeId)),
     "writable requester ID must fit UpstreamNodeID")

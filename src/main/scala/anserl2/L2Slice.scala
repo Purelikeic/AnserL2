@@ -44,6 +44,7 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAdd
     val prefetchResp = Decoupled(new prefetch.PrefetchResponse(p))
     val prefetchTrainDropped = Output(Bool())
     val resources = Output(new ResourceStatus(p))
+    val replayStalls = Option.when(p.observeReplayStalls)(Output(new ReplayStalls(p)))
     val directorySet = Input(UInt(Widths.index(p.sets).W))
     val directoryWay = Input(UInt(p.wayBits.W))
     val directoryEntry = Output(new DirectoryEntryObservation(p))
@@ -450,6 +451,10 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAdd
 
   // Read-only ownership layers. Retired Refill/WBB array contents are not
   // resources: MSHR/WBF/Snoop contexts own those entries until consumption.
+  io.replayStalls.foreach { stalls =>
+    stalls.snapshotReplayDirectoryWait := requestArb.io.snapshotReplayDirectoryWait.get
+    stalls.victimBlockedRefills := mshrCtl.io.victimBlockedRefills.get
+  }
   io.resources := 0.U.asTypeOf(new ResourceStatus(p))
   io.resources.ready := io.resetFinish
   io.resources.mshrs := mshrCtl.io.count

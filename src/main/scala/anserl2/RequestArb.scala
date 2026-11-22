@@ -34,6 +34,7 @@ class RequestArb(p: CacheParams) extends Module {
     val fromUpResp = Input(Bool())
     val fromPrefetchResp = Input(Bool())
     val replayStatus = Output(Valid(new TaskBundle(p)))
+    val snapshotReplayDirectoryWait = Option.when(p.observeReplayStalls)(Output(Bool()))
     val pending_s2 = Output(Valid(new TaskBundle(p)))
     val msInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
 
@@ -117,6 +118,8 @@ class RequestArb(p: CacheParams) extends Module {
   }
   val entranceReady = baseReady && (replaySelected || !txBlocked(selectedTask))
   val selectedFire = entranceReady && selectedValid && !mshrFire
+  io.snapshotReplayDirectoryWait.foreach(_ := resetFinish && replaySelected && replayTask.useMetaSnapshot &&
+    !dsMcp2Stall && !mshrFire && !io.dirRead_s1.ready)
   val lightPrefetch = !selectedTask.mshrTask && selectedTask.channel === TaskChannel.Req &&
     (selectedTask.fromL2pft || InternalOpcode.isStash(selectedTask.opcode))
   dsMcp2Stall := selectedFire && !lightPrefetch

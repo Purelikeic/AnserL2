@@ -26,6 +26,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     val replResp = Input(Valid(new ReplacerResult(p)))
     val mshrTask = Decoupled(new TaskBundle(p))
     val aMergeTask = Input(Valid(new AMergeTask(p)))
+    val victimBlockedRefills = Option.when(p.observeReplayStalls)(Output(UInt(Widths.index(p.mshrCount + 1).W)))
     val refillWrite = Output(Valid(new MSHRBufWrite(p)))
     val cchiSnoopTask = Decoupled(new CCHISnoopTask(c))
     val snpResp = Input(Valid(new CCHISnoopResp(c)))
@@ -868,7 +869,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
 
   val replayTask = Wire(new TaskBundle(p))
   // Replay waits for all required downstream data and reverse-Snoop responses.
-  val replayCandidates = VecInit((0 until p.mshrCount).map(i => {
+  val replayEligibility = (0 until p.mshrCount).map { i =>
     val txClass = CompactChiTransaction.classify(taskReg(i), dirReg(i))
     val replayPending = Mux(txClass.isSnoop, !stateReg(i).s_snpresp,
       Mux(txClass.isCmo, !stateReg(i).s_cmoresp, !stateReg(i).s_refill))
@@ -883,9 +884,13 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     // clear, then stall in MainPipe with victimComplete still false.
     val waitingForVictim = !txClass.isSnoop && !txClass.isCmo &&
       victimPendingReg(i) && stateReg(i).s_victimreq
-    validReg(i) && !victimInvalidatePendingReg(i) && !pendingWbf(i) && backoffReg(i) === 0.U &&
-      replayPending && responseReady && !waitingForVictim
-  }))
+    val otherwiseReady = validReg(i) && !victimInvalidatePendingReg(i) && !pendingWbf(i) &&
+      backoffReg(i) === 0.U && replayPending && responseReady
+    val victimBlocked = otherwiseReady && waitingForVictim && dataMaskReg(i).andR && !deniedReg(i)
+    (otherwiseReady && !waitingForVictim, victimBlocked)
+  }
+  val replayCandidates = VecInit(replayEligibility.map(_._1))
+  io.victimBlockedRefills.foreach(_ := PopCount(replayEligibility.map(_._2)))
   val replayValid = replayCandidates.asUInt.orR
   val replayId = PriorityEncoder(replayCandidates)
   val replayHasWay = stateReg(replayId).w_replResp || dirReg(replayId).hit

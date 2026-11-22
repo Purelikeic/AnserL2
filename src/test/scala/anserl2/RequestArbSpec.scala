@@ -234,6 +234,31 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "attribute snapshot replay wait to the busy directory" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, observeReplayStalls = true)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(p.sets + 1)
+      val wait = dut.io.snapshotReplayDirectoryWait.get
+      dut.io.dirRead_s1.ready.poke(false.B)
+      wait.expect(false.B)
+      dut.io.mshrTask.bits.mshrTask.poke(true.B)
+      dut.io.mshrTask.bits.useMetaSnapshot.poke(true.B)
+      dut.io.mshrTask.valid.poke(true.B)
+      dut.io.mshrTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.mshrTask.valid.poke(false.B)
+      wait.expect(true.B)
+      dut.io.dirRead_s1.valid.expect(false.B)
+      dut.io.dirRead_s1.ready.poke(true.B)
+      wait.expect(false.B)
+      dut.io.dirRead_s1.valid.expect(true.B)
+      dut.clock.step()
+      dut.io.dirRead_s1.ready.poke(false.B)
+      wait.expect(false.B)
+    }
+  }
+
   it should "accept an MSHR replay before a same-cycle ordinary request" in {
     val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>

@@ -65,6 +65,7 @@ class L2Cache(
     val flush = Input(Bool())
     val flushDone = Output(Bool())
     val resources = Output(new ResourceStatus(p, sliceCount))
+    val replayStalls = Option.when(p.observeReplayStalls)(Output(Vec(sliceCount, new ReplayStalls(p))))
     val directorySet = Input(UInt(Widths.index(p.sets).W))
     val directoryWay = Input(UInt(p.wayBits.W))
     val directoryEntries = Output(Vec(sliceCount, new DirectoryEntryObservation(p)))
@@ -92,6 +93,7 @@ class L2Cache(
   io.directoryAddrBits := p.addrBits.U
 
   val slices = Seq.fill(sliceCount)(Module(new L2Slice(c, d, p, virtualTraining)))
+  io.replayStalls.foreach(_ := VecInit(slices.map(_.io.replayStalls.get)))
   val mmio = Module(new MMIOBridge(c, d, p))
   val trainArb = Module(new StableArbiter(new prefetch.PrefetchTrain(p), sliceCount))
   val feedbackArb = Module(new StableArbiter(new prefetch.PrefetchResponse(p), sliceCount))
