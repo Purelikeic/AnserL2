@@ -816,6 +816,33 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "suppress replacement probes during retry backoff" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
+      init(dut, p)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      allocReadMiss(dut, 0, 0, 3)
+      for (_ <- 0 until 3) {
+        dut.io.mshrTask.valid.expect(true.B)
+        dut.io.mshrTask.bits.replProbe.expect(true.B)
+        dut.clock.step()
+        dut.io.mshrTask.valid.expect(false.B)
+        dut.io.replResp.bits.mshrId.poke(0.U)
+        dut.io.replResp.bits.way.poke(0.U)
+        dut.io.replResp.bits.retry.poke(true.B)
+        dut.io.replResp.valid.poke(true.B)
+        dut.clock.step()
+        dut.io.replResp.valid.poke(false.B)
+      }
+      for (_ <- 0 until 20) {
+        dut.io.mshrTask.valid.expect(false.B)
+        dut.clock.step()
+      }
+      dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.replProbe.expect(true.B)
+    }
+  }
+
   it should "probe replacement before early replay and retry the probe" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>

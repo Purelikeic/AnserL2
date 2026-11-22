@@ -820,7 +820,7 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   val replProbeCandidates = VecInit((0 until p.mshrCount).map(i => {
     validReg(i) && !replProbeSentReg(i) && !deniedReg(i) && !taskReg(i).fromL2pft && !mergeReg(i) &&
       (taskReg(i).opcode === InternalOpcode.ReadShared || taskReg(i).opcode === InternalOpcode.ReadUnique) &&
-      !stateReg(i).w_replResp
+      !stateReg(i).w_replResp && backoffReg(i) === 0.U
   }))
   val replProbeValid = replProbeCandidates.asUInt.orR
   val replProbeId = PriorityEncoder(replProbeCandidates)
