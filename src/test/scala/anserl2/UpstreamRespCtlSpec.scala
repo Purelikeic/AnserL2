@@ -170,6 +170,35 @@ class UpstreamRespCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     }
   }
 
+  it should "send read data while the response queue stalls a DBID allocation" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new UpstreamRespCtl(CompactChiParams(tagAliasBits = 1), p)) { dut =>
+      dut.io.compAck.valid.poke(false.B)
+      dut.io.rspIn.valid.poke(true.B)
+      dut.io.rspIn.bits.opcode.poke(InternalOpcode.MakeUnique)
+      dut.io.rspIn.bits.txnID.poke(9.U)
+      dut.io.rspOut.ready.poke(false.B)
+      dut.io.datIn.valid.poke(true.B)
+      dut.io.datIn.bits.task.opcode.poke(InternalOpcode.ReadOnce)
+      dut.io.datIn.bits.task.txnID.poke(11.U)
+      dut.io.datOut.ready.poke(true.B)
+      dut.io.datOut.valid.expect(true.B)
+      dut.io.datOut.bits.task.dbID.expect(0.U)
+      dut.io.datIn.ready.expect(true.B)
+      dut.io.rspOut.valid.expect(true.B)
+      dut.io.rspOut.bits.dbID.expect(0.U)
+      dut.clock.step()
+      dut.io.datIn.valid.poke(false.B)
+      dut.io.held.expect(true.B)
+      dut.io.freeCount.expect(2.U)
+      dut.io.rspOut.bits.txnID.expect(9.U)
+      dut.io.rspOut.bits.dbID.expect(0.U)
+      dut.io.rspOut.ready.poke(true.B)
+      dut.clock.step()
+      dut.io.info(0).valid.expect(true.B)
+    }
+  }
+
   it should "pass a non-acknowledged Evict without consuming context" in {
     val c = CompactChiParams(tagAliasBits = 1)
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
