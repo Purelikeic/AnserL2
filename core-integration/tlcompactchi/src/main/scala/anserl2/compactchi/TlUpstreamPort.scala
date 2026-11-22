@@ -1,7 +1,7 @@
 package anserl2.compactchi
 
 import chisel3._
-import chisel3.util.Decoupled
+import chisel3.util.{Decoupled, Valid}
 
 /** Selected TileLink E-channel field at the upstream grant acknowledgement
   * boundary.
@@ -69,7 +69,8 @@ class TlUpstreamPort(
   refillEntries: Int = 4,
   evictEntries: Int = 4,
   idBase: Int = 4,
-  aliasBits: Int = 1
+  aliasBits: Int = 1,
+  refillLookahead: Boolean = false
 ) extends Module {
   require(c.dataBits == 256)
   require(c.dataIdBits == 1)
@@ -88,6 +89,8 @@ class TlUpstreamPort(
     val a = Flipped(Decoupled(new TlUpstreamAReq(sourceBits, addressBits)))
     val c = Flipped(Decoupled(new TlUpstreamCReq(params, sourceBits, addressBits)))
     val d = Decoupled(new TlUpstreamDResp(params, sourceBits))
+    val refillHint = Option.when(refillLookahead)(Output(Valid(new TlRefillHint(sourceBits))))
+    val keywordSources = Option.when(refillLookahead)(Input(UInt((1 << sourceBits).W)))
     val e = Flipped(Decoupled(new TlUpstreamEReq(params)))
     val unsupportedA = Output(Bool())
     val unsupportedC = Output(Bool())
@@ -123,7 +126,9 @@ class TlUpstreamPort(
 
   val aPort = Module(new TlUpstreamAPort(c, sourceBits, addressBits))
   val cPort = Module(new TlUpstreamCPort(c, sourceBits, addressBits))
-  val dPort = Module(new TlUpstreamDPort(c, sourceBits, refillEntries))
+  val dPort = Module(new TlUpstreamDPort(c, sourceBits, refillEntries, refillLookahead))
+  io.refillHint.foreach(_ := dPort.io.refillHint.get)
+  dPort.io.keywordSources.foreach(_ := io.keywordSources.get)
   val bridge = Module(new TlUpstreamBridge(c, refillEntries, evictEntries, idBase, sourceBits))
   val probe = Module(new TlInvalidatingProbe(c, sourceBits, aliasBits))
 

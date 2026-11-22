@@ -14,6 +14,14 @@ object compactChi extends ScalaModule {
   override def scalacOptions = T { Seq("-deprecation", "-feature", "-language:reflectiveCalls") }
 }
 
+object tlCompactChi extends ScalaModule {
+  override def scalaVersion = T("2.13.15")
+  override def moduleDeps = Seq(compactChi)
+  override def sources = T.sources(workspace / "core-integration/tlcompactchi/src/main/scala")
+  override def scalacPluginIvyDeps = T { Agg(ivy"org.chipsalliance:::chisel-plugin:6.7.0") }
+  override def scalacOptions = T { Seq("-language:reflectiveCalls") }
+}
+
 object anserL2 extends SbtModule {
   override def scalaVersion = T("2.13.15")
   override def millSourcePath = workspace
@@ -28,6 +36,7 @@ object anserL2 extends SbtModule {
   override def scalacOptions = T { Seq("-deprecation", "-feature", "-language:reflectiveCalls") }
 
   object test extends SbtTests with TestModule.ScalaTest {
+    override def moduleDeps = super.moduleDeps ++ Seq(tlCompactChi)
     override def millSourcePath = workspace
     override def ivyDeps = Agg(
       ivy"org.chipsalliance::chisel:6.7.0",

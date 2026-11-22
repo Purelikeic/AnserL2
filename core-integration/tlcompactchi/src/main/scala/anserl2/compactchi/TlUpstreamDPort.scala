@@ -1,7 +1,7 @@
 package anserl2.compactchi
 
 import chisel3._
-import chisel3.util.{Decoupled, MuxCase, PriorityEncoder}
+import chisel3.util.{Decoupled, MuxCase, PriorityEncoder, Valid}
 
 /** Selected TileLink D-channel fields at the upstream refill boundary.
   *
@@ -29,6 +29,11 @@ class TlUpstreamDResp(c: CompactChiParams, sourceBits: Int) extends Bundle {
   val data = UInt(c.dataBits.W)
   val denied = Bool()
   val corrupt = Bool()
+}
+
+class TlRefillHint(sourceBits: Int) extends Bundle {
+  val source = UInt(sourceBits.W)
+  val keyword = Bool()
 }
 
 /** Selected-field TileLink D adapter for the supported refill responses.
@@ -70,12 +75,14 @@ class TlUpstreamDResp(c: CompactChiParams, sourceBits: Int) extends Bundle {
 class TlUpstreamDPort(
   c: CompactChiParams,
   sourceBits: Int = 6,
-  refillEntries: Int = 4
+  refillEntries: Int = 4,
+  refillLookahead: Boolean = false
 ) extends Module {
   require(c.dataBits == 256)
   require(c.dataIdBits == 1)
   require(sourceBits >= 1)
   require(refillEntries >= 1 && refillEntries <= (1 << c.txnIdBits))
+  require(!refillLookahead || sourceBits <= 10)
 
   val io = IO(new Bundle {
     val grantData = Flipped(Decoupled(new TlRefillGrantOut(c, sourceBits)))
@@ -83,6 +90,8 @@ class TlUpstreamDPort(
     val evictAck = Flipped(Decoupled(new TlEvictAckOut(sourceBits)))
     val writebackAck = Flipped(Decoupled(new TlEvictAckOut(sourceBits)))
     val d = Decoupled(new TlUpstreamDResp(c, sourceBits))
+    val refillHint = Option.when(refillLookahead)(Output(Valid(new TlRefillHint(sourceBits))))
+    val keywordSources = Option.when(refillLookahead)(Input(UInt((1 << sourceBits).W)))
   })
 
   private val groupData = 0
@@ -200,9 +209,12 @@ class TlUpstreamDPort(
   val candidateAny = rotated.asUInt.orR
   val rrGroup = (rr +& PriorityEncoder(rotated))(1, 0)
   val arbGroup = Mux(candidateAny, rrGroup, rr)
-  val selectedGroup = Mux(lockValid, lockedGroup, arbGroup)
+  val reserved = if (refillLookahead) RegInit(false.B) else false.B
+  val reservedSink = if (refillLookahead) RegInit(0.U(c.txnIdBits.W)) else 0.U(c.txnIdBits.W)
+  val selectedGroup = Mux(lockValid, lockedGroup, Mux(reserved, groupData.U, arbGroup))
 
-  val selectedDataSink = Mux(lockValid && lockedGroup === groupData.U, lockedSink, lowestComplete)
+  val selectedDataSink = Mux(lockValid && lockedGroup === groupData.U, lockedSink,
+    Mux(reserved, reservedSink, lowestComplete))
   val selectedSinkComplete = VecInit((0 until refillEntries).map(i =>
     selectedDataSink === i.U && complete(i))).asUInt.orR
 
@@ -237,7 +249,9 @@ class TlUpstreamDPort(
     dBits.size := selectedSize
     dBits.source := selectedSource
     dBits.sink := Mux(selectedOpcode === accessAckDataD, 0.U, selectedDataSink)
-    dBits.data := Mux(dataFirstSent, selectedBeat1, selectedBeat0)
+    val keyword = selectedOpcode === TlCompactChiMap.D.GrantData.U &&
+      io.keywordSources.map(_(selectedSource)).getOrElse(false.B)
+    dBits.data := Mux(dataFirstSent ^ keyword, selectedBeat1, selectedBeat0)
   }.elsewhen(grantOutput) {
     dBits.opcode := grantD
     dBits.param := io.grant.bits.param(1, 0)
@@ -269,6 +283,22 @@ class TlUpstreamDPort(
   val dataSecondHandshake = dataFire && dataFirstSent
   val directHandshake = dFire && !dataOutput
   val offeredStalled = io.d.valid && !io.d.ready
+
+  io.refillHint.foreach { hint =>
+    // Reserve a complete GrantData behind the current first beat. The
+    // intervening second beat provides a two-cycle lead at full D throughput.
+    val next = VecInit((0 until refillEntries).map(i => complete(i) && i.U =/= selectedDataSink &&
+      headerOpcode(i) === TlCompactChiMap.D.GrantData.U))
+    val nextSink = if (refillEntries == 1) 0.U else PriorityEncoder(next)
+    hint.valid := dataFirstHandshake && next.asUInt.orR && !(candGrant || candEvictAck || candWritebackAck)
+    hint.bits.source := MuxCase(0.U, headerSource.zipWithIndex.map { case (source, i) => (nextSink === i.U) -> source })
+    hint.bits.keyword := io.keywordSources.get(hint.bits.source)
+    when(dataFirstHandshake) { reserved := false.B }
+    when(hint.valid) {
+      reserved := true.B
+      reservedSink := nextSink
+    }
+  }
 
   when(dataSecondHandshake) {
     // Retire both stored beats only after the second D handshake. A new beat

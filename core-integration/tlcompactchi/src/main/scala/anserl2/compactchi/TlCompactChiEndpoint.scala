@@ -1,7 +1,7 @@
 package anserl2.compactchi
 
 import chisel3._
-import chisel3.util.Decoupled
+import chisel3.util.{Decoupled, Valid}
 
 /** Explicit identity and attribute configuration for one TileLink requester
   * behind the single Compact CHI completer of this endpoint.
@@ -18,7 +18,8 @@ final case class TlCompactChiEndpointConfig(
   completerNodeId: Int,
   probeSource: Int,
   readMemAttr: Int,
-  eventAllocate: Boolean
+  eventAllocate: Boolean,
+  refillLookahead: Boolean = false
 )
 
 /** Two-input stable round-robin over whole messages.
@@ -152,6 +153,8 @@ class TlCompactChiEndpoint(
     val aAlias = Input(UInt(params.tagAliasBits.W))
     val c = Flipped(Decoupled(new TlUpstreamCReq(params, sourceBits, addressBits)))
     val d = Decoupled(new TlUpstreamDResp(params, sourceBits))
+    val refillHint = Option.when(config.refillLookahead)(Output(Valid(new TlRefillHint(sourceBits))))
+    val keywordSources = Option.when(config.refillLookahead)(Input(UInt((1 << sourceBits).W)))
     val e = Flipped(Decoupled(new TlUpstreamEReq(params)))
     val b = Decoupled(new TlProbeB(params, sourceBits))
     val chi = new CompactChiRequesterIO(params, wayBits)
@@ -164,7 +167,10 @@ class TlCompactChiEndpoint(
     val badRxSnp = Output(Bool())
   })
 
-  val port = Module(new TlUpstreamPort(c, sourceBits, addressBits, refillEntries, evictEntries, idBase, aliasBits))
+  val port = Module(new TlUpstreamPort(c, sourceBits, addressBits, refillEntries, evictEntries, idBase,
+    aliasBits, config.refillLookahead))
+  io.refillHint.foreach(_ := port.io.refillHint.get)
+  port.io.keywordSources.foreach(_ := io.keywordSources.get)
 
   private val requesterId = config.requesterNodeId.U(c.upstreamNodeIdBits.W)
   private val completerId = config.completerNodeId.U(c.downstreamNodeIdBits.W)
