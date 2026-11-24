@@ -316,6 +316,52 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "dispatch consecutive unblocked replays with only MCP2 spacing" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(p.sets + 1)
+      val in = dut.io.mshrTask
+      in.bits.channel.poke(TaskChannel.Req)
+      in.bits.opcode.poke(InternalOpcode.ReadShared)
+      in.bits.mshrTask.poke(true.B)
+      in.bits.refill.poke(true.B)
+      in.bits.useMetaSnapshot.poke(true.B)
+      in.bits.refillUseReservedWay.poke(true.B)
+      in.bits.txTarget.poke((1 << TxTarget.CchiDat).U)
+
+      var issued = 0
+      val accepts = Vector.newBuilder[(Int, Int)]
+      val s1 = Vector.newBuilder[(Int, Int)]
+      val pipe = Vector.newBuilder[(Int, Int)]
+      for (cycle <- 0 until 7) {
+        in.valid.poke((issued < 2).B)
+        if (issued < 2) {
+          in.bits.mshrId.poke(issued.U)
+          in.bits.set.poke(issued.U)
+          if (in.ready.peek().litToBoolean) {
+            accepts += ((in.bits.mshrId.peek().litValue.toInt, cycle))
+            issued += 1
+          }
+        }
+        for ((port, events) <- Seq(dut.io.taskInfo_s1 -> s1, dut.io.taskToPipe_s2 -> pipe)
+             if port.valid.peek().litToBoolean) {
+          events += ((port.bits.mshrId.peek().litValue.toInt, cycle))
+        }
+        dut.clock.step()
+      }
+      val accepted = accepts.result()
+      val dispatched = s1.result()
+      val delivered = pipe.result()
+      info(s"replay (mshrId, cycle): accepted=$accepted, s1=$dispatched, mainPipe=$delivered")
+      accepted.map(_._1) shouldBe Vector(0, 1)
+      accepted.head._2 shouldBe 0
+      Set(1, 2) should contain(accepted.last._2)
+      dispatched shouldBe Vector((0, 1), (1, 3))
+      delivered shouldBe Vector((0, 3), (1, 5))
+    }
+  }
+
   it should "accept an MSHR replay before a same-cycle ordinary request" in {
     val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>
