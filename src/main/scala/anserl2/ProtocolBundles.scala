@@ -83,6 +83,7 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val refill = Bool()
   val refillDirty = Bool()
   val stashRefillUnique = Bool()
+  val readSharedRefillUnique = Bool()
   val refillPrefetch = Bool()
   val drainWriteBack = Bool()
   val copySnoopData = Bool()

@@ -909,6 +909,13 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.stashRefillUnique := p.writableRequesters.nonEmpty.B &&
     taskReg(replayId).opcode === InternalOpcode.StashShared &&
     dataMaskReg(replayId).andR && cleanUniqueDataReg(replayId)
+  val writableRefillRequester = p.writableRequesters.toSeq.sorted
+    .map(id => taskReg(replayId).srcID === id.U).foldLeft(false.B)(_ || _)
+  // A critical beat already dispatched as SC fixes the capability for the whole response.
+  replayTask.readSharedRefillUnique := replayTask.refill &&
+    taskReg(replayId).opcode === InternalOpcode.ReadShared && !dirReg(replayId).hit &&
+    writableRefillRequester && !earlySentReg(replayId) && dataMaskReg(replayId).andR &&
+    cleanUniqueDataReg(replayId) && !refillDirtyReg(replayId) && !corruptReg(replayId)
   replayTask.earlyRefill := false.B
   replayTask.partialData := false.B
   replayTask.beatMask := Mux(earlySentReg(replayId),

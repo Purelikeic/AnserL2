@@ -80,7 +80,8 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   /** Home side of a read: wait for the TXREQ, check it, answer with two CompData beats. */
   private def homeRead(dut: L2CacheCreditHarness, opcode: UInt, addr: BigInt, words: Seq[BigInt],
-                       resp: Int, dbid: Int, secondResp: Option[Int] = None): Unit = {
+                       resp: Int, dbid: Int, secondResp: Option[Int] = None,
+                       upperFirst: Boolean = false, beatGap: Int = 0): Unit = {
     waitFor(dut, "downstream read")(dut.io.downReq.valid.peek().litToBoolean)
     val q = dut.io.downReq.bits
     q.opcode.expect(opcode)
@@ -89,7 +90,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     q.tgtID.expect(home.U)
     val txn = q.txnID.peek().litValue
     dut.clock.step()
-    for (beat <- 0 until 2) {
+    for (beat <- (if (upperFirst) Seq(1, 0) else Seq(0, 1))) {
       val b = dut.io.downDat.bits
       b.opcode.poke(DownstreamDataOpcode.CompData)
       b.txnID.poke(txn.U)
@@ -108,6 +109,7 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       waitFor(dut, s"downDat beat $beat ready")(dut.io.downDat.ready.peek().litToBoolean)
       dut.clock.step()
       dut.io.downDat.valid.poke(false.B)
+      if (beatGap > 0 && beat == (if (upperFirst) 1 else 0)) { dut.clock.step(beatGap) }
     }
   }
 
@@ -179,6 +181,35 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         entry.clientState.expect(expected.U)
         dut.io.downReq.valid.expect(false.B)
         coreRsp(dut, CompactChiOpcode.Rsp.CompAck, dbid)
+        dut.io.resources.responses.expect(0.U)
+      }, writableRequesters = if (writable) Set(core) else Set(core + 1))
+    }
+  }
+
+  for ((first, second, writable, early, expected) <- Seq(
+    (2, 2, true, false, 2), (1, 1, true, false, 1), (2, 1, true, false, 1),
+    (2, 2, false, false, 1), (2, 2, true, true, 1))) {
+    it should s"grant $expected on a ReadShared miss with lower states $first/$second, writable=$writable and early=$early" in {
+      run({ dut =>
+        val addr = BigInt(0x1000)
+        val words = Seq(BigInt(0x1234), BigInt(1) << 250)
+        request(dut, CompactChiOpcode.Req.ReadShared, addr, 5, alias = 1)
+        homeRead(dut, DownstreamOpcode.ReadNotSharedDirty, addr, words, first, dbid = 33,
+          secondResp = Some(second), upperFirst = !early, beatGap = if (early) 24 else 0)
+        val dbid = coreData(dut, 5, words, expected)
+        coreRsp(dut, CompactChiOpcode.Rsp.CompAck, dbid)
+        waitFor(dut, "refill drained")(dut.io.resources.mshrs.peek().litValue == 0)
+        val entry = dut.io.directoryEntries(0)
+        dut.io.directorySet.poke(p.setOf(addr).U)
+        val way = (0 until p.ways).find { index =>
+          dut.io.directoryWay.poke(index.U)
+          entry.tag.peek().litValue == p.tagOf(addr) && entry.state.peek().litValue != CacheState.I.litValue
+        }.getOrElse(fail("demand refill was not installed"))
+        dut.io.directoryWay.poke(way.U)
+        entry.state.expect(expected.U)
+        entry.client.expect(true.B)
+        entry.clientID.expect(core.U)
+        entry.clientState.expect(expected.U)
         dut.io.resources.responses.expect(0.U)
       }, writableRequesters = if (writable) Set(core) else Set(core + 1))
     }

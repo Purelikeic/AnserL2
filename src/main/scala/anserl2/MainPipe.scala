@@ -245,6 +245,7 @@ class MainPipe(p: CacheParams) extends Module {
     task.opcode === InternalOpcode.ReadShared && writableRequester &&
     dir.meta.state === CacheState.UC && !dir.meta.client &&
     !task.denied && !task.corrupt && !dir.error && !dir.meta.tagErr && !dir.meta.dataErr
+  val grantRefillUnique = installRefill && task.readSharedRefillUnique
   val snoopDsRead = active && isSnoop && !needsMshr && !snoopWbbData && (snoopNeedsData || doDct)
   val s3DeferDownDat = snoopDsRead && snoopNeedsData
   val s3DeferDct = snoopDsRead && doDct
@@ -270,7 +271,7 @@ class MainPipe(p: CacheParams) extends Module {
   when (s3UpDatWant || s3DeferUpDat) {
     s3TxTask.beatMask := Mux(task.beatMask.orR, task.beatMask, Fill(p.beatCount, 1.U(1.W)))
     s3TxTask.resp := Mux(task.denied, CompactChiResp.I,
-      Mux(task.opcode === InternalOpcode.ReadUnique || grantCleanUnique, CompactChiResp.UC,
+      Mux(task.opcode === InternalOpcode.ReadUnique || grantCleanUnique || grantRefillUnique, CompactChiResp.UC,
         Mux(task.opcode === InternalOpcode.ReadShared, CompactChiResp.SC, CompactChiResp.I)))
   }
   when (s3DownRspWant) {
@@ -451,7 +452,7 @@ class MainPipe(p: CacheParams) extends Module {
   }.elsewhen (installRefill) {
     io.metaWReq.bits.meta.state := Mux(task.refillDirty, CacheState.UD,
       Mux(task.opcode === InternalOpcode.ReadUnique || task.opcode === InternalOpcode.StashUnique ||
-        (task.stashRefillUnique && !task.corrupt),
+        grantRefillUnique || (task.stashRefillUnique && !task.corrupt),
         CacheState.UC, CacheState.SC))
     io.metaWReq.bits.meta.client := InternalOpcode.needsCompAck(task.opcode)
     io.metaWReq.bits.meta.clientState := Mux(InternalOpcode.needsCompAck(task.opcode), s3TxTask.resp(1, 0), 0.U)
