@@ -101,9 +101,11 @@ class MainPipe(p: CacheParams) extends Module {
   val isDrain = io.taskFromArb_s2.valid && task.mshrTask && task.drainWriteBack && io.writeBackBufResp_s3.valid
   val refillRetry = io.taskFromArb_s2.valid && task.mshrTask && task.refill &&
     io.replResp_s3.valid && io.replResp_s3.bits.retry
-  val earlyRefillSnapshot = task.earlyRefill && task.useMetaSnapshot
+  val refillSnapshot = task.useMetaSnapshot && (task.earlyRefill || task.refillUseReservedWay)
+  val refillWay = Mux(task.refillUseReservedWay, task.way, io.replResp_s3.bits.way)
+  val refillMeta = Mux(task.refillUseReservedWay, dir.meta, io.replResp_s3.bits.meta)
   val isReplay = io.taskFromArb_s2.valid && task.mshrTask && task.refill &&
-    (io.replResp_s3.valid || earlyRefillSnapshot) && !refillRetry
+    (io.replResp_s3.valid || refillSnapshot) && !refillRetry
   // CMO completion and CopyBackWrData are independent MSHR obligations. A CMO
   // victim copyback retains the original opcode but is not a CompCMO task.
   val isMshrCmo = io.taskFromArb_s2.valid && task.mshrTask && !task.cmoMetaOnly && !task.copySnoopData && !task.captureVictim &&
@@ -206,10 +208,10 @@ class MainPipe(p: CacheParams) extends Module {
   // The early critical beat is data-only and never installs, so a pending
   // Victim must not hold it back; the full-line replay keeps the protection.
   val victimBlocksRefill = refillDataAvailable && !task.earlyRefill && !task.denied && !task.dirHit &&
-    io.replResp_s3.bits.meta.state =/= CacheState.I && !task.victimComplete
+    refillMeta.state =/= CacheState.I && !task.victimComplete
   // A completed reverse-Snoop copy is newer than DataStorage. Do not capture
   // that stale array line again while the Victim is waiting to write back.
-  val dirtyVictimCapture = victimBlocksRefill && !io.replResp_s3.bits.meta.client && !task.replaceData
+  val dirtyVictimCapture = victimBlocksRefill && !refillMeta.client && !task.replaceData
   val replayDataValid = refillDataAvailable && !victimBlocksRefill && !task.replProbe
   val installRefill = replayDataValid && !task.denied && !task.earlyRefill &&
     task.opcode =/= InternalOpcode.MakeUnique && !readUniqueNoData
@@ -408,7 +410,7 @@ class MainPipe(p: CacheParams) extends Module {
     dirtyVictimCapture || dirtyCmoCapture || isVictimCapture || drainInstalls || cleanVictimStore || installRefill
   val dsReqComputed = Wire(new DSRequest(p))
   dsReqComputed.set := task.set
-  dsReqComputed.way := Mux(isReplay, io.replResp_s3.bits.way,
+  dsReqComputed.way := Mux(isReplay, refillWay,
     Mux(task.mshrTask, task.way, dir.way))
   val dsWdataComputed = Mux(isDrain || reqWbbData || snoopWbbData || cleanVictimStore, io.writeBackBufResp_s3.bits,
     Mux(isReplay, io.refillBufResp_s3.bits, 0.U.asTypeOf(new DSBlock(p))))
@@ -439,9 +441,9 @@ class MainPipe(p: CacheParams) extends Module {
   io.metaWReq.valid := isVictimInvalidate || installRefill || makeUniqueInstall || snoopMetaWrite || cmoMetaWrite || isCmoMeta || invalidateCmoAtAlloc || errorInvalidate ||
     localReqMetaWrite || reqSnoopMetaWrite || drainMetaWrite || evictMetaWrite
   io.metaWReq.bits.set := task.set
-  io.metaWReq.bits.way := Mux(installRefill || makeUniqueInstall, io.replResp_s3.bits.way,
+  io.metaWReq.bits.way := Mux(installRefill || makeUniqueInstall, refillWay,
     Mux(isDrain || reqSnoopMetaWrite || isCmoMeta, task.way, dir.way))
-  io.metaWReq.bits.meta := Mux(installRefill || makeUniqueInstall, io.replResp_s3.bits.meta, dir.meta)
+  io.metaWReq.bits.meta := Mux(installRefill || makeUniqueInstall, refillMeta, dir.meta)
   val localReqMetaState = Mux(task.opcode === InternalOpcode.MakeUnique, CacheState.UC,
     Mux(task.opcode === InternalOpcode.ReadShared && !grantCleanUnique,
       Mux(dir.meta.state === CacheState.UD, CacheState.UD, CacheState.SC), dir.meta.state))
@@ -527,7 +529,7 @@ class MainPipe(p: CacheParams) extends Module {
 
   io.tagWReq.valid := installRefill || makeUniqueInstall
   io.tagWReq.bits.set := task.set
-  io.tagWReq.bits.way := io.replResp_s3.bits.way
+  io.tagWReq.bits.way := refillWay
   io.tagWReq.bits.tag := task.tag
 
   io.writeBackAlloc.valid := active && !task.mshrTask &&
@@ -721,6 +723,11 @@ class MainPipe(p: CacheParams) extends Module {
     "Snoop with illegal RetToSrc request")
   assert(!(io.replResp_s3.valid && !task.mshrTask),
     "replacement results are only valid for MSHR replay tasks")
+  when (io.taskFromArb_s2.valid && task.refillUseReservedWay) {
+    assert(task.mshrTask && task.refill && task.useMetaSnapshot && !task.replProbe &&
+      !task.dirHit && dir.meta.state === CacheState.I && !dir.meta.client && !io.replResp_s3.valid,
+      "refill bypass requires a reserved empty way and its snapshot")
+  }
 
   private def pendingTarget(s: MainPipeStage): UInt = {
     val t = Wire(Vec(TxTarget.width, Bool()))

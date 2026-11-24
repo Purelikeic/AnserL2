@@ -931,6 +931,14 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.denied := deniedReg(replayId)
   replayTask.corrupt := corruptReg(replayId)
   replayTask.wayMask := retryWaysReg(replayId)
+  // The completed probe already reserved this empty way through blockRefill.
+  // Installation uses the same snapshot that Directory would return for the owner.
+  replayTask.refillUseReservedWay := replayTask.refill &&
+    (replayTask.opcode === InternalOpcode.ReadShared || replayTask.opcode === InternalOpcode.ReadUnique) &&
+    !dirReg(replayId).hit && stateReg(replayId).w_replResp &&
+    dirReg(replayId).meta.state === CacheState.I && !dirReg(replayId).meta.client &&
+    !victimPendingReg(replayId) && !io.nestedSnoopPending(replayId) &&
+    !replayTask.replaceData && !replayTask.corrupt && !mergeReg(replayId)
   val metaCandidates = VecInit((0 until p.mshrCount).map(i => validReg(i) && !stateReg(i).s_cmometaw))
   val metaValid = metaCandidates.asUInt.orR
   val metaId = PriorityEncoder(metaCandidates)

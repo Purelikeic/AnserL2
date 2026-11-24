@@ -110,6 +110,7 @@ class TaskBundle(p: CacheParams) extends Bundle {
   val beatMask = UInt(p.beatCount.W)
   val partialData = Bool()
   val earlyRefill = Bool()
+  val refillUseReservedWay = Bool()
   val replProbe = Bool()
   val txTarget = UInt(TxTarget.width.W)
   val chiOpcode = UInt(8.W)

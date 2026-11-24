@@ -287,6 +287,35 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  for (reserved <- Seq(true, false)) {
+    it should s"bypass a busy directory for ordinary refill only with a reserved way (reserved=$reserved)" in {
+      val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, observeReplayStalls = true)
+      test(new RequestArb(p)) { dut =>
+        init(dut, p)
+        dut.clock.step(p.sets + 1)
+        dut.io.dirRead_s1.ready.poke(false.B)
+        val task = dut.io.mshrTask.bits
+        task.mshrTask.poke(true.B)
+        task.refill.poke(true.B)
+        task.useMetaSnapshot.poke(reserved.B)
+        task.refillUseReservedWay.poke(reserved.B)
+        task.replProbe.poke((!reserved).B)
+        task.opcode.poke(InternalOpcode.ReadShared)
+        dut.io.mshrTask.valid.poke(true.B)
+        dut.io.mshrTask.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.mshrTask.valid.poke(false.B)
+        dut.io.dirRead_s1.valid.expect(false.B)
+        dut.io.taskInfo_s1.valid.expect(reserved.B)
+        if (!reserved) {
+          dut.io.dirRead_s1.ready.poke(true.B)
+          dut.io.dirRead_s1.valid.expect(true.B)
+          dut.io.taskInfo_s1.valid.expect(true.B)
+        }
+      }
+    }
+  }
+
   it should "accept an MSHR replay before a same-cycle ordinary request" in {
     val p = CacheParams(capacityBytes = 128, ways = 2, lineBytes = 8, beatBytes = 4, mshrCount = 2)
     test(new RequestArb(p)) { dut =>

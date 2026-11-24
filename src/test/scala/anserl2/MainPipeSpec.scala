@@ -938,6 +938,44 @@ class MainPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
   }
 
+  it should "install a reserved empty-way refill from its snapshot while the directory is busy" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2)
+    test(new MainPipe(p)) { dut =>
+      init(dut, p)
+      val task = dut.io.taskFromArb_s2.bits
+      dut.io.taskFromArb_s2.valid.poke(true.B)
+      task.opcode.poke(InternalOpcode.ReadShared)
+      task.channel.poke(TaskChannel.Req)
+      task.mshrTask.poke(true.B)
+      task.refill.poke(true.B)
+      task.useMetaSnapshot.poke(true.B)
+      task.refillUseReservedWay.poke(true.B)
+      task.meta.state.poke(CacheState.I.litValue.U)
+      task.set.poke(1.U)
+      task.way.poke(1.U)
+      task.tag.poke(3.U)
+      task.srcID.poke(2.U)
+      task.alias.poke(1.U)
+      dut.io.refillBufResp_s3.valid.poke(true.B)
+      dut.io.refillBufResp_s3.bits.data(0).poke(0x1234.U)
+      dut.io.refillBufResp_s3.bits.data(1).poke(0x5678.U)
+      dut.io.cchiTXDATTask.valid.expect(true.B)
+      dut.io.cchiTXDATTask.bits.data.data(0).expect(0x1234.U)
+      dut.io.cchiTXDATTask.bits.data.data(1).expect(0x5678.U)
+      dut.io.dsReq_s3.valid.expect(true.B)
+      dut.io.dsReq_s3.bits.wen.expect(true.B)
+      dut.io.dsReq_s3.bits.way.expect(1.U)
+      dut.io.metaWReq.valid.expect(true.B)
+      dut.io.metaWReq.bits.way.expect(1.U)
+      dut.io.metaWReq.bits.meta.state.expect(CacheState.SC)
+      dut.io.metaWReq.bits.meta.clientID.expect(2.U)
+      dut.io.metaWReq.bits.meta.alias.expect(1.U)
+      dut.io.tagWReq.valid.expect(true.B)
+      dut.io.tagWReq.bits.way.expect(1.U)
+      dut.io.mshrDone.valid.expect(true.B)
+    }
+  }
+
   it should "defer PBOP feedback until refill can finish after victim release" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32)
     test(new MainPipe(p)) { dut =>

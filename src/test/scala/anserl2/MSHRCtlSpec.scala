@@ -879,6 +879,7 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         dut.io.mshrTask.bits.mshrId.expect(0.U)
         dut.io.mshrTask.bits.replProbe.expect(false.B)
         dut.io.mshrTask.bits.earlyRefill.expect((!complete).B)
+        dut.io.mshrTask.bits.refillUseReservedWay.expect(complete.B)
         dut.clock.step()
         dut.io.mshrTask.valid.expect(true.B)
         dut.io.mshrTask.bits.mshrId.expect(1.U)
