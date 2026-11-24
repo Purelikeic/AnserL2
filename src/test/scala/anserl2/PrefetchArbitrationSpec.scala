@@ -29,15 +29,16 @@ private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParame
 }
 
 class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
-  for (held <- Seq(false, true)) {
-    it should s"arbitrate external and learned PBOP identities with held=$held" taggedAs(FocusedTest, SlowTest) in {
+  for ((held, duplicateQueued) <- Seq((false, false), (true, false), (false, true))) {
+    it should s"arbitrate external and learned PBOP with held=$held and duplicateQueued=$duplicateQueued" taggedAs(FocusedTest, SlowTest) in {
       val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
       val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
         scoreBits = 1, roundMax = 4, dQLatency = 1, offsetList = Seq(1))
       val trigger = BigInt(0x1080)
       val predicted = trigger + 64
-      val external = BigInt(0x1140)
+      val external = if (duplicateQueued) predicted else BigInt(0x1140)
       val blocker = BigInt(0x11c0) // same Slice as PBOP, different set/address
+      val externalUnique = !duplicateQueued
       test(new PrefetchArbitrationHarness(p, cfg)) { dut =>
         dut.io.l2NodeId.poke(1.U)
         dut.io.homeNodeId.poke(8.U)
@@ -70,6 +71,7 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
         var triggerTrained = false
         var training = 0
         var externalHandshakes = 0
+        var duplicateDrops = 0
         def bytes(address: BigInt, beat: Int): BigInt = address ^ (BigInt(0x55aa) << (beat * 8))
         def tick(): Unit = {
           dut.io.downDat.valid.poke(returning.nonEmpty.B)
@@ -81,7 +83,7 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
             dut.io.downDat.bits.dbID.poke((txn + 32).U)
             dut.io.downDat.bits.homeNID.poke(8.U)
             dut.io.downDat.bits.dataID.poke((beat * 2).U)
-            dut.io.downDat.bits.resp.poke((if (address == external) 2 else 1).U)
+            dut.io.downDat.bits.resp.poke((if (externalUnique && address == external) 2 else 1).U)
             dut.io.downDat.bits.respErr.poke(0.U)
             dut.io.downDat.bits.traceTag.poke((address == external).B)
             val value = bytes(address, beat)
@@ -96,12 +98,12 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
             awaitingAck should contain key dbid
             dut.io.downTxRsp.bits.traceTag.expect(awaitingAck.remove(dbid).get.B)
           }
-          if (dut.io.downReq.valid.peek().litToBoolean) {
+          if (dut.io.downReq.valid.peek().litToBoolean && dut.io.downReq.ready.peek().litToBoolean) {
             val address = dut.io.downReq.bits.addr.peek().litValue
             val txn = dut.io.downReq.bits.txnID.peek().litValue
             val allowed = requests.values.toSet ++ issued.map(_._1)
             allowed should contain(address)
-            dut.io.downReq.bits.opcode.expect(if (address == external) DownstreamOpcode.ReadUnique
+            dut.io.downReq.bits.opcode.expect(if (externalUnique && address == external) DownstreamOpcode.ReadUnique
               else DownstreamOpcode.ReadNotSharedDirty)
             dut.io.downReq.bits.traceTag.expect((address == external).B)
             acquires(address) += 1
@@ -121,16 +123,24 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
           dut.io.upRsp.valid.expect(false.B)
           dut.io.upSnp.valid.expect(false.B)
           dut.io.downTxDat.valid.expect(false.B)
-          dut.io.prefetchDropped.valid.expect(false.B)
+          if (dut.io.prefetchDropped.valid.peek().litToBoolean) {
+            duplicateQueued shouldBe true
+            dut.io.prefetchDropped.bits.address.expect(predicted.U)
+            dut.io.prefetchDropped.bits.source.expect(prefetch.PrefetchSource.PBOP.U)
+            dut.io.prefetchDropped.bits.traceTag.expect(false.B)
+            duplicateDrops += 1
+          }
           if (dut.io.prefetchIssued.valid.peek().litToBoolean) {
             val address = dut.io.prefetchIssued.bits.address.peek().litValue
-            val isExternal = address == external
-            if (!isExternal) Set(predicted, blocker + 64) should contain(address)
+            val source = dut.io.prefetchIssued.bits.source.peek().litValue.toInt
+            val isExternal = source == prefetch.PrefetchSource.External
+            if (isExternal) address shouldBe external
+            else Set(predicted, blocker + 64) should contain(address)
             dut.io.prefetchIssued.bits.source.expect((if (isExternal) prefetch.PrefetchSource.External
               else prefetch.PrefetchSource.PBOP).U)
-            dut.io.prefetchIssued.bits.unique.expect(isExternal.B)
+            dut.io.prefetchIssued.bits.unique.expect((isExternal && externalUnique).B)
             dut.io.prefetchIssued.bits.traceTag.expect(isExternal.B)
-            issued += ((address, dut.io.prefetchIssued.bits.source.peek().litValue.toInt, isExternal, isExternal))
+            issued += ((address, source, isExternal && externalUnique, isExternal))
           }
           if (dut.io.prefetchCompleted.valid.peek().litToBoolean) {
             val address = dut.io.prefetchCompleted.bits.address.peek().litValue
@@ -202,6 +212,13 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
         for (_ <- 0 until 4) tick()
         request(BigInt(0x1000),1); finish(1)
         request(BigInt(0x1040),2); finish(2)
+        if (duplicateQueued) {
+          // Keep the only ordinary MSHR credit in this slice occupied so the
+          // external Stash is queued when PBOP subsequently predicts it.
+          dut.io.downReq.ready.poke(false.B)
+          request(blocker, 4)
+          for (_ <- 0 until 8) tick()
+        }
         request(trigger,3)
         var wait = 0
         while (!triggerTrained && wait < 60) { tick(); wait += 1 }
@@ -223,12 +240,13 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
         }
         dut.io.prefetchTask.bits.address.poke(external.U)
         dut.io.prefetchTask.bits.source.poke(prefetch.PrefetchSource.External.U)
-        dut.io.prefetchTask.bits.unique.poke(true.B)
+        dut.io.prefetchTask.bits.unique.poke(externalUnique.B)
         dut.io.prefetchTask.bits.traceTag.poke(true.B)
         dut.io.prefetchTask.valid.poke(true.B)
         dut.arbitration.local.valid.expect(true.B)
         expectOffer(if (held) predicted else external,
-          if (held) prefetch.PrefetchSource.PBOP else prefetch.PrefetchSource.External, !held, !held)
+          if (held) prefetch.PrefetchSource.PBOP else prefetch.PrefetchSource.External,
+          !held && externalUnique, !held)
         if (held) dut.io.prefetchTask.ready.expect(false.B)
         wait = 0
         while (externalHandshakes == 0 && wait < 80) {
@@ -240,11 +258,21 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
         }
         externalHandshakes shouldBe 1
         dut.io.prefetchTask.valid.poke(false.B)
+        if (duplicateQueued) {
+          dut.io.resources.requests.expect(1.U)
+          dut.io.prefetchDropped.valid.expect(true.B)
+          dut.io.prefetchIssued.valid.expect(false.B)
+          tick()
+          duplicateDrops shouldBe 1
+          dut.io.resources.requests.expect(1.U)
+          dut.io.downReq.ready.poke(true.B)
+        }
         finish(3)
-        if (held) finish(4)
+        if (held || duplicateQueued) finish(4)
         for (_ <- 0 until 80) tick()
         val contenders = issued.filter(v => v._1 == predicted || v._1 == external).map(_._1).toSeq
-        contenders shouldBe (if (held) Seq(predicted,external) else Seq(external,predicted))
+        contenders shouldBe (if (duplicateQueued) Seq(external)
+          else if (held) Seq(predicted,external) else Seq(external,predicted))
         acquires(predicted) shouldBe 1
         acquires(external) shouldBe 1
         completed.toSet shouldBe issued.map(v => (v._1,v._2,v._4)).toSet

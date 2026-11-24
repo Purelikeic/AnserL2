@@ -20,6 +20,8 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     val taskFromArb_s2 = Input(Valid(new TaskBundle(p)))
     val s1Entrance = Input(Valid(new PipeEntranceStatus(p)))
     val aMergeTask = Output(Valid(new AMergeTask(p)))
+    val prefetchLookup = Input(new PrefetchReq(p))
+    val queuedPrefetchHit = Output(Bool())
     val empty = Output(Bool())
     val occupancy = Output(UInt(Widths.index(entries + 1).W))
     val held = Output(Bool())
@@ -30,6 +32,13 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   val chosenId = RegInit(0.U(Widths.index(entries).W))
   val chosenTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
   io.held := chosenValid
+
+  val prefetchSet = CacheAddress.set(io.prefetchLookup.address, p)
+  val prefetchTag = CacheAddress.tag(io.prefetchLookup.address, p)
+  val prefetchOpcode = Mux(io.prefetchLookup.unique, InternalOpcode.StashUnique, InternalOpcode.StashShared)
+  io.queuedPrefetchHit := entriesReg.map(entry => entry.valid &&
+    entry.task.fromL2pft && entry.task.opcode === prefetchOpcode &&
+    entry.task.set === prefetchSet && entry.task.tag === prefetchTag).reduce(_ || _)
 
   val sameAddress = Wire(Vec(p.mshrCount, Bool()))
   val mergeCandidates = Wire(Vec(p.mshrCount, Bool()))

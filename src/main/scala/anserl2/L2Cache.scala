@@ -188,8 +188,9 @@ class L2Cache(
   val dropLocalPft = pftFromBOP && !pftOffered && pftConflicts(pftSel)
   pftArb.io.out.ready := pftOut.ready || dropLocalPft
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
-    conflict := slice.io.msInfo.map(m => m.valid &&
-      m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ ||_)
+    conflict := slice.io.queuedPrefetchHit ||
+      slice.io.msInfo.map(m => m.valid &&
+        m.bits.set === pftSet && m.bits.tag === pftTag).reduce(_ || _)
     slice.io.req.valid := io.req.valid && !reqIsMMIO && admitReq && reqSel === i.U
     slice.io.req.bits := io.req.bits
     slice.io.evt.valid := io.evt.valid && evtSel === i.U
