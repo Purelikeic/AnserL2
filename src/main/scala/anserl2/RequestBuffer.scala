@@ -53,11 +53,12 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   }.reduce(_ || _)
   val addressConflict = sameAddress.asUInt.orR && !mergeHit && !duplicateHit
 
-  val setOccupants = PopCount(io.mshrInfo.map(info =>
-    info.valid && !info.bits.willFree && info.bits.set === io.in.bits.set))
-  val inS2SameSet = io.taskFromArb_s2.valid &&
-    io.taskFromArb_s2.bits.set === io.in.bits.set
-  val noFreeWay = setOccupants + inS2SameSet.asUInt >= p.ways.U
+  def noFreeWay(set: UInt): Bool = {
+    val occupants = PopCount(io.mshrInfo.map(info =>
+      info.valid && !info.bits.willFree && info.bits.set === set))
+    val inS2 = io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === set
+    occupants +& inS2.asUInt >= p.ways.U
+  }
   val blockedByPipe = io.mainPipeBlock.asUInt.orR
 
   val full = entriesReg.map(_.valid).reduce(_ && _)
@@ -65,7 +66,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   io.occupancy := PopCount(entriesReg.map(_.valid)) // chosenTask is a copy of its occupied entry.
   val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
   val canFlow = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit &&
-    !blockedByPipe && !noFreeWay
+    !blockedByPipe && !noFreeWay(io.in.bits.set)
   val doFlow = canFlow && io.out.ready
 
   io.out.valid := chosenValid || canFlow
@@ -81,9 +82,12 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
       info.valid && !info.bits.willFree && info.bits.set === entry.task.set &&
         (info.bits.tag === entry.task.tag || info.bits.wReplResp &&
           info.bits.meta.state =/= CacheState.I && info.bits.metaTag === entry.task.tag)).reduce(_ || _)
-    val entrySetBlocked = io.mainPipeBlock.asUInt.orR ||
-      (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set)
-    selectedEntryValid(i) := entry.valid && !entryMshrConflict && !entrySetBlocked
+    val entrySetBlocked = blockedByPipe ||
+      (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set) ||
+      (io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set)
+    // Check pending conflicts before committing to the stable output.
+    selectedEntryValid(i) := entry.valid && !entryMshrConflict && !entrySetBlocked &&
+      !noFreeWay(entry.task.set)
   }
   val selectedEntry = PriorityEncoder(selectedEntryValid)
   val selectedEntryFire = !chosenValid && selectedEntryValid.asUInt.orR

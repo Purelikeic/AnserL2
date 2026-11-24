@@ -155,6 +155,51 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
 
+  for (fullSet <- Seq(true, false)) {
+    val conflict = if (fullSet) "all ways reserved" else "same set entering s1"
+    it should s"select a ready entry ahead of one blocked by $conflict" in {
+      val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
+      test(new RequestBuffer(p)) { dut =>
+        init(dut, p)
+        driveRead(dut, p)
+        dut.io.mainPipeBlock(0).poke(true.B)
+        dut.io.in.valid.poke(true.B)
+        dut.io.in.bits.txnID.poke(1.U)
+        dut.clock.step()
+        dut.io.in.bits.set.poke(2.U)
+        dut.io.in.bits.txnID.poke(2.U)
+        dut.clock.step()
+        dut.io.in.valid.poke(false.B)
+        dut.io.occupancy.expect(2.U)
+
+        if (fullSet) {
+          for (i <- 0 until p.mshrCount) {
+            dut.io.mshrInfo(i).valid.poke(true.B)
+            dut.io.mshrInfo(i).bits.set.poke(1.U)
+            dut.io.mshrInfo(i).bits.tag.poke(i.U)
+          }
+        } else {
+          dut.io.s1Entrance.valid.poke(true.B)
+          dut.io.s1Entrance.bits.set.poke(1.U)
+        }
+        dut.io.mainPipeBlock(0).poke(false.B)
+        dut.clock.step()
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.txnID.expect(2.U)
+        dut.clock.step()
+        dut.io.occupancy.expect(1.U)
+
+        dut.io.s1Entrance.valid.poke(false.B)
+        dut.io.mshrInfo(0).valid.poke(false.B)
+        dut.clock.step()
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.txnID.expect(1.U)
+        dut.clock.step()
+        dut.io.empty.expect(true.B)
+      }
+    }
+  }
+
   it should "merge an ordinary read after the first beat of a matching prefetch" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
