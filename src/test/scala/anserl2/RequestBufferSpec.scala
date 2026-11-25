@@ -326,6 +326,66 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
 
+  for (offered <- Seq(false, true)) {
+    it should s"recheck a selected request without withdrawing an offer (offered=$offered)" in {
+      val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
+      test(new RequestBuffer(p, entries = 2)) { dut =>
+        init(dut, p)
+        driveRead(dut, p)
+        dut.io.out.ready.poke(false.B)
+        dut.io.mainPipeBlock(0).poke(true.B)
+        dut.io.in.valid.poke(true.B)
+        dut.io.in.bits.txnID.poke(1.U)
+        dut.io.in.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.in.bits.set.poke(2.U)
+        dut.io.in.bits.txnID.poke(2.U)
+        dut.io.in.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.in.valid.poke(false.B)
+        dut.io.mainPipeBlock(0).poke(false.B)
+        dut.clock.step() // Select entry 1 from the queue.
+        if (offered) {
+          dut.io.out.valid.expect(true.B)
+          dut.io.out.bits.txnID.expect(1.U)
+          dut.clock.step() // The first stalled offer now commits the output.
+        }
+        dut.io.mshrInfo(0).valid.poke(true.B)
+        dut.io.mshrInfo(0).bits.set.poke(1.U)
+        dut.io.mshrInfo(0).bits.tag.poke(0x123.U)
+        dut.io.occupancy.expect(2.U)
+
+        if (offered) {
+          dut.io.out.valid.expect(true.B)
+          dut.io.out.bits.txnID.expect(1.U)
+          dut.clock.step(2)
+          dut.io.out.valid.expect(true.B)
+          dut.io.out.bits.txnID.expect(1.U)
+          dut.io.mshrInfo(0).valid.poke(false.B)
+        } else {
+          dut.io.out.valid.expect(false.B)
+          dut.clock.step() // Reselect entry 2, leaving entry 1 in the queue.
+          dut.io.occupancy.expect(2.U)
+        }
+        dut.io.out.ready.poke(true.B)
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.txnID.expect((if (offered) 1 else 2).U)
+        dut.clock.step()
+        dut.io.occupancy.expect(1.U)
+        if (!offered) {
+          dut.io.out.valid.expect(false.B)
+          dut.io.mshrInfo(0).valid.poke(false.B)
+          dut.clock.step()
+        }
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.txnID.expect((if (offered) 2 else 1).U)
+        dut.clock.step()
+        dut.io.empty.expect(true.B)
+        dut.io.out.valid.expect(false.B)
+      }
+    }
+  }
+
   it should "merge an ordinary read after the first beat of a matching prefetch" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>

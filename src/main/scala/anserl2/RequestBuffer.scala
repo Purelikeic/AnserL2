@@ -31,6 +31,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   val chosenValid = RegInit(false.B)
   val chosenId = RegInit(0.U(Widths.index(entries).W))
   val chosenTask = RegInit(0.U.asTypeOf(new TaskBundle(p)))
+  val offered = RegNext(io.out.valid && !io.out.ready, false.B)
   io.held := chosenValid
 
   val prefetchSet = CacheAddress.set(io.prefetchLookup.address, p)
@@ -83,13 +84,12 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     !blockedByPipe && !noFreeWay(io.in.bits.set)
   val doFlow = canFlow && io.out.ready
 
-  io.out.valid := chosenValid || canFlow
-  io.out.bits := Mux(chosenValid, chosenTask, io.in.bits)
   io.in.ready := !retryOwnerConflict && (mergeHit || duplicateHit || !full)
 
   val inFire = io.in.valid && io.in.ready
   val enqueue = inFire && !doFlow && !mergeHit && !duplicateHit
   val consumeChosen = chosenValid && io.out.fire
+  val entryReady = Wire(Vec(entries, Bool()))
   val selectedEntryValid = Wire(Vec(entries, Bool()))
   for (i <- 0 until entries) {
     val entry = entriesReg(i)
@@ -97,16 +97,20 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
       info.valid && !info.bits.willFree && info.bits.set === entry.task.set &&
         (info.bits.tag === entry.task.tag || info.bits.wReplResp &&
           info.bits.meta.state =/= CacheState.I && info.bits.metaTag === entry.task.tag)).reduce(_ || _)
-    val entrySetBlocked = blockedByPipe ||
-      (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set) ||
-      (io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set) ||
-      (chosenValid && chosenTask.set === entry.task.set)
-    // Check pending conflicts before committing to the stable output.
-    selectedEntryValid(i) := entry.valid && !entryMshrConflict && !entrySetBlocked &&
-      !noFreeWay(entry.task.set)
+    entryReady(i) := entry.valid && !entryMshrConflict && !blockedByPipe &&
+      !(io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set) && !noFreeWay(entry.task.set)
+    selectedEntryValid(i) := entryReady(i) &&
+      !(io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set) &&
+      !(chosenValid && chosenTask.set === entry.task.set)
   }
+  // Recheck only before the first offer. Same-cycle s1 depends on arbitration
+  // at this output, so it gates the next selection, not the current valid.
+  val chosenReady = Mux1H(UIntToOH(chosenId, entries), entryReady)
+  val cancelChosen = chosenValid && !offered && !chosenReady
+  io.out.valid := (chosenValid && !cancelChosen) || canFlow
+  io.out.bits := Mux(chosenValid, chosenTask, io.in.bits)
   val selectedEntry = PriorityEncoder(selectedEntryValid)
-  val selectedEntryFire = (!chosenValid || consumeChosen) && selectedEntryValid.asUInt.orR
+  val selectedEntryFire = (!chosenValid || consumeChosen || cancelChosen) && selectedEntryValid.asUInt.orR
 
   when (enqueue) {
     val newEntry = Wire(new ReqEntry(p))
@@ -121,8 +125,10 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     }
   }
 
-  when (consumeChosen) {
+  when (consumeChosen || cancelChosen) {
     chosenValid := false.B
+  }
+  when (consumeChosen) {
     entriesReg(chosenId).valid := false.B
   }
 
