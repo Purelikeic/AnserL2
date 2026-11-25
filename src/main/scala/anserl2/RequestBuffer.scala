@@ -36,9 +36,14 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   val prefetchSet = CacheAddress.set(io.prefetchLookup.address, p)
   val prefetchTag = CacheAddress.tag(io.prefetchLookup.address, p)
   val prefetchOpcode = Mux(io.prefetchLookup.unique, InternalOpcode.StashUnique, InternalOpcode.StashShared)
-  io.queuedPrefetchHit := entriesReg.map(entry => entry.valid &&
-    entry.task.fromL2pft && entry.task.opcode === prefetchOpcode &&
-    entry.task.set === prefetchSet && entry.task.tag === prefetchTag).reduce(_ || _)
+  io.queuedPrefetchHit := entriesReg.map { entry =>
+    val task = entry.task
+    val sameStash = task.fromL2pft && task.opcode === prefetchOpcode
+    val demandCovers = !task.fromL2pft && !task.denied && (
+      task.opcode === InternalOpcode.ReadShared && !io.prefetchLookup.unique ||
+      task.opcode === InternalOpcode.ReadUnique && task.expCompData)
+    entry.valid && task.set === prefetchSet && task.tag === prefetchTag && (sameStash || demandCovers)
+  }.reduce(_ || _)
 
   val sameAddress = Wire(Vec(p.mshrCount, Bool()))
   val mergeCandidates = Wire(Vec(p.mshrCount, Bool()))

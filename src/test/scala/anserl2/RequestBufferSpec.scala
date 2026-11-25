@@ -130,6 +130,56 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
 
+  it should "suppress a speculative stash only when the queued demand covers its line and permission" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
+    val line = BigInt(0x1000)
+    test(new RequestBuffer(p)) { dut =>
+      init(dut, p)
+      driveRead(dut, p)
+      dut.io.mainPipeBlock(0).poke(true.B)
+      dut.io.in.bits.set.poke(p.setOf(line).U)
+      dut.io.in.bits.tag.poke(p.tagOf(line).U)
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.in.valid.poke(false.B)
+      dut.io.prefetchLookup.address.poke(line.U)
+      dut.io.prefetchLookup.unique.poke(false.B)
+      dut.io.queuedPrefetchHit.expect(true.B)
+      dut.io.prefetchLookup.unique.poke(true.B)
+      dut.io.queuedPrefetchHit.expect(false.B)
+      dut.io.in.bits.opcode.poke(InternalOpcode.ReadUnique)
+      dut.io.in.bits.expCompData.poke(true.B)
+      dut.io.in.bits.set.poke(p.setOf(line + 256).U)
+      dut.io.in.bits.tag.poke(p.tagOf(line + 256).U)
+      dut.io.in.bits.txnID.poke(2.U)
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.in.valid.poke(false.B)
+      dut.io.queuedPrefetchHit.expect(false.B)
+      dut.io.prefetchLookup.address.poke((line + 256).U)
+      dut.io.queuedPrefetchHit.expect(true.B)
+      dut.io.prefetchLookup.unique.poke(false.B)
+      dut.io.queuedPrefetchHit.expect(true.B)
+      dut.io.in.bits.expCompData.poke(false.B)
+      dut.io.in.bits.tag.poke(p.tagOf(line + 512).U)
+      dut.io.in.bits.set.poke(p.setOf(line + 512).U)
+      dut.io.in.bits.txnID.poke(3.U)
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.in.valid.poke(false.B)
+      dut.io.prefetchLookup.address.poke((line + 512).U)
+      dut.io.queuedPrefetchHit.expect(false.B)
+      dut.io.mainPipeBlock(0).poke(false.B)
+      dut.clock.step(4)
+      dut.io.empty.expect(true.B)
+      dut.io.prefetchLookup.address.poke(line.U)
+      dut.io.queuedPrefetchHit.expect(false.B)
+    }
+  }
+
   it should "flow a conflict-free request directly when the output is ready" in {
     val p = CacheParams(capacityBytes = 2048, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new RequestBuffer(p)) { dut =>
