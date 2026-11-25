@@ -184,12 +184,50 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       dut.io.in.ready.expect(false.B)
       dut.io.in.valid.poke(false.B)
       dut.io.out.ready.poke(true.B)
+      dut.io.out.valid.expect(true.B)
       dut.io.out.bits.txnID.expect(1.U)
-      dut.clock.step(2)
+      dut.clock.step()
       dut.io.out.valid.expect(true.B)
       dut.io.out.bits.txnID.expect(2.U)
       dut.clock.step()
       dut.io.empty.expect(true.B)
+    }
+  }
+
+  for (sameSet <- Seq(false, true)) {
+    it should s"replace a consumed selection only with a different set (sameSet=$sameSet)" in {
+      val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
+      test(new RequestBuffer(p, entries = 2)) { dut =>
+        init(dut, p)
+        driveRead(dut, p)
+        dut.io.out.ready.poke(false.B)
+        dut.io.in.valid.poke(true.B)
+        dut.io.in.bits.txnID.poke(1.U)
+        dut.clock.step()
+        dut.io.in.bits.set.poke((if (sameSet) 1 else 2).U)
+        dut.io.in.bits.tag.poke(0x234.U)
+        dut.io.in.bits.txnID.poke(2.U)
+        dut.io.in.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.in.valid.poke(false.B)
+        dut.io.occupancy.expect(2.U)
+        for (_ <- 0 until 2) {
+          dut.io.out.valid.expect(true.B)
+          dut.io.out.bits.txnID.expect(1.U)
+          dut.clock.step()
+        }
+        dut.io.out.ready.poke(true.B)
+        dut.clock.step()
+        dut.io.occupancy.expect(1.U)
+        if (sameSet) {
+          dut.io.out.valid.expect(false.B)
+          dut.clock.step()
+        }
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.txnID.expect(2.U)
+        dut.clock.step()
+        dut.io.empty.expect(true.B)
+      }
     }
   }
 

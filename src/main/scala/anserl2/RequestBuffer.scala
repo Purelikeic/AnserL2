@@ -84,6 +84,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
 
   val inFire = io.in.valid && io.in.ready
   val enqueue = inFire && !doFlow && !mergeHit && !duplicateHit
+  val consumeChosen = chosenValid && io.out.fire
   val selectedEntryValid = Wire(Vec(entries, Bool()))
   for (i <- 0 until entries) {
     val entry = entriesReg(i)
@@ -93,13 +94,14 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
           info.bits.meta.state =/= CacheState.I && info.bits.metaTag === entry.task.tag)).reduce(_ || _)
     val entrySetBlocked = blockedByPipe ||
       (io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set) ||
-      (io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set)
+      (io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set) ||
+      (chosenValid && chosenTask.set === entry.task.set)
     // Check pending conflicts before committing to the stable output.
     selectedEntryValid(i) := entry.valid && !entryMshrConflict && !entrySetBlocked &&
       !noFreeWay(entry.task.set)
   }
   val selectedEntry = PriorityEncoder(selectedEntryValid)
-  val selectedEntryFire = !chosenValid && selectedEntryValid.asUInt.orR
+  val selectedEntryFire = (!chosenValid || consumeChosen) && selectedEntryValid.asUInt.orR
 
   when (enqueue) {
     val newEntry = Wire(new ReqEntry(p))
@@ -114,15 +116,16 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     }
   }
 
+  when (consumeChosen) {
+    chosenValid := false.B
+    entriesReg(chosenId).valid := false.B
+  }
+
+  // Refill the selection register on dequeue, without changing the held output.
   when (selectedEntryFire && !(enqueue && canFlow)) {
     chosenValid := true.B
     chosenId := selectedEntry
     chosenTask := entriesReg(selectedEntry).task
-  }
-
-  when (chosenValid && io.out.fire) {
-    chosenValid := false.B
-    entriesReg(chosenId).valid := false.B
   }
 
   io.aMergeTask.valid := io.in.valid && mergeHit
