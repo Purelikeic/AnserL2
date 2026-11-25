@@ -4,6 +4,7 @@ import anserl2.compactchi._
 
 import chisel3._
 import chiseltest._
+import circt.stage.ChiselStage
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -11,6 +12,14 @@ class WriteBackCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   private val c = CompactChiParams(tagAliasBits = 1)
   private val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32,
     mshrCount = 2, wbbReserved = 2)
+
+  it should "reject a receive pool without reserved writeback entries" in {
+    val error = intercept[IllegalArgumentException] {
+      ChiselStage.emitCHIRRTL(new WriteBackCtl(c, p.copy(wbbReserved = 0)))
+    }
+    error.getMessage should include ("at least one reserved writeback entry")
+  }
+
   private def init(dut: WriteBackCtl): Unit = {
     dut.io.alloc.valid.poke(false.B)
     dut.io.snoopIn.valid.poke(false.B)

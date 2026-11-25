@@ -18,6 +18,13 @@ class CacheAddressProbe(p: CacheParams) extends Module {
 }
 
 class CacheAddressSpec extends AnyFlatSpec with ChiselScalatestTester {
+  it should "reject an oversized geometry without overflowing the set stride" in {
+    val error = intercept[IllegalArgumentException] {
+      CacheParams(ways = 1 << 24)
+    }
+    assert(error.getMessage.contains("capacityBytes must divide evenly"))
+  }
+
   it should "preserve CPL2 address layout for the default and four-way geometries" in {
     val geometries = Seq(
       (CacheParams(), 512),

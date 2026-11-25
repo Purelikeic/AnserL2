@@ -4,10 +4,27 @@ import anserl2.compactchi._
 
 import chisel3._
 import chiseltest._
+import circt.stage.ChiselStage
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class L2SliceSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
+  it should "reject a downstream address width that does not match the cache" in {
+    val error = intercept[IllegalArgumentException] {
+      ChiselStage.emitCHIRRTL(new L2Slice(CompactChiParams(tagAliasBits = 1),
+        ChiParams(addrBits = 44), CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)))
+    }
+    error.getMessage should include ("downstream CHI address width")
+  }
+
+  it should "reject a single MSHR when one entry is reserved for snoops" in {
+    val error = intercept[IllegalArgumentException] {
+      ChiselStage.emitCHIRRTL(new L2Slice(CompactChiParams(tagAliasBits = 1),
+        ChiParams(), CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 1)))
+    }
+    error.getMessage should include ("at least two MSHRs")
+  }
+
   it should "route an upstream request through buffering, arbitration, and directory" taggedAs(FocusedTest, SlowTest) in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     val c = CompactChiParams(tagAliasBits = 1)

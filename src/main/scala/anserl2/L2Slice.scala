@@ -13,6 +13,9 @@ import chisel3.util._
   * MainPipe and transaction completion are intentionally separate stages.
   */
 class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAddress: Boolean = false) extends Module {
+  require(d.addrBits == p.addrBits, "downstream CHI address width must match the cache address width")
+  require(p.mshrCount >= 2, "L2Slice needs at least two MSHRs to reserve one for snoops")
+
   val io = IO(new Bundle {
     val req = Flipped(Decoupled(new CompactChiReqFlit(c, p.wayBits)))
     val vaddr = Input(UInt(ProtocolWidths.vaddr.W))
