@@ -18,6 +18,8 @@ class L2Cache(
   require(p.lineOffsetBits == 6)
   require(p.aliasBits == c.tagAliasBits,
     "Compact CHI TagAlias_Width must match the cache alias width")
+  require(prefetchConfig.localBopMshrReserve < p.mshrCount,
+    "local BOP MSHR headroom must leave at least one entry")
 
   private val sliceBits = log2Ceil(sliceCount)
   private val upstreamLocalBits = math.max(p.wbbBits, p.mshrBits)
@@ -185,7 +187,13 @@ class L2Cache(
   val admitPft = !io.flush || pftOffered
   val evtSel = io.evt.bits.addr(7, 6)
   val pftSel = pftOut.bits.address(7, 6)
-  val dropLocalPft = pftFromBOP && !pftOffered && pftConflicts(pftSel)
+  // Before offering a BOP request, leave room for demand at the target slice.
+  // A held offer and all non-BOP sources keep their existing handshake.
+  val pftPressure = if (prefetchConfig.localBopMshrReserve == 0) false.B else {
+    val limit = (p.mshrCount - prefetchConfig.localBopMshrReserve).U
+    VecInit(slices.map(slice => PopCount(slice.io.msInfo.map(_.valid)) >= limit))(pftSel)
+  }
+  val dropLocalPft = pftFromBOP && !pftOffered && (pftConflicts(pftSel) || pftPressure)
   pftArb.io.out.ready := pftOut.ready || dropLocalPft
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
     conflict := slice.io.queuedPrefetchHit ||

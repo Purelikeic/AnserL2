@@ -11,9 +11,9 @@ import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable
 
 /** Test-only observations prove both producers contend at the real top seam. */
-private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParameters)
+private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParameters, reserve: Int)
   extends L2CacheCreditHarness(CompactChiParams(tagAliasBits = 1), ChiParams(), p,
-    prefetchConfig = prefetch.PrefetchConfig(pbop = Some(cfg))) {
+    prefetchConfig = prefetch.PrefetchConfig(pbop = Some(cfg), localBopMshrReserve = reserve)) {
   val arbitration = IO(new Bundle {
     val local = Output(Valid(new prefetch.PrefetchRequest(p)))
     val offer = Output(Valid(new PrefetchReq(p)))
@@ -29,17 +29,18 @@ private class PrefetchArbitrationHarness(p: CacheParams, cfg: prefetch.BOPParame
 }
 
 class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with Matchers {
-  for ((held, duplicateQueued) <- Seq((false, false), (true, false), (false, true))) {
-    it should s"arbitrate external and learned PBOP with held=$held and duplicateQueued=$duplicateQueued" taggedAs(FocusedTest, SlowTest) in {
+  for ((held, duplicateQueued, pressure) <- Seq((false, false, false), (true, false, false),
+    (false, true, false), (false, false, true))) {
+    it should s"arbitrate external and learned PBOP with held=$held, duplicateQueued=$duplicateQueued and pressure=$pressure" taggedAs(FocusedTest, SlowTest) in {
       val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2)
       val cfg = prefetch.BOPParameters.pbop.copy(rrTableEntries = 8, rrTagBits = 8,
         scoreBits = 1, roundMax = 4, dQLatency = 1, offsetList = Seq(1))
       val trigger = BigInt(0x1080)
       val predicted = trigger + 64
-      val external = if (duplicateQueued) predicted else BigInt(0x1140)
+      val external = if (duplicateQueued) predicted else if (pressure) BigInt(0x12c0) else BigInt(0x1140)
       val blocker = BigInt(0x11c0) // same Slice as PBOP, different set/address
       val externalUnique = !duplicateQueued
-      test(new PrefetchArbitrationHarness(p, cfg)) { dut =>
+      test(new PrefetchArbitrationHarness(p, cfg, if (pressure) 1 else 0)) { dut =>
         dut.io.l2NodeId.poke(1.U)
         dut.io.homeNodeId.poke(8.U)
         dut.io.flush.poke(false.B)
@@ -124,7 +125,7 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
           dut.io.upSnp.valid.expect(false.B)
           dut.io.downTxDat.valid.expect(false.B)
           if (dut.io.prefetchDropped.valid.peek().litToBoolean) {
-            duplicateQueued shouldBe true
+            (duplicateQueued || pressure) shouldBe true
             dut.io.prefetchDropped.bits.address.expect(predicted.U)
             dut.io.prefetchDropped.bits.source.expect(prefetch.PrefetchSource.PBOP.U)
             dut.io.prefetchDropped.bits.traceTag.expect(false.B)
@@ -212,7 +213,7 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
         for (_ <- 0 until 4) tick()
         request(BigInt(0x1000),1); finish(1)
         request(BigInt(0x1040),2); finish(2)
-        if (duplicateQueued) {
+        if (duplicateQueued || pressure) {
           // Keep the only ordinary MSHR credit in this slice occupied so the
           // external Stash is queued when PBOP subsequently predicts it.
           dut.io.downReq.ready.poke(false.B)
@@ -258,7 +259,7 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
         }
         externalHandshakes shouldBe 1
         dut.io.prefetchTask.valid.poke(false.B)
-        if (duplicateQueued) {
+        if (duplicateQueued || pressure) {
           dut.io.resources.requests.expect(1.U)
           dut.io.prefetchDropped.valid.expect(true.B)
           dut.io.prefetchIssued.valid.expect(false.B)
@@ -268,12 +269,12 @@ class PrefetchArbitrationSpec extends AnyFlatSpec with IndexedTreadleTester with
           dut.io.downReq.ready.poke(true.B)
         }
         finish(3)
-        if (held || duplicateQueued) finish(4)
+        if (held || duplicateQueued || pressure) finish(4)
         for (_ <- 0 until 80) tick()
         val contenders = issued.filter(v => v._1 == predicted || v._1 == external).map(_._1).toSeq
-        contenders shouldBe (if (duplicateQueued) Seq(external)
+        contenders shouldBe (if (duplicateQueued || pressure) Seq(external)
           else if (held) Seq(predicted,external) else Seq(external,predicted))
-        acquires(predicted) shouldBe 1
+        acquires(predicted) shouldBe (if (pressure) 0 else 1)
         acquires(external) shouldBe 1
         completed.toSet shouldBe issued.map(v => (v._1,v._2,v._4)).toSet
         completed.size shouldBe issued.size
