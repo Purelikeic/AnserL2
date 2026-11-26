@@ -113,4 +113,4 @@ lint: verilog
 	verilator --lint-only --assert --top-module L2Cache -Wno-fatal $(BUILD_DIR)/L2Cache.sv
 
 init:
-	git submodule update --init
+	git submodule update --init l2-test

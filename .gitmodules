@@ -1,15 +1,3 @@
 [submodule "l2-test"]
 	path = l2-test
 	url = git@github.com:Purelikeic/l2-test.git
-[submodule "core/riscv-boom"]
-	path = core/riscv-boom
-	url = git@github.com:Purelikeic/riscv-boom.git
-[submodule "core/block-inclusivecache-sifive"]
-	path = core/block-inclusivecache-sifive
-	url = git@github.com:Purelikeic/block-inclusivecache-sifive.git
-[submodule "core/abstract-machine"]
-	path = core/abstract-machine
-	url = git@github.com:Purelikeic/abstract-machine.git
-[submodule "core/am-kernels"]
-	path = core/am-kernels
-	url = git@github.com:Purelikeic/am-kernels.git
