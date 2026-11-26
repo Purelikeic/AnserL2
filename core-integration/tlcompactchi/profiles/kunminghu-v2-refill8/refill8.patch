@@ -1,0 +1,45 @@
+diff --git a/src/main/scala/xiangshan/cache/AnserL2Requesters.scala b/src/main/scala/xiangshan/cache/AnserL2Requesters.scala
+index 7f7a309a4..99de853e5 100644
+--- a/src/main/scala/xiangshan/cache/AnserL2Requesters.scala
++++ b/src/main/scala/xiangshan/cache/AnserL2Requesters.scala
+@@ -12,7 +12,7 @@ import freechips.rocketchip.util._
+   * It never frees source metadata on a ReleaseAck or an early GrantAck.
+   */
+ class AnserL2Requester(tl: TLBundleParameters, c: CompactChiParams, wayBits: Int,
+-  coherent: Boolean, config: TlCompactChiEndpointConfig) extends Module {
++  coherent: Boolean, config: TlCompactChiEndpointConfig, refillEntries: Int = 4) extends Module {
+   require(c.tagAliasBits >= 0 && c.tagAliasBits <= 2,
+     "native XiangShan Probe payload has at most two alias bits")
+   require(tl.sourceBits <= 10, "bound the explicit source metadata table")
+@@ -27,7 +27,8 @@ class AnserL2Requester(tl: TLBundleParameters, c: CompactChiParams, wayBits: Int
+   })
+   val boundary = Module(new AnserL2TileLinkBoundary(tl, c, coherent))
+   val endpoint = Module(new TlCompactChiEndpoint(c, wayBits, config,
+-    sourceBits = tl.sourceBits, addressBits = tl.addressBits, aliasBits = c.tagAliasBits))
++    sourceBits = tl.sourceBits, addressBits = tl.addressBits, aliasBits = c.tagAliasBits,
++    refillEntries = refillEntries, idBase = refillEntries))
+   boundary.io.native <> io.native
+   io.chi <> endpoint.io.chi
+   io.reqUser := boundary.io.aUser
+@@ -109,8 +110,10 @@ class AnserL2Requester(tl: TLBundleParameters, c: CompactChiParams, wayBits: Int
+   */
+ class AnserL2Requesters(tls: Seq[TLBundleParameters], c: CompactChiParams, wayBits: Int,
+   nodeIds: Seq[Int] = Seq(CompactChiUpstreamNodeId.DCache, CompactChiUpstreamNodeId.ICache, CompactChiUpstreamNodeId.PTW), completerId: Int = 1, probeSource: Int = 1, refillLookahead: Boolean = false,
+-  fullLineAcquirePerm: Boolean = false) extends Module {
++  fullLineAcquirePerm: Boolean = false,
++  dcacheRefillEntries: Int = if (sys.env.get("ANSER_DCACHE_REFILL_8").contains("1")) 8 else 4) extends Module {
+   require(tls.size == 3 && nodeIds.size == 3 && nodeIds.distinct.size == 3)
++  require(dcacheRefillEntries == 4 || dcacheRefillEntries == 8)
+   val io = IO(new Bundle {
+     val native = Flipped(MixedVec(tls.map(p => new TLBundle(p))))
+     val chi = new CompactChiRequesterIO(c, wayBits)
+@@ -123,7 +126,8 @@ class AnserL2Requesters(tls: Seq[TLBundleParameters], c: CompactChiParams, wayBi
+   val ports = tls.zipWithIndex.map { case (tl, i) =>
+     Module(new AnserL2Requester(tl, c, wayBits, coherent = i == 0,
+       config = TlCompactChiEndpointConfig(nodeIds(i), completerId, probeSource, 0xd, true,
+-        refillLookahead = refillLookahead && i == 0, fullLineAcquirePerm = fullLineAcquirePerm && i == 0)))
++        refillLookahead = refillLookahead && i == 0, fullLineAcquirePerm = fullLineAcquirePerm && i == 0),
++      refillEntries = if (i == 0) dcacheRefillEntries else 4))
+   }
+   io.refillHint.foreach(_ := ports.head.io.refillHint.get)
+   ports.zipWithIndex.foreach { case (port, i) =>
