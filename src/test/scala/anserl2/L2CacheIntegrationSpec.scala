@@ -952,6 +952,95 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "delay the ReadShared tail and installation with a clean victim DBID response" taggedAs(FocusedTest, SlowTest) in {
+    val tailCycles = Seq(0, 20).map { delay =>
+      var measuredTail = -1
+      runTop(p = tp.copy(debugObservation = true)) { (dut, t) =>
+        val old = BigInt(0x1040) // Slice 1, set 0.
+        val neighbor = old + 0x200
+        val incoming = old + 0x400
+        val oldWords = Seq(BigInt(0x711), (BigInt(1) << 240) + 0x712)
+        val newWords = Seq(BigInt(0x721), (BigInt(1) << 210) + 0x722)
+        t.acquire(old, 1, oldWords, resp = 1)
+        t.readDone(1, oldWords); t.idle()
+        val entry = dut.io.directoryEntries(1)
+        val oldWay = (0 until tp.ways).find { way =>
+          dut.io.directoryWay.poke(way.U)
+          entry.state.peek().litValue == CacheState.SC.litValue && entry.tag.peek().litValue == tp.tagOf(old)
+        }.getOrElse(fail("fixture did not install the old line"))
+        t.acquire(neighbor, 2, Seq(BigInt(0x731), BigInt(0x732)), resp = 1)
+        t.readDone(2, Seq(BigInt(0x731), BigInt(0x732))); t.idle()
+        dut.io.directoryWay.poke(oldWay.U)
+
+        val before = t.downReqs.size
+        t.issue(incoming, 3, CompactChiOpcode.Req.ReadShared)
+        t.until("demand read")(t.downReqs.size > before)
+        val read = t.downReqs(before)
+        read.op shouldBe DownstreamOpcode.ReadNotSharedDirty.litValue
+        read.addr shouldBe incoming
+        t.downBeat(read.txn, DownstreamDataOpcode.CompData, 0, newWords(0), resp = 1, dbid = 43)
+        t.until("first upstream beat")(t.upDats.count(_.txn == 3) == 1)
+        t.upDats.filter(_.txn == 3).toSeq shouldBe Seq(UDat(3, 2, 0, newWords(0), 0))
+        val dbid = t.upDatDbid(3)
+
+        var sinceLastDat = 0
+        var tailAt = Option.empty[Int]
+        t.observeCycle = () => {
+          val dat = dut.io.upDat
+          if (dat.valid.peek().litToBoolean && dat.ready.peek().litToBoolean &&
+              dat.bits.txnID.peek().litValue == 3) {
+            tailAt shouldBe None
+            dat.bits.dbID.expect(dbid.U)
+            tailAt = Some(sinceLastDat)
+          }
+          sinceLastDat += 1
+        }
+        t.downBeat(read.txn, DownstreamDataOpcode.CompData, 1, newWords(1), resp = 1, dbid = 43)
+        t.until("clean victim request")(t.downReqs.size == before + 2)
+        val victim = t.downReqs(before + 1)
+        victim.op shouldBe DownstreamOpcode.WriteEvictOrEvict.litValue
+        victim.addr shouldBe old
+        victim.txn shouldBe read.txn
+        victim.tgt shouldBe home
+        victim.expCompAck shouldBe true
+        t.downRsps.count(r => r.op == DownstreamResponseOpcode.CompAck.litValue && r.txn == 43) shouldBe 1
+        def expectPending(): Unit = {
+          tailAt shouldBe None
+          t.downDats shouldBe empty
+          dut.io.resources.mshrs.expect(1.U)
+          entry.tag.expect(tp.tagOf(old).U)
+          entry.state.expect(CacheState.SC.litValue.U)
+          entry.client.expect(false.B)
+          dut.io.dataStorageLines(1).expect((oldWords(0) | (oldWords(1) << tp.dataBits)).U)
+        }
+        for (_ <- 0 until delay) { expectPending(); t.tick() }
+        expectPending()
+        t.response(victim.txn, DownstreamResponseOpcode.CompDBIDResp, dbid = 74)
+        t.readDone(3, newWords)
+        t.upDats.filter(_.txn == 3).map(_.respErr).toSeq shouldBe Seq(BigInt(0), BigInt(0))
+        t.upDatResp(3) shouldBe CompactChiResp.SC.litValue
+        t.until("old line CopyBackWrData")(t.downDats.size == 2)
+        t.downDats.map(d => (d.op, d.txn, d.tgt, d.id, d.data, d.resp)).toSeq shouldBe
+          oldWords.zipWithIndex.map { case (word, beat) =>
+            (DownstreamDataOpcode.CopyBackWrData.litValue, BigInt(74), BigInt(home), 2 * beat, word, BigInt(1))
+          }
+        entry.tag.expect(tp.tagOf(incoming).U)
+        entry.state.expect(CacheState.SC.litValue.U)
+        entry.client.expect(true.B)
+        t.coreRsp(CompactChiOpcode.Rsp.CompAck, dbid)
+        t.idle()
+        dut.io.resources.responses.expect(0.U)
+        t.downReqs.size shouldBe before + 2
+        t.upDats.count(_.txn == 3) shouldBe 2
+        t.upSnps shouldBe 0
+        measuredTail = tailAt.get
+        info(s"CompDBIDResp delay=$delay: last data input to upstream tail=$measuredTail cycles")
+      }
+      measuredTail
+    }
+    (tailCycles(1) - tailCycles(0)) shouldBe 20
+  }
+
   it should "answer SnpUniqueFwd by invalidating and forwarding UD/SC data with DCT" taggedAs(FocusedTest, SlowTest) in {
     runTop() { (dut, t) =>
       val dirty = BigInt(0x1000) // Slice 0
