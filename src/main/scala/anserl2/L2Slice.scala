@@ -281,6 +281,10 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAdd
   reqBuffer.io.mshrInfo := mshrCtl.io.msInfo
   reqBuffer.io.mainPipeBlock := VecInit(Seq.fill(2)(false.B))
   reqBuffer.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
+  val pendingTask = requestArb.io.pending_s2
+  reqBuffer.io.pendingPrefetchLine.valid := pendingTask.valid && !pendingTask.bits.mshrTask &&
+    pendingTask.bits.fromL2pft && pendingTask.bits.channel === TaskChannel.Req
+  reqBuffer.io.pendingPrefetchLine.bits := Cat(pendingTask.bits.tag, pendingTask.bits.set)
   reqBuffer.io.s1Entrance := requestArb.io.s1Entrance
   mshrCtl.io.aMergeTask := reqBuffer.io.aMergeTask
 

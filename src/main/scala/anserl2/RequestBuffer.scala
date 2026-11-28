@@ -18,6 +18,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     val mshrInfo = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
     val mainPipeBlock = Input(Vec(2, Bool()))
     val taskFromArb_s2 = Input(Valid(new TaskBundle(p)))
+    val pendingPrefetchLine = Input(Valid(UInt((p.tagBits + p.setBits).W)))
     val s1Entrance = Input(Valid(new PipeEntranceStatus(p)))
     val aMergeTask = Output(Valid(new AMergeTask(p)))
     val prefetchLookup = Input(new PrefetchReq(p))
@@ -82,13 +83,19 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     occupants +& inS2.asUInt >= p.ways.U
   }
   val blockedByPipe = io.mainPipeBlock.asUInt.orR
+  def pendingPrefetch(task: TaskBundle): Bool = task.fromL2pft && io.pendingPrefetchLine.valid &&
+    io.pendingPrefetchLine.bits === Cat(task.tag, task.set)
+  val pipeTask = io.taskFromArb_s2.bits
+  val prefetchBeforeOwner = pendingPrefetch(io.in.bits) || io.in.bits.fromL2pft &&
+    io.taskFromArb_s2.valid && !pipeTask.mshrTask && pipeTask.fromL2pft && pipeTask.channel === TaskChannel.Req &&
+    pipeTask.set === io.in.bits.set && pipeTask.tag === io.in.bits.tag
 
   val full = entriesReg.map(_.valid).reduce(_ && _)
   io.empty := !chosenValid && !entriesReg.map(_.valid).reduce(_ || _)
   io.occupancy := PopCount(entriesReg.map(_.valid)) // chosenTask is a copy of its occupied entry.
   val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
   val canFlow = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit && !cancelHint &&
-    !blockedByPipe && !noFreeWay(io.in.bits.set)
+    !blockedByPipe && !prefetchBeforeOwner && !noFreeWay(io.in.bits.set)
   val doFlow = canFlow && io.out.ready
 
   io.in.ready := !retryOwnerConflict && (mergeHit || duplicateHit || cancelHint || !full)
@@ -105,7 +112,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
       info.valid && !info.bits.willFree && info.bits.set === entry.task.set &&
         (info.bits.tag === entry.task.tag || info.bits.wReplResp &&
           info.bits.meta.state =/= CacheState.I && info.bits.metaTag === entry.task.tag)).reduce(_ || _)
-    entryReady(i) := entry.valid && !entryMshrConflict && !blockedByPipe &&
+    entryReady(i) := entry.valid && !entryMshrConflict && !blockedByPipe && !pendingPrefetch(entry.task) &&
       !(io.taskFromArb_s2.valid && io.taskFromArb_s2.bits.set === entry.task.set) && !noFreeWay(entry.task.set)
     selectedEntryValid(i) := entryReady(i) &&
       !(io.s1Entrance.valid && io.s1Entrance.bits.set === entry.task.set) &&
