@@ -10,7 +10,7 @@ import scala.collection.mutable
 
 class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   for (scenario <- Seq("drop", "merge", "denied-merge", "late", "denied-late",
-    "corrupt-merge", "corrupt-late", "retry-original", "retry-merge")) {
+    "corrupt-merge", "corrupt-late", "retry-original", "retry-merge", "cancel-l1")) {
   it should s"preserve PBOP and demand identities through bounded same-address $scenario" taggedAs(FocusedTest, SlowTest) in {
     val prefetchFirst = scenario != "drop"
     val late = scenario.endsWith("late")
@@ -18,6 +18,7 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
     val corruptPrefetch = scenario.startsWith("corrupt")
     val retryPrefetch = scenario.startsWith("retry")
     val originalOnly = scenario == "retry-original"
+    val cancelL1 = scenario == "cancel-l1"
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, wbbReserved = 2,
       debugObservation = corruptPrefetch)
     // Small teacher tables shorten learning; the production configuration stays unchanged.
@@ -32,6 +33,7 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       dut.io.req.valid.poke(false.B)
       dut.io.evt.valid.poke(false.B)
       dut.io.prefetchTask.valid.poke(false.B)
+      dut.io.l1Prefetch.valid.poke(false.B)
       dut.io.upRspIn.valid.poke(false.B)
       dut.io.upDatIn.valid.poke(false.B)
       dut.io.upRsp.ready.poke(true.B)
@@ -177,7 +179,8 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
         }
         if (dut.io.prefetchDropped.valid.peek().litToBoolean) {
           dut.io.prefetchDropped.bits.address.expect(conflict.U)
-          dut.io.prefetchDropped.bits.source.expect(prefetch.PrefetchSource.PBOP.U)
+          dut.io.prefetchDropped.bits.source.expect((if (cancelL1) prefetch.PrefetchSource.L1D else prefetch.PrefetchSource.PBOP).U)
+          dut.io.prefetchDropped.bits.traceTag.expect(cancelL1.B)
           dut.io.prefetchIssued.valid.expect(false.B)
           dropped += 1
         }
@@ -267,6 +270,17 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
         conflictAcquires shouldBe 1
         issuedConflict shouldBe 1
       }
+      if (cancelL1) {
+        dut.io.l1Prefetch.valid.poke(true.B)
+        dut.io.l1Prefetch.bits.addr.poke((conflict + 8).U)
+        dut.io.l1Prefetch.bits.source.poke(prefetch.PrefetchSource.L1D.U)
+        dut.io.l1Prefetch.bits.traceTag.poke(true.B)
+        tick()
+        dut.io.l1Prefetch.valid.poke(false.B)
+        for (_ <- 0 until 8) tick()
+        dropped shouldBe 1
+        feedbackConflict shouldBe 0
+      }
       if (late) {
         // The first accepted beat closes the MSHR merge window. Keep the
         // second beat absent until the late demand has entered the buffer.
@@ -316,7 +330,7 @@ class PrefetchConflictSpec extends AnyFlatSpec with ChiselScalatestTester with M
       conflictAcquires shouldBe (if (retryPrefetch || late && denyPrefetch) 2 else 1)
       issuedConflict shouldBe (if (prefetchFirst) 1 else 0)
       feedbackConflict shouldBe (if (prefetchFirst) 1 else 0)
-      dropped shouldBe (if (prefetchFirst) 0 else 1)
+      dropped shouldBe (if (!prefetchFirst || cancelL1) 1 else 0)
       trainCount shouldBe (if (denyPrefetch && !late || originalOnly) 3 else 4)
       if (late || retryPrefetch) conflictTrainCount shouldBe (if (originalOnly) 0 else 1)
       dataStallCycles shouldBe (if (prefetchFirst && !originalOnly) 6 else 0)

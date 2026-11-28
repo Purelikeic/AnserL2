@@ -205,6 +205,7 @@ class L2Cache(
     slice.io.evt.bits := io.evt.bits
     slice.io.prefetchTask.valid := pftOut.valid && admitPft && pftSel === i.U && !dropLocalPft
     slice.io.prefetchTask.bits := pftOut.bits
+    slice.io.mayCancelHint := pftArb.io.chosen =/= 0.U
   }
   mmio.io.req.valid := io.req.valid && reqIsMMIO && allowMMIO
   mmio.io.req.bits := io.req.bits
@@ -221,14 +222,14 @@ class L2Cache(
     VecInit(slices.map(_.io.prefetchTrainDropped)).asUInt
   } else 0.U)
   io.prefetchDelayedTrainingDropped := bops.map(_.io.trainingDropped).foldLeft(false.B)(_ || _)
+  val canceledHint = slices.map(_.io.canceledHint).reduce(_ || _)
+  io.prefetchDropped.valid := dropLocalPft || canceledHint
+  io.prefetchDropped.bits := pftOut.bits
   if (bops.nonEmpty) {
-    io.prefetchIssued.valid := slices.map(_.io.prefetchTask.fire).reduce(_ || _)
+    io.prefetchIssued.valid := slices.map(_.io.prefetchTask.fire).reduce(_ || _) && !canceledHint
     io.prefetchIssued.bits := pftOut.bits
-    io.prefetchDropped.valid := dropLocalPft
-    io.prefetchDropped.bits := pftOut.bits
   } else {
     io.prefetchIssued := 0.U.asTypeOf(Valid(new PrefetchReq(p)))
-    io.prefetchDropped := 0.U.asTypeOf(Valid(new PrefetchReq(p)))
   }
   assert(!(io.prefetchIssued.valid && io.prefetchDropped.valid), "prefetch issue and drop must be mutually exclusive")
 

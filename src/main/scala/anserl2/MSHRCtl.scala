@@ -1081,6 +1081,13 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
     io.msInfo(i).bits.willFree := retireNow(i)
     io.msInfo(i).bits.aliasTask := aliasMismatchReg(i)
     io.msInfo(i).bits.isPrefetch := taskReg(i).fromL2pft
+    val owner = taskReg(i)
+    val usable = owner.channel === TaskChannel.Req && !deniedReg(i) && !corruptReg(i)
+    val uniqueLine = owner.fromL2pft && owner.opcode === InternalOpcode.StashUnique ||
+      owner.opcode === InternalOpcode.ReadUnique && owner.expCompData
+    io.msInfo(i).bits.coversUniqueHint := usable && uniqueLine
+    io.msInfo(i).bits.coversSharedHint := usable && (uniqueLine || owner.opcode === InternalOpcode.ReadShared ||
+      owner.fromL2pft && owner.opcode === InternalOpcode.StashShared)
     io.msInfo(i).bits.prefetchMerge := mergeReg(i)
     // A complete prefetch may have handed its task to the replay queue.
     io.msInfo(i).bits.prefetchMergeClosed := stateReg(i).w_complast || stateReg(i).s_refill ||

@@ -16,6 +16,7 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     dut.io.s1Entrance.valid.poke(false.B)
     dut.io.prefetchLookup.address.poke(0.U)
     dut.io.prefetchLookup.unique.poke(false.B)
+    dut.io.mayCancelHint.poke(false.B)
     for (i <- 0 until p.mshrCount) {
       dut.io.mshrInfo(i).valid.poke(false.B)
       dut.io.mshrInfo(i).bits.willFree.poke(false.B)
@@ -91,6 +92,46 @@ class RequestBufferSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       dut.io.out.valid.expect(true.B)
       dut.io.out.bits.pftResp.expect(true.B)
       dut.io.out.bits.prefetchAddress.expect(0x1040.U)
+    }
+  }
+
+  it should "consume a covered hint at full capacity without replacing a pending transfer" in {
+    val params = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
+    val line = BigInt(0x1040)
+    test(new RequestBuffer(params, entries = 1)) { dut =>
+      init(dut, params)
+      driveRead(dut, params)
+      dut.io.in.bits.set.poke(params.setOf(line).U)
+      dut.io.in.bits.tag.poke(params.tagOf(line).U)
+      dut.io.in.bits.txnID.poke(77.U)
+      dut.io.in.valid.poke(true.B)
+      dut.io.out.ready.poke(false.B)
+      dut.clock.step()
+      dut.io.occupancy.expect(1.U)
+      dut.io.prefetchLookup.address.poke(line.U)
+      dut.io.in.bits.txnID.poke(99.U)
+      dut.io.in.bits.fromL2pft.poke(true.B)
+      dut.io.in.bits.pftResp.poke(true.B)
+      dut.io.in.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.in.ready.expect(false.B)
+      dut.io.canceledHint.expect(false.B)
+      dut.io.mayCancelHint.poke(true.B)
+      dut.io.prefetchLookup.unique.poke(true.B)
+      dut.io.in.bits.opcode.poke(InternalOpcode.StashUnique)
+      dut.io.in.ready.expect(false.B)
+      dut.io.canceledHint.expect(false.B)
+      dut.io.prefetchLookup.unique.poke(false.B)
+      dut.io.in.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.out.ready.poke(true.B)
+      dut.io.in.ready.expect(true.B)
+      dut.io.canceledHint.expect(true.B)
+      dut.io.out.valid.expect(true.B)
+      dut.io.out.bits.txnID.expect(77.U)
+      dut.clock.step()
+      dut.io.in.valid.poke(false.B)
+      dut.io.empty.expect(true.B)
+      dut.io.out.valid.expect(false.B)
+      dut.io.canceledHint.expect(false.B)
     }
   }
 

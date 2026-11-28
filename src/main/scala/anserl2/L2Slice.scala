@@ -22,6 +22,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAdd
     val vaddrValid = Option.when(trackVirtualAddress)(Input(Bool()))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val queuedPrefetchHit = Output(Bool())
+    val mayCancelHint = Input(Bool())
+    val canceledHint = Output(Bool())
     val evt = Flipped(Decoupled(new CompactChiEvtFlit(c, p.wayBits)))
     val sliceId = Input(UInt(p.sliceBits.W))
     val l2NodeId = Input(UInt(d.nodeIdBits.W))
@@ -118,6 +120,8 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAdd
   rxreq.io.vaddrValid.foreach(_ := io.vaddrValid.get)
   rxreq.io.prefetchTask <> io.prefetchTask
   reqBuffer.io.prefetchLookup := io.prefetchTask.bits
+  reqBuffer.io.mayCancelHint := io.mayCancelHint
+  io.canceledHint := reqBuffer.io.canceledHint
   io.queuedPrefetchHit := reqBuffer.io.queuedPrefetchHit
   reqBuffer.io.in <> rxreq.io.task
 

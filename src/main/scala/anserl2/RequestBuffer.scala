@@ -21,6 +21,8 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
     val s1Entrance = Input(Valid(new PipeEntranceStatus(p)))
     val aMergeTask = Output(Valid(new AMergeTask(p)))
     val prefetchLookup = Input(new PrefetchReq(p))
+    val mayCancelHint = Input(Bool())
+    val canceledHint = Output(Bool())
     val queuedPrefetchHit = Output(Bool())
     val empty = Output(Bool())
     val occupancy = Output(UInt(Widths.index(entries + 1).W))
@@ -61,6 +63,11 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
 
   val mergeHit = mergeCandidates.asUInt.orR
   val duplicateHit = duplicateCandidates.asUInt.orR
+  val wantsUnique = io.in.bits.opcode === InternalOpcode.StashUnique
+  val ownerCoversHint = sameAddress.zip(io.mshrInfo).map { case (same, info) =>
+    same && Mux(wantsUnique, info.bits.coversUniqueHint, info.bits.coversSharedHint)
+  }.reduce(_ || _)
+  val cancelHint = io.mayCancelHint && io.in.bits.fromL2pft && (io.queuedPrefetchHit || ownerCoversHint)
   val mergeId = PriorityEncoder(mergeCandidates)
   val duplicateId = PriorityEncoder(duplicateCandidates)
   val retryOwnerConflict = sameAddress.zip(io.mshrInfo).map { case (same, info) =>
@@ -80,14 +87,15 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   io.empty := !chosenValid && !entriesReg.map(_.valid).reduce(_ || _)
   io.occupancy := PopCount(entriesReg.map(_.valid)) // chosenTask is a copy of its occupied entry.
   val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
-  val canFlow = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit &&
+  val canFlow = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit && !cancelHint &&
     !blockedByPipe && !noFreeWay(io.in.bits.set)
   val doFlow = canFlow && io.out.ready
 
-  io.in.ready := !retryOwnerConflict && (mergeHit || duplicateHit || !full)
+  io.in.ready := !retryOwnerConflict && (mergeHit || duplicateHit || cancelHint || !full)
 
   val inFire = io.in.valid && io.in.ready
-  val enqueue = inFire && !doFlow && !mergeHit && !duplicateHit
+  io.canceledHint := inFire && cancelHint
+  val enqueue = inFire && !doFlow && !mergeHit && !duplicateHit && !cancelHint
   val consumeChosen = chosenValid && io.out.fire
   val entryReady = Wire(Vec(entries, Bool()))
   val selectedEntryValid = Wire(Vec(entries, Bool()))
