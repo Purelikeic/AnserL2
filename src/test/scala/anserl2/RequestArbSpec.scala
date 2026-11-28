@@ -134,6 +134,42 @@ class RequestArbSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
+  it should "only use a data cooldown for an eligible initial stash" in {
+    val p = CacheParams(capacityBytes = 2048, ways = 2, mshrCount = 2)
+    test(new RequestArb(p)) { dut =>
+      init(dut, p)
+      dut.clock.step(5)
+      dut.io.reqTask.valid.poke(true.B)
+      dut.io.reqTask.bits.channel.poke(TaskChannel.Req)
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.ReadOnce)
+      dut.io.reqTask.bits.set.poke(0.U)
+      dut.io.reqTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.reqTask.bits.set.poke(1.U)
+      dut.io.reqTask.ready.expect(false.B)
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.StashShared)
+      dut.io.dirRead_s1.ready.poke(false.B)
+      dut.io.reqTask.ready.expect(false.B)
+      dut.io.dirRead_s1.ready.poke(true.B)
+      dut.io.reqTask.bits.set.poke(0.U)
+      dut.io.reqTask.ready.expect(false.B)
+      dut.io.reqTask.bits.set.poke(1.U)
+      dut.io.reqTask.bits.mshrTask.poke(true.B)
+      dut.io.reqTask.ready.expect(false.B)
+      dut.io.reqTask.bits.mshrTask.poke(false.B)
+      dut.io.evtTask.valid.poke(true.B)
+      dut.io.evtTask.bits.set.poke(2.U)
+      dut.io.evtTask.ready.expect(false.B)
+      dut.io.reqTask.ready.expect(false.B)
+      dut.io.evtTask.valid.poke(false.B)
+      dut.io.reqTask.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.reqTask.bits.opcode.poke(InternalOpcode.ReadOnce)
+      dut.io.reqTask.bits.set.poke(2.U)
+      dut.io.reqTask.ready.expect(true.B)
+    }
+  }
+
   it should "hold same-set admission until the earlier directory snapshot reaches s3" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2)
     test(new RequestArb(p)) { dut =>

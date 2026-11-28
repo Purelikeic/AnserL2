@@ -66,7 +66,6 @@ class RequestArb(p: CacheParams) extends Module {
   val dsMcp2Stall = RegInit(false.B)
   val refillBypass = replayValid && replayTask.useMetaSnapshot &&
     (replayTask.earlyRefill || replayTask.refillUseReservedWay)
-  val baseReady = resetFinish && (io.dirRead_s1.ready || refillBypass) && !dsMcp2Stall
   def txBlocked(task: TaskBundle, replay: Boolean = false): Bool = {
     val contexts = io.fromUpResp && InternalOpcode.needsCompAck(task.opcode) &&
       (task.txTarget(TxTarget.CchiRsp) || task.txTarget(TxTarget.CchiDat))
@@ -118,6 +117,9 @@ class RequestArb(p: CacheParams) extends Module {
     selectedTask.way := owner.bits.way
     assert(owner.valid, "nested Snoop lost its reserved MSHR owner")
   }
+  val initialStash = !replaySelected && !evtSelected && !snpSelected && !io.reqTask.bits.mshrTask &&
+    io.reqTask.bits.channel === TaskChannel.Req && InternalOpcode.isStash(io.reqTask.bits.opcode)
+  val baseReady = resetFinish && (io.dirRead_s1.ready || refillBypass) && (!dsMcp2Stall || initialStash)
   val entranceReady = baseReady && (replaySelected || !txBlocked(selectedTask))
   val selectedFire = entranceReady && selectedValid && !mshrFire
   io.snapshotReplayDirectoryWait.foreach(_ := resetFinish && replaySelected && replayTask.useMetaSnapshot &&
