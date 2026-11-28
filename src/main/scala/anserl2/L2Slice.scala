@@ -479,5 +479,5 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAdd
   io.resources.serializers := PopCount(Seq(txRsp.io.rsp.valid, txDat.io.dat.valid,
     downTxRsp.io.out.valid, downTxDat.io.out.valid, dctTxDat.io.out.valid))
   io.resources.controllers := PopCount(Seq(flushCtl.io.busy, upstreamRespCtl.io.held,
-    reqBuffer.io.held, rxreq.io.held, reqEntranceArb.io.held, mshrTaskArb.io.held, downDatArb.io.held))
+    reqBuffer.io.held, reqEntranceArb.io.held, mshrTaskArb.io.held, downDatArb.io.held))
 }

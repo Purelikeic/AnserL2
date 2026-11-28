@@ -2,7 +2,6 @@ package anserl2
 
 import anserl2.compactchi._
 
-import anserl2.utils.StableArbiter
 import chisel3._
 import chisel3.util._
 
@@ -20,7 +19,6 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams, trackVirtualAddress: Boolea
     val vaddrValid = Option.when(trackVirtualAddress)(Input(Bool()))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val task = Decoupled(new TaskBundle(p))
-    val held = Output(Bool())
   })
 
   val reqTask = Wire(new TaskBundle(p))
@@ -79,13 +77,9 @@ class CCHIRXREQ(c: CompactChiParams, p: CacheParams, trackVirtualAddress: Boolea
     "cacheable Compact CHI RXREQ requires Order=0")
   assert(!io.req.valid || !io.req.bits.excl, "exclusive Compact CHI RXREQ is unsupported")
 
-  val ingress = Module(new StableArbiter(new TaskBundle(p), 2))
-  ingress.io.in(0).valid := io.req.valid && reqSupported
-  ingress.io.in(0).bits := reqTask
-  ingress.io.in(1).valid := io.prefetchTask.valid
-  ingress.io.in(1).bits := pftTask
-  io.task <> ingress.io.out
-  io.held := ingress.io.held
-  io.req.ready := reqSupported && ingress.io.in(0).ready
-  io.prefetchTask.ready := ingress.io.in(1).ready
+  val takeReq = io.req.valid && reqSupported
+  io.task.valid := takeReq || io.prefetchTask.valid
+  io.task.bits := Mux(takeReq, reqTask, pftTask)
+  io.req.ready := reqSupported && io.task.ready
+  io.prefetchTask.ready := io.task.ready && !takeReq
 }
