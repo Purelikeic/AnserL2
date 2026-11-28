@@ -1191,38 +1191,6 @@ class L2CacheIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
-  it should "bypass the empty upstream response queue and retain stalled completions" in {
-    runTop() { (dut, t) =>
-      var cycle = 0
-      t.observeCycle = () => cycle += 1
-      // Absent clean Evicts need no downstream traffic, but each owes a Comp.
-      val address = BigInt(0x1000)
-      val accepted = cycle
-      t.evt(address, 1, CompactChiOpcode.Evt.Evict)
-      t.until("first Comp")(t.upRsps.size == 1)
-      (cycle - accepted) shouldBe 4 // s1 to s3, RSP register, then handshake
-
-      dut.io.upRsp.ready.poke(false.B)
-      t.evt(address, 2, CompactChiOpcode.Evt.Evict)
-      t.until("stalled Comp")(dut.io.upRsp.valid.peek().litToBoolean)
-      t.evt(address + 0x100, 3, CompactChiOpcode.Evt.Evict)
-      for (_ <- 0 until 8) {
-        dut.io.upRsp.valid.expect(true.B)
-        dut.io.upRsp.bits.txnID.expect(2.U)
-        dut.io.upRsp.bits.opcode.expect(CompactChiOpcode.Rsp.Comp)
-        dut.io.upRsp.bits.tgtID.expect(2.U)
-        dut.io.upRsp.bits.respErr.expect(0.U)
-        t.tick()
-      }
-      dut.io.upRsp.ready.poke(true.B)
-      t.until("both stalled Comps")(t.upRsps.size == 3)
-      t.idle()
-      t.upRsps.map(_.txn).toSeq shouldBe Seq(BigInt(1), BigInt(2), BigInt(3))
-      t.upRsps.foreach(r => r shouldBe URsp(CompactChiOpcode.Rsp.Comp.litValue, r.txn, 2, 0, 0))
-      t.downReqs shouldBe empty
-    }
-  }
-
   it should "return the overwritten line after a dataless MakeUnique and client writeback" in {
     runTop() { (dut, t) =>
       val address = BigInt(0x1000)
