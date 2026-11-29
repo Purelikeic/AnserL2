@@ -188,7 +188,8 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   for ((first, second, writable, early, expected) <- Seq(
     (2, 2, true, false, 2), (1, 1, true, false, 1), (2, 1, true, false, 1),
-    (2, 2, false, false, 1), (2, 2, true, true, 1))) {
+    (2, 2, false, false, 1), (2, 2, true, true, 2), (2, 1, true, true, 1),
+    (1, 1, true, true, 1), (2, 2, false, true, 1))) {
     it should s"grant $expected on a ReadShared miss with lower states $first/$second, writable=$writable and early=$early" in {
       run({ dut =>
         val addr = BigInt(0x1000)
@@ -213,6 +214,27 @@ class CoreIntegrationSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         dut.io.resources.responses.expect(0.U)
       }, writableRequesters = if (writable) Set(core) else Set(core + 1))
     }
+  }
+
+  it should "retain writable permission after a clean split read" in {
+    run({ dut =>
+      val addr = BigInt(0x1000)
+      val words = Seq(BigInt("0123456789abcdef", 16), BigInt(1) << 223)
+      request(dut, CompactChiOpcode.Req.ReadShared, addr, 5, alias = 1)
+      homeRead(dut, DownstreamOpcode.ReadNotSharedDirty, addr, words, resp = 2, dbid = 33, beatGap = 8)
+      val readDbid = coreData(dut, 5, words, 2)
+      coreRsp(dut, CompactChiOpcode.Rsp.CompAck, readDbid)
+      waitFor(dut, "permission transactions drained")(dut.io.resources.mshrs.peek().litValue == 0)
+      dut.io.resources.responses.expect(0.U)
+      dut.io.directorySet.poke(p.setOf(addr).U)
+      val entry = dut.io.directoryEntries(0)
+      val way = (0 until p.ways).find { index =>
+        dut.io.directoryWay.poke(index.U)
+        entry.tag.peek().litValue == p.tagOf(addr) && entry.state.peek().litValue != 0
+      }.getOrElse(fail("line not installed"))
+      dut.io.directoryWay.poke(way.U)
+      entry.client.expect(true.B); entry.clientID.expect(core.U); entry.clientState.expect(2.U)
+    }, writableRequesters = Set(core))
   }
 
   it should "close ReadShared, SnpUnique and MMIO loops between Core and Home" taggedAs(SlowTest) in {

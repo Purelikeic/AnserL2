@@ -841,8 +841,11 @@ class MSHRCtl(c: CompactChiParams, d: ChiParams, p: CacheParams) extends Module 
   // reverse Snoop acknowledged, not the victim way released.
   val earlyCandidates = VecInit((0 until p.mshrCount).map(i => {
     val criticalMask = UIntToOH(taskReg(i).off(5), p.beatCount)
+    val writableDemand = p.writableRequesters.toSeq.sorted.map(id => taskReg(i).srcID === id.U).foldLeft(false.B)(_ || _)
+    val awaitCleanGrant = taskReg(i).opcode === InternalOpcode.ReadShared && !dirReg(i).hit &&
+      writableDemand && cleanUniqueDataReg(i) && !refillDirtyReg(i) && !corruptReg(i)
     validReg(i) && !earlySentReg(i) && !pendingWbf(i) && !io.nestedSnoopPending(i) &&
-      InternalOpcode.isRead(taskReg(i).opcode) &&
+      InternalOpcode.isRead(taskReg(i).opcode) && !awaitCleanGrant &&
       !CompactChiTransaction.readUniqueWithoutData(taskReg(i), dirReg(i), p) &&
       !deniedReg(i) && stateReg(i).w_comp &&
       stateReg(i).w_replResp && stateReg(i).w_rsnoopacklast && !stateReg(i).s_refill &&

@@ -675,6 +675,28 @@ class MSHRCtlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
+  it should "withhold early clean permission when the last beat is denied" in {
+    val p = CacheParams(capacityBytes = 1024, ways = 2, mshrCount = 2, writableRequesters = Set(2))
+    test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
+      init(dut, p)
+      driveAlloc(dut, 0, 3, hit = false)
+      dut.io.mshrAlloc_s3.bits.task.opcode.poke(InternalOpcode.ReadShared)
+      dut.io.mshrAlloc_s3.bits.task.srcID.poke(2.U)
+      dut.io.mshrAlloc_s3.bits.task.off.poke(0.U)
+      dut.io.mshrAlloc_s3.valid.poke(true.B); dut.clock.step(); dut.io.mshrAlloc_s3.valid.poke(false.B)
+      dut.io.chiRXDAT.valid.poke(true.B)
+      dut.io.chiRXDAT.bits.opcode.poke(DownstreamDataOpcode.CompData)
+      dut.io.chiRXDAT.bits.txnID.poke(0.U); dut.io.chiRXDAT.bits.dbID.poke(7.U)
+      dut.io.chiRXDAT.bits.dataID.poke(0.U); dut.io.chiRXDAT.bits.resp.poke(2.U)
+      dut.io.chiRXDAT.bits.respErr.poke(0.U); dut.clock.step(); dut.io.chiRXDAT.valid.poke(false.B)
+      for (_ <- 0 until 8) { dut.io.mshrTask.valid.expect(false.B); dut.clock.step() }
+      dut.io.chiRXDAT.valid.poke(true.B); dut.io.chiRXDAT.bits.dataID.poke(2.U)
+      dut.io.chiRXDAT.bits.respErr.poke(CompactChiRespErr.NDERR); dut.clock.step()
+      dut.io.chiRXDAT.valid.poke(false.B); dut.io.mshrTask.valid.expect(true.B)
+      dut.io.mshrTask.bits.denied.expect(true.B); dut.io.mshrTask.bits.readSharedRefillUnique.expect(false.B)
+    }
+  }
+
   it should "record downstream NDERR in replay context" in {
     val p = CacheParams(capacityBytes = 1024, ways = 2, lineBytes = 64, beatBytes = 32, mshrCount = 2)
     test(new MSHRCtl(CompactChiParams(tagAliasBits = 1), ChiParams(), p)) { dut =>
