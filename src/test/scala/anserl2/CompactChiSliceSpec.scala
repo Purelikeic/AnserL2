@@ -39,6 +39,7 @@ class CompactChiSliceHarness(c: CompactChiParams = CompactChiParams(tagAliasBits
   slice.io.vaddr := 0.U
   slice.io.flush := false.B
   slice.io.prefetchTask.valid := false.B
+  slice.io.mayCancelHint := false.B
   slice.io.prefetchTask.bits := 0.U.asTypeOf(new PrefetchReq(p))
   slice.io.prefetchTrain.ready := true.B
   slice.io.prefetchResp.ready := true.B
