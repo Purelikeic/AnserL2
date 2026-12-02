@@ -103,10 +103,13 @@ class RequestArb(p: CacheParams) extends Module {
     !(io.reqTask.bits.cmoAll && io.fromMainPipe.blockCmo) &&
     !io.fromMSHRCtl.blockREQ && !io.fromMainPipe.blockREQ
   val selectedValid = replaySelected || evtSelected || snpSelected || reqSelected
+  val reqDataSelected = !(replaySelected || evtSelected || snpSelected)
   val selectedTask = Wire(new TaskBundle(p))
-  selectedTask := Mux(replaySelected, replayTask,
-    Mux(evtSelected, io.evtTask.bits,
-      Mux(snpSelected, io.snpTask.bits, io.reqTask.bits)))
+  selectedTask := Mux1H(Seq(
+    replaySelected -> replayTask,
+    evtSelected -> io.evtTask.bits,
+    snpSelected -> io.snpTask.bits,
+    reqDataSelected -> io.reqTask.bits))
   when (snpSelected && io.snpTask.bits.snpHitVictim) {
     val owner = io.msInfo(io.snpTask.bits.snpHitVictimIdx)
     // Ingress holds the owner identity; accept the current ownership snapshot
@@ -117,11 +120,13 @@ class RequestArb(p: CacheParams) extends Module {
     selectedTask.way := owner.bits.way
     assert(owner.valid, "nested Snoop lost its reserved MSHR owner")
   }
-  val initialStash = !replaySelected && !evtSelected && !snpSelected && !io.reqTask.bits.mshrTask &&
+  val initialStash = reqDataSelected && !io.reqTask.bits.mshrTask &&
     io.reqTask.bits.channel === TaskChannel.Req && InternalOpcode.isStash(io.reqTask.bits.opcode)
   val baseReady = resetFinish && (io.dirRead_s1.ready || refillBypass) && (!dsMcp2Stall || initialStash)
-  val entranceReady = baseReady && (replaySelected || !txBlocked(selectedTask))
-  val selectedFire = entranceReady && selectedValid && !mshrFire
+  // EVT, SNP and REQ already checked their destinations before arbitration.
+  // The replay checked its destinations at capture and owns its reservation.
+  val entranceReady = baseReady && !mshrFire
+  val selectedFire = entranceReady && selectedValid
   io.snapshotReplayDirectoryWait.foreach(_ := resetFinish && replaySelected && replayTask.useMetaSnapshot &&
     !dsMcp2Stall && !mshrFire && !refillBypass && !io.dirRead_s1.ready)
   val lightPrefetch = !selectedTask.mshrTask && selectedTask.channel === TaskChannel.Req &&
@@ -130,9 +135,9 @@ class RequestArb(p: CacheParams) extends Module {
 
   io.mshrTask.ready := resetFinish && !replayValid && !txBlocked(io.mshrTask.bits, replay = true) &&
     !io.fromMSHRCtl.blockMSHR && !io.fromMainPipe.blockMSHR
-  io.evtTask.ready := selectedFire && !mshrFire && evtSelected
-  io.snpTask.ready := selectedFire && !mshrFire && snpSelected
-  io.reqTask.ready := selectedFire && !mshrFire && reqSelected
+  io.evtTask.ready := entranceReady && evtSelected
+  io.snpTask.ready := entranceReady && snpSelected
+  io.reqTask.ready := entranceReady && reqSelected
 
   io.dirRead_s1.valid := selectedFire && !refillBypass
   io.dirRead_s1.bits.tag := selectedTask.tag

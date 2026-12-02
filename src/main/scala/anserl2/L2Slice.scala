@@ -241,7 +241,12 @@ class L2Slice(c: CompactChiParams, d: ChiParams, p: CacheParams, trackVirtualAdd
         requestArb.io.replayStatus.bits.txTarget(TxTarget.CchiDat)),
     requestArb.io.statusVecToTX(1).valid && requestArb.io.statusVecToTX(1).bits.needsCompAck) ++
     mainPipe.io.statusVecToTX.map(s => s.valid && s.bits.needsCompAck))
-  requestArb.io.fromUpResp := upstreamRespCtl.io.freeCount <= pendingResponseContexts
+  val freeResponseContexts = upstreamRespCtl.io.freeBeforeAck
+  // An arriving ACK only affects admission at the equality boundary.
+  val blockResponseContext = freeResponseContexts < pendingResponseContexts ||
+    (freeResponseContexts === pendingResponseContexts && !upstreamRespCtl.io.ackFreesSlot)
+  requestArb.io.fromUpResp := blockResponseContext
+  assert(blockResponseContext === (upstreamRespCtl.io.freeCount <= pendingResponseContexts))
   val pendingPrefetchResponses = PopCount(Seq(
     requestArb.io.replayStatus.valid && requestArb.io.replayStatus.bits.pftResp,
     requestArb.io.pending_s2.valid && requestArb.io.pending_s2.bits.pftResp,

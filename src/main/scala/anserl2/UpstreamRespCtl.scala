@@ -17,6 +17,8 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     val block = Output(Bool())
     val held = Output(Bool())
     val freeCount = Output(UInt(Widths.index(p.mshrCount + 1).W))
+    val freeBeforeAck = Output(UInt(Widths.index(p.mshrCount + 1).W))
+    val ackFreesSlot = Output(Bool())
   })
 
   val validReg = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -29,10 +31,23 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
 
   val retireValid = io.compAck.valid && io.compAck.bits.txnID < p.mshrCount.U
   val retireId = io.compAck.bits.txnID(p.mshrBits - 1, 0)
-  val freeMask = VecInit((0 until p.mshrCount).map(i => !validReg(i) ||
-    (retireValid && retireId === i.U))).asUInt
-  val hasFree = freeMask.orR
-  val allocId = PriorityEncoder(freeMask)
+  val freeMask = ~validReg.asUInt
+  val haveRegisteredFree = freeMask.orR
+  val registeredAllocId = Wire(UInt(p.mshrBits.W))
+  registeredAllocId := PriorityEncoder(freeMask)
+  val ackFreesSlot = retireValid && (validReg.asUInt & UIntToOH(retireId, p.mshrCount)).orR
+  val hasFree = haveRegisteredFree || retireValid
+  // Resolve the resident pool independently of the arriving ACK. The bypass
+  // preserves lowest-ID allocation, including when the pool was full.
+  val useRetiringId = retireValid && (!haveRegisteredFree || retireId < registeredAllocId)
+  val allocId = Mux(useRetiringId, retireId, registeredAllocId)
+  val freeWithAck = freeMask | Mux(retireValid, UIntToOH(retireId, p.mshrCount), 0.U)
+  assert(allocId === PriorityEncoder(freeWithAck), "response DBID priority changed")
+  val freeBeforeAck = RegInit(p.mshrCount.U(Widths.index(p.mshrCount + 1).W))
+  io.freeBeforeAck := freeBeforeAck
+  io.ackFreesSlot := ackFreesSlot
+  io.freeCount := freeBeforeAck + ackFreesSlot.asUInt
+  assert(freeBeforeAck === PopCount(freeMask), "response free count does not match live DBIDs")
 
   def needsAck(opcode: UInt): Bool = opcode === InternalOpcode.ReadShared ||
     opcode === InternalOpcode.ReadUnique || opcode === InternalOpcode.MakeUnique
@@ -54,7 +69,6 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
   val bypassDat = chooseRsp && io.datIn.valid && (!datNeedsAck || datReusesDbid)
   val canAccept = !chooseNeedsAck || hasFree || partialReuse
   io.block := !hasFree && !partialReuse
-  io.freeCount := PopCount(freeMask)
   val selectedDbid = Mux(partialReuse, partialDbidReg(io.datIn.bits.task.mshrId),
     Mux(heldChoice, heldDbid, allocId))
   val selectedFire = io.rspIn.fire || (chooseDat && io.datIn.fire)
@@ -80,6 +94,13 @@ class UpstreamRespCtl(c: CompactChiParams, p: CacheParams) extends Module {
     Mux(datReusesDbid, partialDbidReg(io.datIn.bits.task.mshrId), selectedDbid), 0.U)
 
   val allocFire = selectedFire && chooseNeedsAck && !partialReuse
+  when (allocFire =/= ackFreesSlot) {
+    freeBeforeAck := Mux(allocFire, freeBeforeAck - 1.U, freeBeforeAck + 1.U)
+  }
+  when (allocFire) {
+    assert(!validReg(selectedDbid) || retireValid && retireId === selectedDbid,
+      "response allocation overwrote a live DBID")
+  }
   val allocSrc = Mux(chooseRsp, io.rspIn.bits.srcID, io.datIn.bits.task.srcID)
   val allocTxn = Mux(chooseRsp, io.rspIn.bits.txnID, io.datIn.bits.task.txnID)
   when (retireValid) {
