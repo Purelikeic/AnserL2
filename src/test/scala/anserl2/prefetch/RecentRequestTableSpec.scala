@@ -72,6 +72,41 @@ class RecentRequestTableSpec extends AnyFlatSpec with ChiselScalatestTester with
     }
   }
 
+  it should "sample the original tag before a conflicting write on the result cycle" in {
+    val params = BOPParameters(rrTableEntries = 8, rrTagBits = 6, offsetList = Seq(2))
+    test(new RecentRequestTable(24, params)) { dut =>
+      dut.io.lookup.valid.poke(false.B)
+      dut.io.write.valid.poke(true.B)
+      dut.io.write.bits.poke(0.U)
+      dut.clock.step()
+
+      dut.io.write.valid.poke(false.B)
+      dut.io.lookup.valid.poke(true.B)
+      dut.io.lookup.bits.address.poke(128.U)
+      dut.io.lookup.bits.offset.poke(2.S)
+      dut.io.lookup.bits.ptr.poke(0.U)
+      dut.clock.step()
+      dut.io.result.valid.expect(false.B)
+
+      // Lines 0 and 9 hash to index 0 and carry different tags.
+      dut.io.lookup.valid.poke(false.B)
+      dut.io.write.valid.poke(true.B)
+      dut.io.write.bits.poke((9 * 64).U)
+      dut.io.write.ready.expect(true.B)
+      dut.clock.step()
+      dut.io.result.valid.expect(true.B)
+      dut.io.result.bits.hit.expect(true.B)
+
+      dut.io.write.valid.poke(false.B)
+      dut.io.lookup.valid.poke(true.B)
+      dut.clock.step()
+      dut.io.lookup.valid.poke(false.B)
+      dut.clock.step()
+      dut.io.result.valid.expect(true.B)
+      dut.io.result.bits.hit.expect(false.B)
+    }
+  }
+
   it should "use the CPL2 small-address fallback without zero-width fields" in {
     val params = BOPParameters()
     params.effectiveEntries(12) shouldBe 2

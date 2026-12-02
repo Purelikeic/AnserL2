@@ -33,9 +33,12 @@ class RecentRequestTable(addrBits: Int, params: BOPParameters = BOPParameters())
   }
   val s1Valid = RegNext(io.lookup.fire, false.B)
   val s1Ptr = RegEnable(io.lookup.bits.ptr, io.lookup.fire)
-  val s1Hit = RegEnable(valid(index(previous)) && tags(index(previous)) === tag(previous), io.lookup.fire)
+  val s1Index = RegEnable(index(previous), io.lookup.fire)
+  val s1Tag = RegEnable(tag(previous), io.lookup.fire)
+  // A lookup excludes a write on its acceptance edge. The second stage
+  // samples the table before any write on the result edge updates it.
   io.result.valid := RegNext(s1Valid, false.B)
   io.result.bits.ptr := RegEnable(s1Ptr, s1Valid)
-  io.result.bits.hit := RegEnable(s1Hit, s1Valid)
+  io.result.bits.hit := RegEnable(valid(s1Index) && tags(s1Index) === s1Tag, s1Valid)
   assert(!(io.write.fire && io.lookup.fire), "RR table read and write share one port")
 }
